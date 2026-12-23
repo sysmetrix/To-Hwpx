@@ -217,3 +217,10 @@ HWPX 출처 문서에는 `[HML_SOURCE_REQUIRED]`로 거부된다. UI에 형식 �
 - 카운터·본문 기준 크기·제목 동적 서식은 `buildHwpx()` 호출마다 새 `RenderContext`에 둔다.
 - 사전 스캔 결과를 `block._runs`나 `block._cId`로 원본 IR에 쓰지 않는다. 문서별 `WeakMap`에 보관한다.
 - `test:core`는 서로 다른 기본 글자 크기의 90문단 문서를 `Promise.all()`로 겹쳐 만들고, 순차 기준과 `header.xml`·`section0.xml`이 같은지 및 입력 IR 불변을 확인한다.
+
+## 6. 개요(제목)와 수식 (v4.22.4, 한글 2024에서 확인)
+
+- 제목을 한글의 "개요"로 만들려면 문단 모양의 `<hh:heading type="OUTLINE" idRef="0" level="0~6"/>`, 구역의 `outlineShapeIDRef="1"`, 그리고 `hh:numberings`의 `id=1` 정의가 모두 있어야 한다. 번호 글자를 비운 `hh:paraHead`를 쓰면 번호 없이 개요 수준만 갖는다. 확인은 COM의 `ParaShape.Item('HeadingType')`이 1인지 본다.
+- 수식은 `hp:run` 안의 `hp:equation`이며 `hp:script`에 한글 수식 스크립트를 넣는다. 구조는 hwpxlib `SimpleEquation.hwpx`를 따른다. LaTeX를 그대로 넣으면 오류 없이 틀린 글자가 그려진다.
+- 한글이 PDF로 내보낸 수식 글자는 사용자 영역 코드(U+E000대)라 글자 검색으로 찾을 수 없다.
+- 문서 정보의 요지는 `opf:meta name="description"`, 키워드는 `name="keyword"`다. 값은 요소의 내용으로 넣고 `content="text"`는 형식 표시다.

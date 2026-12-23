@@ -35,6 +35,8 @@ const { hwpxToIr, coalesceBlocks } = await import('./hwpx-to-ir.js');
 const { parsePdf } = await import('../pdf-parser.js');
 const { buildComparisonTable } = await import('../diff-table.js');
 const { TEXT_EXPORTERS } = await import('./ir-to-text.js');
+const { checkDocument } = await import('../doc-check.js');
+const { readTemplateStyle, applyTableHeaderBg, listFields, fillFields } = await import('../template.js');
 
 const VERSION = require('../../package.json').version;
 
@@ -83,6 +85,11 @@ const HELP = `tohwpx ${VERSION} — 문서를 HWPX(한글)로 변환합니다
       --doc-type <plain|titleblock>  표지 처리 (기본: plain)
       --hr                 가로 구분선을 선으로 출력
       --page-number <none|center|right>  아래쪽 쪽 번호 (기본: none)
+      --summary <글>       문서 요지 (한글의 문서 정보에 기록, 본문에는 안 나옴)
+      --keywords <글>      키워드 (쉼표로 구분, 문서 정보에 기록)
+      --template <양식.hwpx>  양식의 글꼴·크기·줄 간격·용지·여백·표 머리행 색을 따릅니다
+                          (직접 적은 옵션이 있으면 그 값이 우선)
+      --check              합친 칸·제목 없는 표처럼 읽기 어려운 구조를 알려 줍니다
       --json-ir            입력 .json을 IR로 그대로 사용
   -q, --quiet              진행 출력을 줄입니다
   -h, --help               이 도움말
@@ -90,6 +97,11 @@ const HELP = `tohwpx ${VERSION} — 문서를 HWPX(한글)로 변환합니다
 
 역방향 (.hwpx 입력)
       --to <md|html>       HWPX를 Markdown 또는 HTML로 추출합니다
+
+누름틀 채우기 (.hwpx 양식 입력)
+      --fields             양식의 누름틀 이름을 보여 줍니다
+      --fill <값.json>     {"이름": "넣을 글"} 파일로 누름틀을 채워 새 파일을 만듭니다
+                          (-o로 결과 파일을 꼭 지정)
 
 신구조문대비표
       --diff <현행파일>     현행과 비교해 신구조문대비표를 만듭니다
@@ -105,6 +117,8 @@ const HELP = `tohwpx ${VERSION} — 문서를 HWPX(한글)로 변환합니다
   tohwpx data/*.csv --out-dir build --orientation landscape
   tohwpx 공문.hwpx --to md -o 공문.md
   tohwpx 개정안.txt --diff 현행.txt -o 신구조문대비표.hwpx
+  tohwpx 보고.md --template 기관양식.hwpx
+  tohwpx 신청서.hwpx --fill 값.json -o 신청서_작성.hwpx
 `;
 
 function parseArgs(argv) {
@@ -115,6 +129,8 @@ function parseArgs(argv) {
         title: null, docType: 'plain', showHorizontalRules: false, pageNumber: 'none',
         jsonIr: false, quiet: false, help: false, version: false,
         to: null, diff: null, changedOnly: false,
+        summary: null, keywords: null, template: null, check: false, fields: false, fill: null,
+        marginsMm: null, tableHeaderBg: null, given: new Set(),
     };
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i];
@@ -126,14 +142,20 @@ function parseArgs(argv) {
         switch (a) {
             case '-o': case '--out': opts.out = next(); break;
             case '--out-dir': opts.outDir = next(); break;
-            case '--font': opts.fontName = next(); break;
-            case '--size': opts.fontSize = Number(next()); break;
-            case '--paper': opts.paperSize = next(); break;
-            case '--orientation': opts.orientation = next(); break;
-            case '--line-spacing': opts.lineSpacingPercent = Number(next()); break;
+            case '--font': opts.given.add('fontName'); opts.fontName = next(); break;
+            case '--size': opts.given.add('fontSize'); opts.fontSize = Number(next()); break;
+            case '--paper': opts.given.add('paperSize'); opts.paperSize = next(); break;
+            case '--orientation': opts.given.add('orientation'); opts.orientation = next(); break;
+            case '--line-spacing': opts.given.add('lineSpacingPercent'); opts.lineSpacingPercent = Number(next()); break;
             case '--title': opts.title = next(); break;
             case '--doc-type': opts.docType = next(); break;
             case '--page-number': opts.pageNumber = next(); break;
+            case '--summary': opts.summary = next(); break;
+            case '--keywords': opts.keywords = next(); break;
+            case '--template': opts.template = next(); break;
+            case '--check': opts.check = true; break;
+            case '--fields': opts.fields = true; break;
+            case '--fill': opts.fill = next(); break;
             case '--hr': opts.showHorizontalRules = true; break;
             case '--json-ir': opts.jsonIr = true; break;
             case '--to': opts.to = String(next()).toLowerCase(); break;
@@ -179,6 +201,11 @@ function validateOptions(o) {
     if (o.diff && o.to) {
         errors.push('--diff와 --to는 함께 쓸 수 없습니다.');
     }
+    if ((o.fields || o.fill) && (o.inputs.length !== 1 || path.extname(o.inputs[0]).toLowerCase() !== '.hwpx')) {
+        errors.push('--fields와 --fill은 .hwpx 양식 파일 하나에만 씁니다.');
+    }
+    if (o.fill && !o.out) errors.push('--fill은 -o로 결과 파일을 지정해야 합니다(양식을 덮어쓰지 않기 위해서입니다).');
+    if (o.fill && o.out && path.resolve(o.out) === path.resolve(o.inputs[0] || '')) errors.push('결과 파일이 양식과 같습니다. 다른 이름을 지정하세요.');
     if (o.out && o.inputs.length > 1) {
         errors.push('--out은 입력이 하나일 때만 쓸 수 있습니다. 여러 개는 --out-dir을 쓰세요.');
     }
@@ -243,6 +270,45 @@ async function hwpxToText(input, o) {
     return { text, stats };
 }
 
+/** 양식에서 읽은 모양을 옵션에 채운다. 명령줄에 직접 적은 값이 우선이다. */
+async function applyTemplate(o, log) {
+    const style = await readTemplateStyle(fs.readFileSync(o.template));
+    const map = { fontName: style.fontName, fontSize: style.fontSize, paperSize: style.paperSize,
+        orientation: style.orientation, lineSpacingPercent: style.lineSpacing };
+    for (const [key, value] of Object.entries(map)) if (value != null && !o.given.has(key)) o[key] = value;
+    o.marginsMm = style.marginsMm;
+    o.tableHeaderBg = style.tableHeaderBg;
+    log(`양식: ${o.fontName} · ${o.fontSize}pt · 줄 ${o.lineSpacingPercent}% · ${o.paperSize}${style.marginsMm ? ' · 여백 가져옴' : ''}`);
+    if (!style.paperSize) console.error('  ! 양식의 용지 크기는 지원하지 않아 옮기지 않았습니다.');
+    if (!style.marginsMm) console.error('  ! 양식의 여백은 옮기지 않았습니다.');
+}
+
+/** 누름틀 목록 보기·채우기. */
+async function runFields(o, log) {
+    const bytes = fs.readFileSync(o.inputs[0]);
+    if (o.fields) {
+        const fields = await listFields(bytes);
+        if (!fields.length) { console.log('누름틀이 없습니다.'); return 0; }
+        for (const f of fields) console.log(`${f.name}${f.count > 1 ? ` (${f.count}곳)` : ''}${f.guide ? ` — ${f.guide}` : ''}${f.fillable ? '' : ' [채울 수 없음: 표나 여러 문단이 들어 있음]'}`);
+        return 0;
+    }
+    const values = JSON.parse(fs.readFileSync(o.fill, 'utf8').replace(/^\uFEFF/, ''));
+    if (!values || typeof values !== 'object' || Array.isArray(values)
+        || Object.values(values).some(v => !['string', 'number'].includes(typeof v))) {
+        throw new Error('--fill 파일은 {"누름틀 이름": "넣을 글"} 형식이어야 합니다.');
+    }
+    const result = await fillFields(bytes, values);
+    if (!result.filled.length && result.skipped.length) throw new Error(`표나 여러 문단이 들어 있어 채울 수 없는 누름틀입니다: ${result.skipped.join(', ')}`);
+    if (!result.filled.length) throw new Error(`채운 누름틀이 없습니다. 양식의 이름: ${result.empty.join(', ') || '(없음)'}`);
+    fs.mkdirSync(path.dirname(path.resolve(o.out)), { recursive: true });
+    fs.writeFileSync(o.out, result.bytes);
+    log(`✓ ${o.out} — ${result.filled.length}개 채움: ${result.filled.join(', ')}`);
+    if (result.empty.length) console.error(`  ! 값을 주지 않은 누름틀: ${result.empty.join(', ')}`);
+    if (result.missing.length) console.error(`  ! 양식에 없는 이름: ${result.missing.join(', ')}`);
+    if (result.skipped.length) console.error(`  ! 표나 여러 문단이 들어 있어 건드리지 않은 누름틀: ${result.skipped.join(', ')}`);
+    return result.missing.length || result.skipped.length ? 1 : 0;
+}
+
 function outputPathFor(input, o) {
     if (o.out) return path.resolve(o.out);
     const ext = o.to ? TEXT_EXPORTERS[o.to].ext : '.hwpx';
@@ -272,6 +338,10 @@ async function main() {
 
     const log = o.quiet ? () => {} : (...a) => console.log(...a);
     let failed = 0;
+
+    ensureNodeRuntime();
+    if (o.fields || o.fill) process.exit(await runFields(o, log));
+    if (o.template) await applyTemplate(o, log);
 
     // 출력 경로 충돌을 미리 잡는다. notes.csv와 notes.json은 둘 다 notes.hwpx가
     // 되므로 그대로 두면 뒤 파일이 앞 파일을 조용히 덮어쓴다 — 일괄 변환에서
@@ -348,10 +418,14 @@ async function main() {
 
             const ir = await fileToIr(input, o);
             if (o.title) ir.title = o.title;
+            if (o.summary) ir.summary = o.summary;
+            if (o.keywords) ir.keywords = o.keywords;
+            applyTableHeaderBg(ir, o.tableHeaderBg);
 
             const { bytes, validation } = await irToHwpx(ir, {
                 fontName: o.fontName,
                 fontSize: o.fontSize,
+                marginsMm: o.marginsMm,
                 paperSize: o.paperSize,
                 orientation: o.orientation,
                 lineSpacingPercent: o.lineSpacingPercent,
@@ -370,6 +444,12 @@ async function main() {
             // 빠지거나 바뀐 내용은 -q에서도 보이도록 표준 오류로 알린다(실패는 아니다).
             for (const notice of ir.notices || []) {
                 console.error(`  ! ${notice.message}${notice.count > 1 ? ` (${notice.count}건)` : ''}`);
+            }
+
+            if (o.check) {
+                const advice = checkDocument(ir);
+                log(advice.length ? '  읽기 쉬운 문서 점검' : '  읽기 쉬운 문서 점검: 고칠 점을 찾지 못했습니다.');
+                for (const item of advice) log(`    - ${item.message}`);
             }
 
             // 구조 경고는 삼키지 않는다. 파일은 남기되 종료 코드로 알린다.

@@ -65,6 +65,9 @@ function mdEscape(s) {
 /** run 하나를 Markdown 인라인으로. 중첩 순서는 링크 > 굵게 > 기울임 > 코드. */
 function runToMd(run) {
     if (run.noteNumber) return `[^${run.noteNumber}]`;
+    // 한글 수식 스크립트는 LaTeX가 아니므로 원문을 모르면 수식 표기로 감싸지 않는다.
+    if (run.equation) return run.text === run.equation && /[a-z]{2,}/i.test(run.text) && !run.text.includes('\\')
+        ? `\`${run.text}\`` : `$${run.text.replace(/\s*\n\s*/g, ' ')}$`;
     let t = run.code ? String(run.text || '') : mdEscape(run.text);
     if (run.code) t = `\`${t}\``;
     if (run.bold) t = `**${t}**`;

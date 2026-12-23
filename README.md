@@ -70,6 +70,9 @@ AX Challenger 2026 프로젝트로 제작된 브라우저에서 바로 실행되
 node js/core/cli.js README.md                 # README.hwpx 생성
 node js/core/cli.js notes.md -o 보고서.hwpx --font 함초롬바탕
 node js/core/cli.js data/*.csv --out-dir build --paper A3 --orientation landscape
+node js/core/cli.js 보고.md --template 기관양식.hwpx --check   # 양식의 글꼴·여백 사용, 읽기 쉬운 문서 점검
+node js/core/cli.js 신청서.hwpx --fields                        # 양식의 누름틀 이름 보기
+node js/core/cli.js 신청서.hwpx --fill 값.json -o 작성본.hwpx   # 누름틀 채우기
 node js/core/cli.js --help
 ```
 

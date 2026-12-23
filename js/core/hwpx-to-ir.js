@@ -148,6 +148,14 @@ function readNoteText(noteEl) {
         .join('\n').trim();
 }
 
+/** 수식. 우리가 만든 문서는 설명에 LaTeX 원문이 있고, 다른 문서는 한글 수식 스크립트만 있다. */
+function readEquation(eqEl) {
+    const equation = (childElements(eqEl, 'script')[0]?.textContent || '').trim();
+    if (!equation) return null;
+    const latex = /^수식: ([\s\S]+)$/.exec((childElements(eqEl, 'shapeComment')[0]?.textContent || '').trim());
+    return { text: latex ? latex[1] : equation, equation };
+}
+
 /** 문단 안의 run들을 {text, bold, ...} 배열로 되돌린다. 하이퍼링크 구간도 복원한다. */
 function readRuns(paraEl, charMap, boldFaceIds) {
     const runs = [];
@@ -196,6 +204,11 @@ function readRuns(paraEl, charMap, boldFaceIds) {
         // 한 run 안에 글자와 각주가 섞일 수 있으므로 순서대로 읽는다.
         for (const part of childElements(child)) {
             if (localName(part) === 't') text += readTextNode(part);
+            else if (localName(part) === 'equation') {
+                flushText();
+                const run = readEquation(part);
+                if (run) runs.push(run);
+            }
             else if (localName(part) === 'ctrl') {
                 for (const note of childElements(part, 'footNote')) {
                     flushText();
@@ -336,14 +349,19 @@ function readTable(tblEl, charMap, boldFaceIds) {
             const rowSpan = Number(span?.getAttribute('rowSpan')) || 1;
 
             const paras = [];
+            const cellRuns = [];
             for (const sub of childElements(tc, 'subList')) {
                 for (const p of childElements(sub, 'p')) {
                     totalParaCount++;
                     if (Number(p.getAttribute('paraPrIDRef')) === 14) codeParaCount++;
-                    paras.push(runsToText(readRuns(p, charMap, boldFaceIds)));
+                    const runs = readRuns(p, charMap, boldFaceIds);
+                    if (cellRuns.length) cellRuns.push({ text: '\n' });
+                    cellRuns.push(...runs);
+                    paras.push(runsToText(runs));
                 }
             }
             const cell = { text: paras.join('\n').trim() };
+            if (cellRuns.some(run => run.equation)) cell.runs = cellRuns;
             if (colSpan > 1) cell.colSpan = colSpan;
             if (rowSpan > 1) cell.rowSpan = rowSpan;
             cells.push(cell);

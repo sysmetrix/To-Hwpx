@@ -25,6 +25,7 @@ import {
     goWorkspace,
 } from './workspace.js';
 import { docxStructureNotices } from './docx-audit.js';
+import { checkDocument } from './doc-check.js';
 // validateHwpx는 golden test의 window 재할당 패턴 지원을 위해 window에서 접근
 // (hwpx.js가 window.validateHwpx = validateHwpx 로 노출하며, 테스트가 재할당 가능)
 
@@ -74,6 +75,9 @@ const state = {
     file:         null,                // 현재 선택/변환 중 File 객체 (단일 참조 — 큐 길이 1과 동일 경로 호환용)
     ir:           null,                // 파싱 완료된 IR JSON
     docType:      'plain',             // 상단 제목 블록: plain(없음)|titleblock(기본)|cover-unit(표지단위)|cover-annual(표지연간)
+    docSummary:   '',                  // 문서 요지 — 한글 문서 정보에만 기록(저장하지 않음)
+    docKeywords:  '',                  // 키워드 — 위와 같음
+    templateHeaderBg: null,            // 양식에서 가져온 표 머리행 색(RRGGBB)
     customTitle:  '',                  // 사용자가 입력한 제목 (비어 있으면 자동 기준 적용)
     titleSource:  'heading',           // 문서 제목 기준: 'heading'(문서 첫 문장/제목) | 'filename'(파일 이름) | 'custom'(직접 입력)
     docFont:      '휴먼명조',          // 출력 폰트 (기본: 휴먼명조)
@@ -991,7 +995,7 @@ function updateFormatExpectation(ext, waiting = false) {
         xlsx:     { ok: ['처음 보이는 시트의 표·날짜'],                           warn: ['여러 시트·수식·차트·이미지'] },
         xls:      { ok: ['처음 보이는 시트의 표·날짜'],                           warn: ['여러 시트·수식·차트·이미지'] },
         json:     { ok: ['객체·배열·키-값 표'],                               warn: ['레이아웃·타입 의미·들여쓰기'] },
-        ipynb:    { ok: ['마크다운 셀', '코드 셀·텍스트 출력'],               warn: ['이미지·차트 출력', '수식·위젯'] },
+        ipynb:    { ok: ['마크다운 셀', '코드 셀·텍스트 출력'],               warn: ['차트 위젯', '일부 복잡한 수식'] },
         hwp:      { ok: [],                                                    warn: ['HWP5 바이너리 제한', '이미지·개체'] },
         hwpx:     { ok: ['원본 HWPX 직접 사용 권장'],                         warn: ['재변환 시 서식 손실'] },
     };
@@ -1460,7 +1464,7 @@ const FORMAT_INFO = {
             '코드 셀 이미지 출력(PNG/JPEG, 그래프 등)을 HWPX 그림으로 변환',
             '일반적으로 노트북 변환은 실행 가능한 노트북 보존이 아니라 읽는 문서화가 목표',
         ],
-        limits: ['차트 라이브러리의 인터랙티브·위젯 출력 미지원(정적 이미지만 변환)', 'LaTeX 수식과 실행 상태·메타데이터 미보존'],
+        limits: ['차트 라이브러리의 인터랙티브·위젯 출력 미지원(정적 이미지만 변환)', '실행 상태·메타데이터 미보존, 바꾸지 못한 LaTeX 수식은 원문 글자로 남김'],
     },
     pptx: {
         icon: '📑', svgIcon: 'icons/brand/microsoftpowerpoint.svg', name: 'PowerPoint (PPTX)',
@@ -1547,7 +1551,7 @@ const FORMAT_QUALITY_METRICS = {
     txt:   { conversion: 88, success: 97, risk: '낮음',     next: '표처럼 보이는 탭/공백 열을 선택적으로 표 IR로 승격하는 실험을 관리자 모드에서 검증한다.' },
     csv:   { conversion: 82, success: 94, risk: '낮음',     next: 'XLSX 다중 시트 선택, 셀 병합/색상 일부 보존을 별도 옵션으로 확장한다.' },
     json:  { conversion: 76, success: 90, risk: '중간',     next: '깊은 중첩 요약 규칙과 큰 JSON 스트리밍/샘플링 미리보기를 추가한다.' },
-    ipynb: { conversion: 78, success: 88, risk: '중간',     next: 'LaTeX 수식 fallback, 차트 라이브러리 위젯 출력, 실행 결과 접기 옵션을 단계적으로 추가한다.' },
+    ipynb: { conversion: 78, success: 88, risk: '중간',     next: '차트 라이브러리 위젯 출력, 실행 결과 접기 옵션을 단계적으로 추가한다.' },
     hwp:   { conversion: 55, success: 75, risk: '중간',     next: '@rhwp/core로 표·이미지·글머리 구조까지 읽어오면 보존률이 추가로 오른다. HWPX 재저장 안내는 최고 품질 경로로 계속 유지한다.' },
 };
 
@@ -2054,6 +2058,11 @@ function initOptions() {
             scheduleSelectedFileIrAnalysis();
         });
     }
+
+    for (const [id, key] of [['doc-summary', 'docSummary'], ['doc-keywords', 'docKeywords']]) {
+        document.getElementById(id)?.addEventListener('input', event => { state[key] = event.target.value.trim(); });
+    }
+    initTemplateImport();
 
     // 문서 제목 기준 (문서 첫 문장/파일 이름/직접 입력)
     const titleSourceBtns = document.querySelectorAll('.seg-btn[data-title-source]');
@@ -3597,6 +3606,51 @@ function initStylePresets() {
     syncStylePresetUi();
 }
 
+const TEMPLATE_HINT = 'HWPX 양식의 글꼴·크기·줄 간격·용지·여백·표 머리행 색을 그대로 씁니다. 파일은 서버로 보내지 않습니다.';
+
+/** 양식 HWPX의 글꼴·크기·줄 간격·용지·여백·표 머리행 색을 설정에 옮긴다. 파일은 이 화면에서만 읽는다. */
+function initTemplateImport() {
+    const button = document.getElementById('template-import-btn');
+    const input = document.getElementById('template-file');
+    if (!button || !input) return;
+    button.addEventListener('click', () => { input.value = ''; input.click(); });
+    input.addEventListener('change', async () => {
+        const file = input.files?.[0];
+        if (!file) return;
+        const note = document.getElementById('template-import-note');
+        try {
+            if (file.size > 50 * 1024 * 1024) throw new Error('양식 파일은 50MB까지 읽습니다.');
+            const { readTemplateStyle } = await import('./template.js');
+            const style = await readTemplateStyle(file);
+            // 목록에 없는 글꼴·크기·줄 간격은 이번 화면에서만 쓸 수 있게 추가한다.
+            for (const [id, value, label] of [['doc-font', style.fontName, style.fontName],
+                ['font-size', style.fontSize, `${style.fontSize}pt`], ['line-spacing', style.lineSpacing, `${style.lineSpacing}%`]]) {
+                const select = document.getElementById(id);
+                if (value == null || !select || Array.from(select.options).some(option => option.value === String(value))) continue;
+                select.add(new Option(`${label} (양식)`, String(value)));
+            }
+            applyWorkspaceOptions({ docFont: style.fontName, fontSize: style.fontSize, lineSpacing: style.lineSpacing,
+                paperSize: style.paperSize, orientation: style.orientation });
+            if (style.marginsMm) {
+                for (const [side, value] of Object.entries(style.marginsMm)) {
+                    const el = document.getElementById(`margin-${side}`);
+                    if (el) el.value = value;
+                }
+                syncMarginInputs();
+            }
+            state.templateHeaderBg = style.tableHeaderBg;
+            syncStylePresetUi();
+            const got = [style.fontName, style.fontSize && `${style.fontSize}pt`, style.lineSpacing && `줄 ${style.lineSpacing}%`,
+                style.paperSize && `${style.paperSize} ${style.orientation === 'landscape' ? '가로' : '세로'}`,
+                style.marginsMm && '여백', style.tableHeaderBg && '표 머리행 색'].filter(Boolean);
+            const lost = [!style.paperSize && '용지 크기', !style.marginsMm && '여백', !style.fontName && '글꼴'].filter(Boolean);
+            if (note) note.textContent = `${file.name}에서 가져옴: ${got.join(' · ')}${lost.length ? ` / 가져오지 못함: ${lost.join(' · ')}` : ''}`;
+        } catch (error) {
+            if (note) note.textContent = `양식을 읽지 못했습니다. ${error.message}`;
+        }
+    });
+}
+
 /** 저장된 설정을 기존 컨트롤 계약과 localStorage 키를 통해 복원한다. */
 function applyWorkspaceOptions(options = {}) {
     const setSelect = (id, value) => {
@@ -3847,6 +3901,15 @@ async function convertOneFile(file, statusPrefix = '', outputFontName = state.do
     // 공문서 항목 들여쓰기 — 파싱 뒤, 렌더 전에 IR에 깊이를 표시한다.
     // 파서는 원본 문법만 해석하고 이 규칙은 포맷과 무관하므로 공통 IR 단계에서
     // 적용한다(MD·HWP·PDF 어느 입력이든 같게 동작한다).
+    if (state.queue.length === 1) {
+        if (state.docSummary) ir.summary = state.docSummary;
+        if (state.docKeywords) ir.keywords = state.docKeywords;
+    }
+    if (state.templateHeaderBg) {
+        const { applyTableHeaderBg } = await import('./template.js');
+        applyTableHeaderBg(ir, state.templateHeaderBg);
+    }
+
     state.govDocReport = null;
     if (state.govDocIndent) {
         try {
@@ -3919,6 +3982,7 @@ async function convertOneFile(file, statusPrefix = '', outputFontName = state.do
         validation = { pass: false, issues: ['검증 실행 오류: ' + e.message] };
     }
     validation.assetWarnings = Array.isArray(ir.assetWarnings) ? ir.assetWarnings : [];
+    validation.advice = checkDocument(ir);
     validation.notices = [...(ir.notices || []), ...docxStructureNotices(ir.audit, validation.metrics)];
     setStepState('validate', validation.pass ? 'done' : 'error');
     setProgress(82);
@@ -4001,6 +4065,7 @@ function showResult({ url, fileName, size, validation }) {
     const issues = Array.isArray(validation.issues) ? validation.issues : [];
     const assetWarnings = Array.isArray(validation.assetWarnings) ? validation.assetWarnings : [];
     const notices = Array.isArray(validation.notices) ? validation.notices : [];
+    const advice = Array.isArray(validation.advice) ? validation.advice : [];
     const issuePreview = issues.slice(0, 3);
     const sourceAudit = state.ir?.audit?.sourceFormat === 'docx' ? state.ir.audit : null;
     // PDF는 구조를 추론하므로, 추론에 쓴 근거를 사용자에게 그대로 보여준다.
@@ -4091,6 +4156,15 @@ function showResult({ url, fileName, size, validation }) {
                     ${notices.map(item => `<li>${escHtml(noticeText(item))}</li>`).join('')}
                 </ul>
             </div>
+            ` : ''}
+            ${advice.length ? `
+            <details class="result-advice">
+                <summary>읽기 쉬운 문서 점검 — 고치면 좋은 점 ${advice.length}가지</summary>
+                <p>사람과 AI가 표와 그림을 잘못 읽지 않게 돕는 안내입니다. 파일은 그대로 써도 됩니다.</p>
+                <ul>
+                    ${advice.map(item => `<li>${escHtml(item.message)}</li>`).join('')}
+                </ul>
+            </details>
             ` : ''}
             ${govReport && govReport.applied > 0 ? `
             <div class="result-gov-note">
@@ -4684,7 +4758,7 @@ function getConversionSummaryForExt(ext) {
         },
         ipynb: {
             preserved: '마크다운 셀, 코드 셀, 텍스트 출력과 오류 출력, 코드 셀 이미지 출력(PNG/JPEG)',
-            lossy: '실행 상태, 차트 라이브러리 위젯 출력, LaTeX 수식, 메타데이터',
+            lossy: '실행 상태, 차트 라이브러리 위젯 출력, 메타데이터, 일부 복잡한 LaTeX 수식(원문 글자로 남김)',
         },
         hwp: {
             preserved: 'HWP5 본문 텍스트를 문단 단위로 추출, HWPX 오업로드 시 XML 텍스트와 일부 표',
@@ -5687,6 +5761,15 @@ function resetConverterState() {
 
     state.docType = 'plain';
     state.customTitle = '';
+    state.docSummary = '';
+    state.docKeywords = '';
+    state.templateHeaderBg = null;
+    for (const id of ['doc-summary', 'doc-keywords']) {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+    }
+    const templateNote = document.getElementById('template-import-note');
+    if (templateNote) templateNote.textContent = TEMPLATE_HINT;
     state.titleSource = 'heading';
     state.docFont = '휴먼명조';
     state.fontSize = 12;
@@ -5945,6 +6028,7 @@ function irRunsToHtml(runs) {
         if (r.footnote) { h += `<sup class="ir-fn" title="${escHtml(r.footnote)}">[주]</sup>`; continue; }
         let t = escHtml(r.text || '');
         if (!t) continue;
+        if (r.equation) { h += `<span class="ir-equation" title="한글 수식으로 들어갑니다">${t}</span>`; continue; }
         if (r.code) { h += `<code>${t}</code>`; continue; }
         if (r.bold) t = `<strong>${t}</strong>`;
         if (r.italic) t = `<em>${t}</em>`;
