@@ -355,7 +355,7 @@ async function main() {
                 paperSize: o.paperSize,
                 orientation: o.orientation,
                 lineSpacingPercent: o.lineSpacingPercent,
-                options: { showHorizontalRules: o.showHorizontalRules },
+                options: { showHorizontalRules: o.showHorizontalRules, pageNumber: o.pageNumber },
             });
 
             const outPath = outputPathFor(input, o);
@@ -366,6 +366,11 @@ async function main() {
             const outRel = path.relative(process.cwd(), outPath) || outPath;
             log(`✓ ${rel} → ${outRel}`);
             log(`  ${bytes.length.toLocaleString()}B · 문단 ${m.paragraphs ?? '?'} · 표 ${m.tables ?? 0}`);
+
+            // 빠지거나 바뀐 내용은 -q에서도 보이도록 표준 오류로 알린다(실패는 아니다).
+            for (const notice of ir.notices || []) {
+                console.error(`  ! ${notice.message}${notice.count > 1 ? ` (${notice.count}건)` : ''}`);
+            }
 
             // 구조 경고는 삼키지 않는다. 파일은 남기되 종료 코드로 알린다.
             if (!validation.pass) {

@@ -1565,8 +1565,8 @@ async function validateCommercialUx(page) {
   assert(await page.locator('#workflow-hint').count() === 0,
     'ux: 고정 1/2/3단계 안내가 남아 있음');
 
-  // ESC 전체 초기화는 "더 알아보기" 포맷 탭이 열려 있어도 버튼·패널을 함께 닫아야 한다.
-  // (resetConverterState()가 stylePolicy 등 다른 상태도 초기화하므로 이 함수의 마지막에 둔다.)
+  // ESC는 "더 알아보기" 포맷 탭의 버튼·패널을 함께 닫는다. 작업물은 지우지 않는다
+  // (작업물 유지는 tests/input-fidelity-e2e.js가 확인한다).
   await page.locator('[data-workspace-route="guide"]').first().click();
   await page.waitForFunction(() => document.body.dataset.workspaceRoute === 'guide');
   assert(await page.locator('.format-tab.active').count() === 1,
@@ -1574,9 +1574,9 @@ async function validateCommercialUx(page) {
   await page.keyboard.press('Escape');
   await page.waitForTimeout(200);
   assert(await page.locator('.format-tab.active').count() === 0,
-    'ux: ESC 초기화 후 포맷 탭 버튼이 열린 상태로 남음');
+    'ux: ESC 후 포맷 탭 버튼이 열린 상태로 남음');
   assert(await page.locator('.format-panel.active').count() === 0,
-    'ux: ESC 초기화 후 포맷 패널이 열린 상태로 남음');
+    'ux: ESC 후 포맷 패널이 열린 상태로 남음');
 
   console.log('PASS UX    keyboard, modal, warning download, PWA scope');
 }

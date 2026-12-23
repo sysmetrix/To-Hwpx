@@ -1,0 +1,230 @@
+'use strict';
+
+/**
+ * [입력 충실도 게이트] 원본 내용이 조용히 바뀌거나 사라지지 않는지 본다.
+ *
+ * 실무 문서에서 실제로 깨졌던 입력만 모았다(물결표 범위, 날짜, 이어지는 번호, 칸 안 줄바꿈,
+ * 가나다 번호, 미주, 콘텐츠 컨트롤, 한 문단의 여러 그림, 숨김 시트, 엑셀 날짜).
+ * 뒤쪽은 작업물이 사라지지 않는지(Esc·빈 파일·바꾸기/추가·내용 수정)를 화면에서 확인한다.
+ */
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const JSZip = require('jszip');
+const { chromium } = require('playwright');
+const { listenOnSafePort } = require('./listen');
+
+const ROOT = path.resolve(__dirname, '..');
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.wasm': 'application/wasm' };
+const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"';
+const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+
+let failed = 0;
+function check(ok, name, detail = '') {
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok || !detail ? '' : ` — ${detail}`}`);
+  if (!ok) failed++;
+}
+
+function rels(items) {
+  return `${HEAD}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${items
+    .map(([id, type, target]) => `<Relationship Id="${id}" Type="${REL}/${type}" Target="${target}"/>`).join('')}</Relationships>`;
+}
+
+async function buildDocx() {
+  const p = (body, pPr = '') => `<w:p>${pPr ? `<w:pPr>${pPr}</w:pPr>` : ''}${body}</w:p>`;
+  const t = text => `<w:r><w:t xml:space="preserve">${text}</w:t></w:r>`;
+  const num = (id, level = 0) => `<w:numPr><w:ilvl w:val="${level}"/><w:numId w:val="${id}"/></w:numPr>`;
+  const pic = (id, n) => `<w:r><w:drawing><wp:inline><wp:extent cx="360000" cy="360000"/><wp:docPr id="${n}" name="p${n}"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:blipFill><a:blip r:embed="${id}"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
+  const tc = (text, merge = '') => `<w:tc><w:tcPr><w:tcW w:w="2400" w:type="dxa"/>${merge}</w:tcPr>${p(t(text))}</w:tc>`;
+  const body = [
+    p(t('추진 계획'), '<w:pStyle w:val="Title"/>'),
+    p(t('가나다 첫째'), num(1)), p(t('가나다 둘째'), num(1)),
+    p(t('중간 설명 문단')),
+    p(t('가나다 셋째'), num(1)),
+    `<w:sdt><w:sdtContent>${p(t('콘텐츠 컨트롤 본문'))}</w:sdtContent></w:sdt>`,
+    p(`${t('미주가 있는 문장')}<w:r><w:endnoteReference w:id="2"/></w:r>`),
+    p(pic('rId4', 1) + pic('rId5', 2)),
+    `<w:tbl><w:tblGrid><w:gridCol w:w="2400"/><w:gridCol w:w="2400"/></w:tblGrid>
+      <w:tr>${tc('세로병합', '<w:vMerge w:val="restart"/>')}${tc('나')}</w:tr>
+      <w:tr>${tc('', '<w:vMerge/>')}${tc('다')}</w:tr></w:tbl>`,
+    '<w:sectPr><w:headerReference w:type="first" r:id="rId6"/><w:headerReference w:type="default" r:id="rId7"/><w:titlePg/></w:sectPr>',
+  ].join('');
+  const zip = new JSZip();
+  zip.file('[Content_Types].xml', `${HEAD}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/></Types>`);
+  zip.file('_rels/.rels', rels([['rId1', 'officeDocument', 'word/document.xml']]));
+  zip.file('word/_rels/document.xml.rels', rels([['rId1', 'styles', 'styles.xml'], ['rId2', 'numbering', 'numbering.xml'],
+    ['rId3', 'endnotes', 'endnotes.xml'], ['rId4', 'image', 'media/a.png'], ['rId5', 'image', 'media/b.png'],
+    ['rId6', 'header', 'header1.xml'], ['rId7', 'header', 'header2.xml']]));
+  zip.file('word/document.xml', `${HEAD}<w:document ${W}><w:body>${body}</w:body></w:document>`);
+  zip.file('word/styles.xml', `${HEAD}<w:styles ${W}><w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/></w:style></w:styles>`);
+  zip.file('word/numbering.xml', `${HEAD}<w:numbering ${W}><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="ganada"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>`);
+  zip.file('word/endnotes.xml', `${HEAD}<w:endnotes ${W}><w:endnote w:id="2">${p(t('미주 내용입니다'))}</w:endnote></w:endnotes>`);
+  zip.file('word/header1.xml', `${HEAD}<w:hdr ${W}>${p(t('첫쪽전용머리글'))}</w:hdr>`);
+  zip.file('word/header2.xml', `${HEAD}<w:hdr ${W}>${p(t('기본머리글'))}</w:hdr>`);
+  zip.file('word/media/a.png', PNG);
+  zip.file('word/media/b.png', PNG);
+  return zip.generateAsync({ type: 'nodebuffer' });
+}
+
+async function buildXlsx() {
+  const s = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+  const cell = (ref, text) => `<c r="${ref}" t="inlineStr"><is><t>${text}</t></is></c>`;
+  const zip = new JSZip();
+  zip.file('[Content_Types].xml', `${HEAD}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${[1, 2, 3].map(n => `<Override PartName="/xl/worksheets/sheet${n}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`);
+  zip.file('_rels/.rels', rels([['rId1', 'officeDocument', 'xl/workbook.xml']]));
+  zip.file('xl/_rels/workbook.xml.rels', rels([1, 2, 3].map(n => [`rId${n}`, 'worksheet', `worksheets/sheet${n}.xml`]).concat([['rId4', 'styles', 'styles.xml']])));
+  zip.file('xl/workbook.xml', `${HEAD}<workbook xmlns="${s}" xmlns:r="${REL}"><sheets><sheet name="숨김자료" sheetId="1" state="hidden" r:id="rId1"/><sheet name="실적" sheetId="2" r:id="rId2"/><sheet name="참고" sheetId="3" r:id="rId3"/></sheets></workbook>`);
+  zip.file('xl/styles.xml', `${HEAD}<styleSheet xmlns="${s}"><fonts count="1"><font/></fonts><fills count="1"><fill/></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="14" applyNumberFormat="1"/></cellXfs></styleSheet>`);
+  zip.file('xl/worksheets/sheet1.xml', `${HEAD}<worksheet xmlns="${s}"><sheetData><row r="1">${cell('A1', '숨김값')}</row></sheetData></worksheet>`);
+  zip.file('xl/worksheets/sheet2.xml', `${HEAD}<worksheet xmlns="${s}"><sheetData><row r="1">${cell('A1', '일자')}${cell('B1', '합계')}</row><row r="2"><c r="A2" s="1"><v>46380</v></c><c r="B2"><f>SUM(C1:C9)</f></c></row></sheetData></worksheet>`);
+  zip.file('xl/worksheets/sheet3.xml', `${HEAD}<worksheet xmlns="${s}"><sheetData><row r="1">${cell('A1', '참고값')}</row></sheetData></worksheet>`);
+  return zip.generateAsync({ type: 'nodebuffer' });
+}
+
+async function main() {
+  const server = http.createServer((request, response) => {
+    const relative = decodeURIComponent(new URL(request.url, 'http://localhost').pathname).replace(/^\/+/, '') || 'index.html';
+    const target = path.resolve(ROOT, relative);
+    if (!target.startsWith(ROOT + path.sep) || !fs.existsSync(target) || fs.statSync(target).isDirectory()) {
+      response.writeHead(404).end(); return;
+    }
+    response.setHeader('Content-Type', TYPES[path.extname(target).toLowerCase()] || 'application/octet-stream');
+    response.end(fs.readFileSync(target));
+  });
+  const port = await listenOnSafePort(server);
+  const browser = await chromium.launch();
+  try {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    await context.addInitScript(() => {
+      if (window.top !== window) return;   // 샌드박스 미리보기 틀에는 저장소가 없다
+      localStorage.setItem('tohwpx_analytics_consent', 'denied');
+      localStorage.setItem('tohwpx_autoDownload', 'false');
+    });
+    const page = await context.newPage();
+    const pageErrors = [];
+    page.on('pageerror', error => pageErrors.push(error.message));
+    await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => window.__appReady);
+
+    const parse = async (name, data) => page.evaluate(async ({ name, base64 }) => {
+      const { fileToIR } = await import('/js/parsers.js');
+      const bytes = Uint8Array.from(atob(base64), ch => ch.charCodeAt(0));
+      const ir = await fileToIR(new File([bytes], name));
+      return JSON.parse(JSON.stringify(ir, (key, value) => (key === 'data' ? '[bytes]' : value)));
+    }, { name, base64: Buffer.from(data).toString('base64') });
+    const has = (ir, text) => JSON.stringify(ir.blocks).includes(text);
+    const codes = ir => (ir.notices || []).map(item => item.code);
+
+    // ── Markdown ──
+    let ir = await parse('a.md', '1~3월 및 5~7월\n\n2026. 12. 24. 시행\n\n3. 셋째\n4. 넷째\n\n|가|나|\n|-|-|\n|x<br>y|[링크](https://example.com)|\n');
+    check(has(ir, '1~3월 및 5~7월') && !has(ir, '"strike":true'), 'MD 물결표 범위가 취소선이 되지 않음', JSON.stringify(ir.blocks[0]));
+    check(has(ir, '2026. 12. 24. 시행'), 'MD 날짜로 시작하는 줄이 목록이 되지 않음', JSON.stringify(ir.blocks));
+    check(ir.blocks.some(b => b.type === 'list' && Number(b.start ?? b.items?.[0]?.number ?? 0) === 3) || /"3\.?"|:3[,}]/.test(JSON.stringify(ir.blocks)), 'MD 3번부터 시작하는 번호 유지', JSON.stringify(ir.blocks));
+    check(/x\\ny/.test(JSON.stringify(ir.blocks)), 'MD 칸 안 <br> 줄바꿈 유지', JSON.stringify(ir.blocks.at(-1)));
+    check(has(ir, '"href":"https://example.com'), 'MD 표 안 링크 유지');
+    ir = await parse('b.md', '```\n[^1] 코드\n2026. 1. 2.\n```\n\n본문[^1]\n\n[^1]: 각주 글\n');
+    check(has(ir, '[^1] 코드') && has(ir, '각주 글'), 'MD 코드 안 각주 모양은 그대로, 본문 각주는 각주로', JSON.stringify(ir.blocks));
+
+    ir = await parse('c.md', `앞 <img src="data:image/png;base64,${PNG.toString('base64')}" alt="로고" width="80"> 뒤\n\n<div align="center">\n<img src='data:image/png;base64,${PNG.toString('base64')}'>\n<p>설명</p>\n</div>\n`);
+    check(ir.blocks.filter(b => b.type === 'image').length === 2 && has(ir, '설명') && !has(ir, '<img'), 'MD 태그로 넣은 그림도 그림으로', JSON.stringify(ir.blocks).slice(0, 600));
+
+    // ── HTML · TXT ──
+    ir = await parse('a.html', '<p>첫 줄<br>둘째 줄</p><table><tr><td>칸<br>아래</td></tr></table><img src="x.png">');
+    check(ir.blocks[0].runs.map(run => run.text).join('') === '첫 줄\n둘째 줄' && /칸\\n아래/.test(JSON.stringify(ir.blocks)), 'HTML <br> 유지', JSON.stringify(ir.blocks));
+    check(codes(ir).includes('HTML_IMAGE_SKIPPED'), 'HTML 그림 누락을 알림', JSON.stringify(ir.notices));
+    ir = await parse('a.txt', '3. 셋째\n4. 넷째\n\n2026. 12. 24.');
+    check(/"3\.?"|:3[,}]|3\. 셋째/.test(JSON.stringify(ir.blocks)) && has(ir, '2026. 12. 24.'), 'TXT 번호와 날짜 원문 유지', JSON.stringify(ir.blocks));
+
+    // ── DOCX ──
+    const docx = await buildDocx();
+    ir = await parse('a.docx', docx);
+    const flat = JSON.stringify(ir.blocks);
+    check(/"나\."/.test(flat) && /"다\."/.test(flat), 'DOCX 가나다 번호와 끊겼다 이어지는 번호', flat.slice(0, 900));
+    check(has(ir, '콘텐츠 컨트롤 본문'), 'DOCX 콘텐츠 컨트롤 안 본문');
+    check(has(ir, '미주 내용입니다'), 'DOCX 미주');
+    check(ir.blocks.filter(b => b.type === 'image').length === 2, 'DOCX 한 문단의 그림 2개', flat.slice(0, 900));
+    check(JSON.stringify(ir).includes('기본머리글') && !JSON.stringify(ir).includes('첫쪽전용머리글'), 'DOCX 기본 머리글 선택');
+
+    // ── XLSX ──
+    const xlsx = await buildXlsx();
+    ir = await parse('a.xlsx', xlsx);
+    check(!has(ir, '숨김값') && has(ir, '일자'), 'XLSX 숨김 시트를 건너뛰고 보이는 시트 사용', JSON.stringify(ir.blocks));
+    check(has(ir, '2026-12-24'), 'XLSX 날짜를 연-월-일로', JSON.stringify(ir.blocks));
+    check(codes(ir).includes('XLSX_SHEETS_SKIPPED') && codes(ir).includes('XLSX_FORMULA_WITHOUT_VALUE'), 'XLSX 옮기지 않은 시트·빈 수식을 알림', JSON.stringify(ir.notices));
+
+    // ── IPYNB ──
+    ir = await parse('a.ipynb', JSON.stringify({ nbformat: 4, metadata: {}, cells: [
+      { cell_type: 'markdown', source: ['# 첫 제목'] }, { cell_type: 'markdown', source: ['# 둘째 제목'] },
+      { cell_type: 'code', source: ['1/0'], outputs: [{ output_type: 'error', ename: 'ZeroDivisionError', evalue: 'division', traceback: ['\u001b[0;31mZeroDivisionError\u001b[0m: division'] }] }] }));
+    check(ir.title === '첫 제목' && has(ir, '둘째 제목'), 'IPYNB 둘째 대제목이 사라지지 않음', JSON.stringify(ir));
+    check(has(ir, 'ZeroDivisionError') && !has(ir, '\\u001b'), 'IPYNB 오류 출력(색 코드 제거)', JSON.stringify(ir.blocks));
+
+    // ── 화면: 작업물이 사라지지 않는가 ──
+    const mdFile = (name, body) => ({ name, mimeType: 'text/markdown', buffer: Buffer.from(body) });
+    const names = () => page.locator('#drop-zone .file-name').textContent();
+    await page.setInputFiles('#file-input', mdFile('first.md', '# 첫 파일\n\n본문'));
+    await page.locator('body').click({ position: { x: 3, y: 400 } });
+    await page.keyboard.press('Escape');
+    check(await names() === 'first.md', '화면 Esc가 선택한 파일을 지우지 않음');
+    await page.setInputFiles('#file-input', mdFile('empty.md', ''));
+    check(await names() === 'first.md' && /빈 파일/.test(await page.locator('#app-toast').textContent()), '화면 빈 파일을 이유와 함께 거절');
+
+    const pick = async (selector, file) => {
+      const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.locator(selector).evaluate(node => node.click())]);
+      await chooser.setFiles(file);
+    };
+    await pick('#drop-zone [data-file-pick="replace"]', mdFile('second.md', '# 둘째'));
+    check(await names() === 'second.md', '화면 "다른 파일로 바꾸기"가 파일을 바꿈', await names());
+    await pick('#drop-zone [data-file-pick="add"]', mdFile('third.md', '# 셋째'));
+    check(/2개 파일/.test(await names()), '화면 "파일 추가"가 파일을 더함', await names());
+
+    await page.locator('#queue-clear-btn').evaluate(node => node.click());
+    await page.setInputFiles('#file-input', { name: 'report.xlsx', mimeType: 'application/octet-stream', buffer: xlsx });
+    await page.waitForFunction(() => !document.getElementById('convert-btn').disabled);
+    await page.locator('#convert-btn').evaluate(node => node.click());
+    await page.locator('#download-link').waitFor({ state: 'attached', timeout: 30000 });
+    const notice = await page.locator('.result-notices').textContent().catch(() => '');
+    check(/참고/.test(notice) && /수식/.test(notice), '화면 결과 카드에 빠진 내용 표시', notice);
+    check(!/주요 구조 검증 PASS/.test(await page.locator('#result-area').textContent()), '화면 빠진 내용이 있으면 PASS로만 말하지 않음');
+    const blocked = () => page.evaluate(() => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; });
+    check(await blocked(), '화면 받지 않은 결과가 있으면 닫기 전 확인');
+    const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#download-link').evaluate(node => node.click())]);
+    await download.path();
+    check(!(await blocked()), '화면 받은 뒤에는 확인하지 않음');
+
+    page.once('dialog', dialog => dialog.accept());
+    await page.locator('#mode-paste').evaluate(node => node.click());
+    await page.locator('#paste-input').fill('# 직접 입력\n\n고칠 내용');
+    await page.waitForFunction(() => !document.getElementById('convert-btn').disabled);
+    await page.locator('#convert-btn').evaluate(node => node.click());
+    await page.locator('#edit-paste-btn').waitFor({ state: 'visible', timeout: 30000 });
+    await page.locator('#edit-paste-btn').click();
+    await page.locator('#paste-input').waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
+    check(await page.locator('#paste-input').isVisible() && /고칠 내용/.test(await page.locator('#paste-input').inputValue()), '화면 "내용 수정"으로 입력 글에 돌아감');
+
+    // DOCX 구조가 온전하면 손실 알림이 없어야 한다(세로 병합을 손실로 오판하지 않기).
+    const structure = await page.evaluate(async () => {
+      const { docxStructureNotices } = await import('/js/docx-audit.js');
+      const audit = { sourceFormat: 'docx', metrics: { tables: 1, rows: 2, cells: 4, mergedCells: 1 } };
+      return { same: docxStructureNotices(audit, { tables: 1, rows: 2, cells: 3 }).length, lost: docxStructureNotices(audit, { tables: 0, rows: 0, cells: 0 }).length };
+    });
+    check(structure.same === 0 && structure.lost === 1, 'DOCX 표 개수 비교(병합은 정상, 감소는 알림)', JSON.stringify(structure));
+    await page.locator('#mode-upload').evaluate(node => node.click());
+    await page.setInputFiles('#file-input', { name: 'plan.docx', mimeType: 'application/octet-stream', buffer: docx });
+    await page.waitForFunction(() => !document.getElementById('convert-btn').disabled);
+    await page.locator('#convert-btn').evaluate(node => node.click());
+    await page.locator('.result-source-audit').waitFor({ state: 'attached', timeout: 30000 });
+    check(await page.locator('.result-notices').count() === 0, '화면 온전한 DOCX에는 손실 알림 없음', await page.locator('#result-area').textContent());
+    check(pageErrors.length === 0, '화면 스크립트 오류 없음', pageErrors.join(' | '));
+  } finally {
+    await browser.close();
+    server.close();
+  }
+  console.log(failed ? `INPUT FIDELITY: FAIL (${failed})` : 'INPUT FIDELITY: PASS');
+  process.exit(failed ? 1 : 0);
+}
+
+main().catch(error => { console.error('실행 실패:', error); process.exit(1); });

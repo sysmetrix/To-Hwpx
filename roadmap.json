@@ -92,20 +92,29 @@
     {
       "id": "phase-11",
       "name": "내용이 바뀌지 않게",
-      "status": "planned",
-      "versions": [],
-      "prs": [],
+      "status": "done",
+      "versions": [
+        "4.22.2"
+      ],
+      "prs": [
+        180
+      ],
       "goal": "조용한 손실을 없애고, 남는 손실은 드러낸다.",
       "items": [
         {
           "title": "입력 훼손 수정",
-          "status": "planned",
+          "status": "done",
           "note": "물결표·날짜·번호·줄바꿈·제목."
         },
         {
           "title": "파일별 손실 보고",
-          "status": "planned",
-          "note": "개수가 다르면 PASS를 주지 않는다."
+          "status": "done",
+          "note": "ir.notices와 DOCX 구조 비교. 빠진 내용이 있으면 PASS로만 말하지 않는다."
+        },
+        {
+          "title": "작업물 보호",
+          "status": "done",
+          "note": "Esc 초기화·5분 링크 만료 제거, 바꾸기/추가 구분, 내용 수정, 닫기 전 확인."
         }
       ]
     },
@@ -522,6 +531,12 @@
     }
   ],
   "gates": [
+    {
+      "script": "test:input",
+      "label": "원본 내용이 바뀌지 않는지",
+      "since": "4.22.2",
+      "checks": "실무에서 깨졌던 입력(물결표·날짜·번호·미주·숨김 시트 등)과 작업물 유지"
+    },
     {
       "script": "test:structure",
       "label": "한글이 아는 구조인지",

@@ -49,13 +49,18 @@ function delimitedEvidence(text) {
     ];
     for (const candidate of candidates) {
         const counts = lines.map(line => count(line, candidate.delimiter));
-        const positive = counts.filter(value => value > 0);
-        if (positive.length >= Math.min(2, lines.length) && new Set(positive).size === 1) {
-            // 두 줄에 쉼표 하나씩 있는 일반 문장은 흔하다. 이를 2열 CSV로 오인하면
-            // 문장이 표로 바뀌므로, 쉼표 1개짜리는 최소 3행에서만 자동 적용한다.
-            if (candidate.delimiter === ',' && positive[0] === 1 && lines.length < 3) continue;
-            return { label: candidate.label, columns: positive[0] + 1 };
+        const tally = new Map();
+        for (const value of counts) if (value > 0) tally.set(value, (tally.get(value) || 0) + 1);
+        const [separators, rows] = [...tally].sort((a, b) => b[1] - a[1])[0] || [0, 0];
+        // 표라면 거의 모든 줄의 열 수가 같다. 쉼표가 든 문장 몇 줄은 표가 아니다.
+        if (rows < 2 || rows / lines.length < 0.8) continue;
+        if (candidate.delimiter === ',') {
+            if (separators === 1 && lines.length < 3) continue;
+            // 쉼표 뒤가 띄어쓰기고 문장부호로 끝나면 문장이다.
+            const sentences = lines.filter(line => /, /.test(line) && /[.!?。다요]\s*$/.test(line)).length;
+            if (sentences / lines.length > 0.5) continue;
         }
+        return { label: candidate.label, columns: separators + 1 };
     }
     return null;
 }
@@ -78,11 +83,6 @@ export function detectDirectInput({ plainText = '', htmlText = '' } = {}) {
             }
         }
     }
-    const delimited = delimitedEvidence(text);
-    if (delimited) {
-        return result('csv', delimited.label === '탭' ? 0.97 : 0.91,
-            `${delimited.label}로 구분된 ${delimited.columns}열 표가 반복됩니다.`, ['txt']);
-    }
     if (/<(?:!doctype|html|head|body|title|p|div|table|h[1-6]|ul|ol|blockquote|pre|br)\b[^>]*>/i.test(text)) {
         return result('html', 0.94, 'HTML 문서 태그가 확인되었습니다.', ['txt']);
     }
@@ -94,6 +94,12 @@ export function detectDirectInput({ plainText = '', htmlText = '' } = {}) {
         [/\[[^\]]+\]\((?:https?:|mailto:)[^)]+\)/i, '링크'],
         [/(?:\*\*|__)[^\n]+(?:\*\*|__)/, '강조'],
     ].filter(([pattern]) => pattern.test(text)).map(([, label]) => label);
+    const delimited = delimitedEvidence(text);
+    // 제목·표·코드 같은 Markdown 문법이 있으면 쉼표가 많아도 Markdown이다.
+    if (delimited && !mdSignals.length) {
+        return result('csv', delimited.label === '탭' ? 0.97 : 0.91,
+            `${delimited.label}로 구분된 ${delimited.columns}열 표가 반복됩니다.`, ['txt']);
+    }
     if (mdSignals.length) {
         const confidence = Math.min(0.96, 0.68 + mdSignals.length * 0.08);
         return result('md', confidence, `Markdown ${mdSignals.join('·')} 문법이 확인되었습니다.`, ['txt']);

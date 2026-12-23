@@ -2946,6 +2946,20 @@ a:hover { text-decoration: underline; }
     line-height: 1.5;
 }
 
+.result-notices {
+    margin: 0 0 12px;
+    padding: 10px 12px;
+    border: 1px solid var(--c-warnwash-border);
+    border-radius: var(--radius-md);
+    background: var(--c-warnwash-bg);
+    color: var(--c-warning);
+    font-size: 0.82rem;
+    line-height: 1.55;
+}
+.result-notices ul { margin: 4px 0 0; padding-left: 18px; }
+.batch-row-notice { display: block; margin-top: 2px; color: var(--c-warning); font-size: 0.78rem; }
+.file-change-group { display: flex; flex-wrap: wrap; gap: 6px; }
+
 .result-summary {
     display: grid;
     gap: 0;

@@ -330,6 +330,13 @@ async function renderAndReport(ir, args, sourceLabel) {
         lines.push(`  (outputPath를 주지 않아 파일로 쓰지 않았습니다)`);
     }
 
+    if (ir.notices?.length) {
+        lines.push('', '빠지거나 바뀐 내용:');
+        for (const notice of ir.notices) {
+            lines.push(`  - ${notice.message}${notice.count > 1 ? ` (${notice.count}건)` : ''}`);
+        }
+    }
+
     lines.push('', '구조 검증은 한컴에서 실제로 보이는지까지는 보증하지 않습니다. 최종 확인은 한컴오피스에서 하세요.');
     return { isError: false, text: lines.join('\n') };
 }

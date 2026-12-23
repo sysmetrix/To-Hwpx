@@ -96,7 +96,11 @@ jobs:
       - name: 정적 파일 업로드
         uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
+          # 배포만 다시 실행해도 앞 시도의 산출물과 이름이 겹치지 않게 한다.
+          name: github-pages-${{ github.run_attempt }}
           path: "_site"
       - name: GitHub Pages 배포
         id: deployment
         uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}

@@ -136,11 +136,23 @@ function normalizeBodySectPr(document, issueCounts, repairCounts) {
 
 function collectMetrics(document) {
     const count = localName => document.getElementsByTagNameNS(WORDPROCESSINGML_NS, localName).length;
+    // mc:Fallback은 같은 내용의 구형 사본이다. 두 번 세면 멀쩡한 문서를 손실로 판정한다.
+    const inFallback = node => {
+        for (let p = node.parentNode; p; p = p.parentNode) if (p.localName === 'Fallback') return true;
+        return false;
+    };
+    const countOnce = localName => Array.from(document.getElementsByTagNameNS(WORDPROCESSINGML_NS, localName))
+        .filter(node => !inFallback(node)).length;
+    // 세로 병합의 이어지는 칸은 HWPX에서 시작 칸 하나로 합쳐진다.
+    const mergedCells = Array.from(document.getElementsByTagNameNS(WORDPROCESSINGML_NS, 'vMerge'))
+        .filter(node => !inFallback(node) && node.parentNode?.localName === 'tcPr'
+            && (node.getAttributeNS(WORDPROCESSINGML_NS, 'val') || node.getAttribute('w:val')) !== 'restart').length;
     return {
         paragraphs: count('p'),
-        tables: count('tbl'),
-        rows: count('tr'),
-        cells: count('tc'),
+        tables: countOnce('tbl'),
+        rows: countOnce('tr'),
+        cells: countOnce('tc'),
+        mergedCells,
         lineBreaks: count('br') + count('cr'),
         drawings: count('drawing') + count('pict'),
         sections: count('sectPr'),
@@ -198,3 +210,25 @@ export function auditAndNormalizeDocxXml(xmlText) {
     };
 }
 
+/**
+ * 입력 감사값과 출력 구조를 비교해 줄어든 항목을 알린다.
+ * 패키지 구조가 정상이어도 표나 칸이 사라졌으면 '문제 없음'으로 보고하지 않기 위한 검사다.
+ */
+export function docxStructureNotices(audit, output = {}) {
+    if (audit?.sourceFormat !== 'docx' || !audit.metrics || !output) return [];
+    const source = audit.metrics;
+    const expected = {
+        표: [source.tables, output.tables],
+        행: [source.rows, output.rows],
+        칸: [source.cells - (source.mergedCells || 0), output.cells],
+    };
+    const lost = Object.entries(expected)
+        .filter(([, [before, after]]) => Number(after) < Number(before))
+        .map(([name, [before, after]]) => `${name} ${before}개 중 ${after}개`);
+    if (!lost.length) return [];
+    return [{
+        code: 'DOCX_STRUCTURE_REDUCED',
+        count: 1,
+        message: `원본보다 표 구조가 줄었습니다(${lost.join(', ')}만 옮김). 원본과 대조해 주세요.`,
+    }];
+}

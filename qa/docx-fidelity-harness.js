@@ -74,7 +74,7 @@ function checkReport(ir, output, section) {
     { id: 'audit-not-blocked', pass: ir.audit?.status !== 'blocked', detail: ir.audit?.status || 'missing' },
     { id: 'tables-exact', pass: output.tables === source.tables, detail: `${output.tables}/${source.tables}` },
     { id: 'rows-exact', pass: output.rows === source.rows, detail: `${output.rows}/${source.rows}` },
-    { id: 'cells-exact', pass: output.cells === source.cells, detail: `${output.cells}/${source.cells}` },
+    { id: 'cells-exact', pass: output.cells === source.cells - (source.mergedCells || 0), detail: `${output.cells}/${source.cells}(-${source.mergedCells || 0} 병합)` },
     {
       id: 'paragraph-retention',
       pass: !source.paragraphs || output.paragraphs >= source.paragraphs * 0.97,

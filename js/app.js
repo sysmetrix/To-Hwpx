@@ -22,7 +22,9 @@ import {
 import {
     initWorkspace, workspaceQueueChanged, workspaceReset,
     workspaceRunCompleted, workspaceRunStarted,
+    goWorkspace,
 } from './workspace.js';
+import { docxStructureNotices } from './docx-audit.js';
 // validateHwpx는 golden test의 window 재할당 패턴 지원을 위해 window에서 접근
 // (hwpx.js가 window.validateHwpx = validateHwpx 로 노출하며, 테스트가 재할당 가능)
 
@@ -95,7 +97,6 @@ const state = {
     isConverting: false,               // 변환 중 중복 실행 방지 플래그
     hwpxBlob:    null,                 // 미리보기용 마지막 변환 결과 Blob
     downloadUrl: null,                 // 마지막 변환 결과 Blob URL
-    downloadTimer: null,               // Blob URL 해제 타이머
     analysisGeneration: 0,             // 늦게 끝난 이전 파일 분석이 현재 미리보기를 덮지 못하게 하는 세대
 };
 let modalReturnFocus = null;
@@ -211,6 +212,7 @@ function initApp() {
     initModals();               // 미리보기·업데이트 내역 모달(지원 환경 탭 포함)
     initHelpDots();             // 설정 라벨의 짧은 도움말 버튼
     initQuickGuide();           // 닫아도 남는 첫 사용 흐름 안내
+    initUnsavedWorkGuard();     // 저장하지 않은 작업이 있을 때 닫기 전 확인
     initResetButton();          // 현재 선택 파일과 변환 옵션 초기화
     initTheme();                // 다크/라이트 테마 토글·시스템 동기화
     showFormatHintPlaceholder();// 파일 선택 전 포맷 힌트 영역 안내(빈칸 방지)
@@ -337,6 +339,17 @@ function resetPipeline() {
 // ─────────────────────────────────────────────────────────────────────────
 // [파일 드롭존 + 파일 선택]
 // ─────────────────────────────────────────────────────────────────────────
+
+/**
+ * 파일 선택 창을 연다. 한 개만 담긴 상태에서는 '바꾸기', 여러 개면 '추가'가 기본이다.
+ * 선택을 취소해도 다음 선택에 영향을 주지 않도록 매번 여는 시점에 방식을 정한다.
+ */
+let _filePickMode = 'add';
+function openFilePicker(mode = state.queue.length === 1 ? 'replace' : 'add') {
+    _filePickMode = mode;
+    document.getElementById('file-input')?.click();
+}
+
 function initDropZone() {
     const dropZone  = document.getElementById('drop-zone');
     const fileInput = document.getElementById('file-input');
@@ -347,15 +360,16 @@ function initDropZone() {
 
     // 클릭 → 숨겨진 <input type="file"> 트리거
     dropZone.addEventListener('click', (e) => {
-        // 드롭존 내부의 버튼(다른 파일 선택)을 클릭한 경우 제외
-        if (e.target.classList.contains('file-change')) return;
-        fileInput.click();
+        // 버튼에는 바꾸기/추가가 명시돼 있다. 그 밖의 영역은 기본 방식을 따른다.
+        openFilePicker(e.target.closest('[data-file-pick]')?.dataset.filePick);
     });
 
     // <input> 파일 선택 완료 이벤트
     fileInput.addEventListener('change', (e) => {
         if (e.target.files && e.target.files[0]) {
-            handleFileList(e.target.files);
+            const mode = _filePickMode;
+            _filePickMode = 'add';
+            handleFileList(e.target.files, mode);
             // 같은 파일을 다시 선택할 수 있도록 value 초기화
             e.target.value = '';
         }
@@ -363,9 +377,10 @@ function initDropZone() {
 
     // 키보드 접근성: role="button" 드롭존에서 Enter/Space → 파일 선택 트리거
     dropZone.addEventListener('keydown', (e) => {
+        if (e.target !== dropZone) return;   // 안쪽 버튼은 자기 클릭으로 처리한다
         if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
-            fileInput.click();
+            openFilePicker();
         }
     });
 
@@ -528,7 +543,7 @@ const MAX_BATCH_TOTAL_MB = 200;
  * 파일 입력/드롭 진입점 — 선택된 파일들을 검증해 변환 큐에 추가한다.
  * 단일 파일이면 큐 길이 1로, 기존 단일 변환 흐름과 동일하게 동작한다.
  */
-function handleFileList(fileList) {
+function handleFileList(fileList, mode = 'add') {
     const files = Array.from(fileList || []);
     if (!files.length) return;
     if (state.isConverting) {
@@ -537,11 +552,11 @@ function handleFileList(fileList) {
     }
     // 직접 입력 모드에서 파일이 들어오면 업로드 모드로 자동 전환
     if (state.inputMode === 'paste') setInputMode('upload');
-    addFilesToQueue(files);
+    addFilesToQueue(files, mode);
 }
 
 /** 확장자/크기를 파일별 검증해 통과분만 큐에 적재 */
-function addFilesToQueue(files) {
+function addFilesToQueue(files, mode = 'add') {
     const skipped = [];
     const accepted = [];
 
@@ -556,7 +571,17 @@ function addFilesToQueue(files) {
             skipped.push(`${file.name} (${MAX_MB}MB 초과)`);
             continue;
         }
+        if (file.size === 0) {
+            skipped.push(`${file.name} (내용이 없는 빈 파일)`);
+            continue;
+        }
         accepted.push({ file, ext });
+    }
+
+    // 바꾸기는 쓸 수 있는 새 파일이 있을 때만 기존 파일을 비운다.
+    if (mode === 'replace' && accepted.length) {
+        revokeAllQueueUrls();
+        state.queue = [];
     }
 
     // 최대 개수 제한 (이미 큐에 있는 항목 포함)
@@ -678,16 +703,14 @@ function updateDropZoneMulti(n) {
                     <strong class="file-name">${n}개 파일 선택됨</strong>
                     <span class="file-size">배치 변환 — 각 파일을 개별 HWPX로 변환합니다</span>
                 </div>
-                <button class="file-change" onclick="document.getElementById('file-input').click()">
-                    파일 추가/변경
-                </button>
+                <button type="button" class="file-change" data-file-pick="add">파일 추가</button>
             </div>
         `;
     }
     const cda      = document.getElementById('converter-drop-area');
     const cdaLabel = document.getElementById('cda-label');
     if (cda)      cda.classList.add('has-file');
-    if (cdaLabel) cdaLabel.textContent = `${n}개 파일 선택됨 — 파일 추가/변경`;
+    if (cdaLabel) cdaLabel.textContent = `${n}개 파일 선택됨 — 파일 추가`;
 
     const badge = document.getElementById('detected-format');
     if (badge) { badge.textContent = `${n}개`; badge.style.display = 'inline-block'; }
@@ -874,9 +897,10 @@ function updateDropZoneUI(file, ext) {
                     <strong class="file-name">${escHtml(file.name)}</strong>
                     <span class="file-size">${formatBytes(file.size)}</span>
                 </div>
-                <button class="file-change" onclick="document.getElementById('file-input').click()">
-                    다른 파일 선택
-                </button>
+                <div class="file-change-group">
+                    <button type="button" class="file-change" data-file-pick="replace">다른 파일로 바꾸기</button>
+                    <button type="button" class="file-change" data-file-pick="add">파일 추가</button>
+                </div>
             </div>
         `;
     }
@@ -885,7 +909,7 @@ function updateDropZoneUI(file, ext) {
     const cda      = document.getElementById('converter-drop-area');
     const cdaLabel = document.getElementById('cda-label');
     if (cda)      cda.classList.add('has-file');
-    if (cdaLabel) cdaLabel.textContent = `${file.name}  (${formatBytes(file.size)}) — 다른 파일 선택`;
+    if (cdaLabel) cdaLabel.textContent = `${file.name}  (${formatBytes(file.size)}) — 다른 파일로 바꾸기`;
 }
 
 /** 감지된 포맷 배지 업데이트 */
@@ -962,8 +986,8 @@ function updateFormatExpectation(ext, waiting = false) {
         txt:      { ok: ['전체 텍스트', '문단·줄바꿈'],                       warn: ['제목·표·서식 없음'] },
         text:     { ok: ['전체 텍스트', '문단·줄바꿈'],                       warn: ['제목·표·서식 없음'] },
         csv:      { ok: ['표 행/열·머리글'],                                  warn: ['수식·색상·차트·이미지'] },
-        xlsx:     { ok: ['첫 번째 시트 표·머리글'],                           warn: ['여러 시트·수식·차트·이미지'] },
-        xls:      { ok: ['첫 번째 시트 표·머리글'],                           warn: ['여러 시트·수식·차트·이미지'] },
+        xlsx:     { ok: ['처음 보이는 시트의 표·날짜'],                           warn: ['여러 시트·수식·차트·이미지'] },
+        xls:      { ok: ['처음 보이는 시트의 표·날짜'],                           warn: ['여러 시트·수식·차트·이미지'] },
         json:     { ok: ['객체·배열·키-값 표'],                               warn: ['레이아웃·타입 의미·들여쓰기'] },
         ipynb:    { ok: ['마크다운 셀', '코드 셀·텍스트 출력'],               warn: ['이미지·차트 출력', '수식·위젯'] },
         hwp:      { ok: [],                                                    warn: ['HWP5 바이너리 제한', '이미지·개체'] },
@@ -1083,7 +1107,7 @@ function applyDocumentTitlePolicy(ir, file, customTitle, titleSource, titleBodyP
         return;
     }
 
-    if (ext !== 'docx' && parsedTitle && !isGenericTitleCandidate(parsedTitle)) {
+    if (parsedTitle && !isGenericTitleCandidate(parsedTitle)) {
         ir.title = parsedTitle;
         removeFirstHeadingFromBody(parsedTitle);
         return;
@@ -1324,7 +1348,7 @@ const FORMAT_INFO = {
             'GFM 각주([^id] 참조 + [^id]: 정의) → HWPX 각주 컨트롤 변환',
             'YAML frontmatter title: 필드를 문서 제목으로 자동 반영',
         ],
-        limits: ['상대경로·CORS 차단 이미지는 대체 문구와 원본 링크로 보존', '표 안 링크는 표시 텍스트 중심', '복잡한 인라인 HTML과 사용자 정의 스타일은 제외 가능', '페이지 단위 레이아웃은 새 HWPX 기본 흐름으로 재구성'],
+        limits: ['상대경로·CORS 차단 이미지는 대체 문구와 원본 링크로 보존', '표 안의 HTML 그림은 제외하고 결과에 알림', '복잡한 인라인 HTML과 사용자 정의 스타일은 제외 가능', '페이지 단위 레이아웃은 새 HWPX 기본 흐름으로 재구성'],
     },
     html: {
         icon: '🌐', svgIcon: 'icons/brand/html5.svg', name: 'HTML 문서',
@@ -1349,7 +1373,7 @@ const FORMAT_INFO = {
             '원본 용지·방향·여백과 기본 글자 크기·줄 간격, 제목·문단·번호·글머리 목록 추출',
             '굵게/기울임/밑줄/취소선/글자색·강조색, 가운데·오른쪽 정렬 일부 보존',
             '표 폭·열 비율·정렬·셀 여백·다중 문단·수동 줄바꿈과 가로·세로 병합 보존',
-            'PNG/JPG/GIF/BMP/WebP 본문 이미지, 각주, 주석, 첫 머리글/바닥글 텍스트 추출',
+            'PNG/JPG/GIF/BMP/WebP 본문 이미지, 각주·미주, 주석, 기본 머리글/바닥글과 쪽 번호 추출',
             '클릭 가능한 하이퍼링크(http/https/mailto) 보존',
             'WMF/EMF 벡터 이미지 — 대체 텍스트가 있으면 안내 문구로 보존',
         ],
@@ -1402,12 +1426,12 @@ const FORMAT_INFO = {
         desc: '표 데이터의 행과 열을 HWPX 표로 옮기는 데 초점을 둔 입력 포맷입니다.',
         tech: 'CSV: RFC 4180 파서 / XLSX: SheetJS 라이브러리 → 표 IR → HWPX',
         features: [
-            'CSV 전체 데이터 또는 XLSX 첫 번째 시트를 HWPX 표로 변환',
+            'CSV 전체 데이터 또는 XLSX의 처음 보이는 시트를 HWPX 표로 변환',
             '첫 행을 표 머리행으로 처리하고 기본 표 테두리 적용',
             '빈 셀, 긴 텍스트, 한글·영문·특수문자 처리',
             '일반적으로 스프레드시트 변환은 데이터 표 보존이 우선이고 시각 서식은 보조',
         ],
-        limits: ['XLSX는 첫 번째 시트만 변환(최대 20MB·20,000행·256열)', '셀 병합·색상·폰트·차트·이미지 무시', '수식은 계산 결과값 중심으로 변환'],
+        limits: ['XLSX는 처음 보이는 시트만 변환하고 나머지 시트 이름을 결과에 알림(최대 20MB·20,000행·256열)', '셀 병합·색상·폰트·차트·이미지 무시', '수식은 계산 결과값 중심으로 변환'],
     },
     json: {
         icon: '{ }', name: 'JSON 데이터',
@@ -3194,6 +3218,7 @@ function setInputMode(mode) {
     clearSelectedFile();
 
     if (mode === 'paste') {
+        goWorkspace('settings');   // 위 초기화가 첫 화면으로 보내므로 입력 화면으로 되돌린다
         track('direct_input_open', {});
         const ta  = document.getElementById('paste-input');
         const fmt = document.getElementById('paste-format');
@@ -3459,7 +3484,7 @@ function initKeyboardShortcuts() {
         if (modalOpen) return;
         if (typing) return;
         e.preventDefault();
-        document.getElementById('file-input')?.click();
+        openFilePicker();
     });
 }
 
@@ -3690,7 +3715,6 @@ async function runConversionPipeline() {
             state.file = item.file;
             state.hwpxBlob = item.blob;
             state.downloadUrl = item.url;   // 미리보기 fallback 등 단일 참조 호환
-            state.downloadTimer = setTimeout(revokeAllQueueUrls, 300_000);
             setProgressPanelState(item.validation.pass ? 'success' : 'warning');
             setStatusText('완료!');
             showResult({ url: item.url, fileName: item.fileName, size: item.blob.size, validation: item.validation });
@@ -3704,6 +3728,7 @@ async function runConversionPipeline() {
             }
             if (state.autoDownload && item.validation.pass) {
                 triggerDownload(item.url, item.fileName);
+                markDownloaded([item]);
                 setStatusText('완료! 다운로드를 시작했습니다.');
             } else if (!item.validation.pass) {
                 setStatusText('완료했지만 구조 경고가 있어 자동 다운로드를 중지했습니다.');
@@ -3715,7 +3740,6 @@ async function runConversionPipeline() {
         setProgressPanelState(!anyOk ? 'error' : (warnCount || errCount ? 'warning' : 'success'));
         setStatusText(`완료 — 성공 ${okCount} · 경고 ${warnCount} · 실패 ${errCount}`);
         showBatchResults({ okCount, warnCount, errCount, total });
-        state.downloadTimer = setTimeout(revokeAllQueueUrls, 300_000);
         // 배치는 N회 자동 다운로드 대신 ZIP 1회만 자동 다운로드(자동 다운로드 켜진 경우)
         if (state.autoDownload && anyOk && warnCount === 0) {
             await downloadAllAsZip();
@@ -3854,6 +3878,7 @@ async function convertOneFile(file, statusPrefix = '', outputFontName = state.do
         validation = { pass: false, issues: ['검증 실행 오류: ' + e.message] };
     }
     validation.assetWarnings = Array.isArray(ir.assetWarnings) ? ir.assetWarnings : [];
+    validation.notices = [...(ir.notices || []), ...docxStructureNotices(ir.audit, validation.metrics)];
     setStepState('validate', validation.pass ? 'done' : 'error');
     setProgress(82);
 
@@ -3919,6 +3944,12 @@ function updateIrPreview(ir, message = '') {
 // [결과 표시 + 다운로드]
 // ─────────────────────────────────────────────────────────────────────────
 
+/** 변환에서 빠지거나 바뀐 내용 한 건을 문장으로 만든다. */
+function noticeText(notice) {
+    const count = Number(notice.count) || 1;
+    return count > 1 ? `${notice.message} (${count.toLocaleString()}건)` : notice.message;
+}
+
 /** 변환 결과 카드 표시 */
 function showResult({ url, fileName, size, validation }) {
     const area = document.getElementById('result-area');
@@ -3928,6 +3959,7 @@ function showResult({ url, fileName, size, validation }) {
     const summary = getConversionSummary();
     const issues = Array.isArray(validation.issues) ? validation.issues : [];
     const assetWarnings = Array.isArray(validation.assetWarnings) ? validation.assetWarnings : [];
+    const notices = Array.isArray(validation.notices) ? validation.notices : [];
     const issuePreview = issues.slice(0, 3);
     const sourceAudit = state.ir?.audit?.sourceFormat === 'docx' ? state.ir.audit : null;
     // PDF는 구조를 추론하므로, 추론에 쓴 근거를 사용자에게 그대로 보여준다.
@@ -3952,9 +3984,11 @@ function showResult({ url, fileName, size, validation }) {
 
     // 검증 결과에 따른 표시 텍스트
     const validText = validation.pass
-        ? '주요 구조 검증 PASS — 한글 호환 패키지 조건 충족'
+        ? (notices.length
+            ? `파일 구조는 정상입니다 — 다만 원본에서 빠지거나 바뀐 내용이 ${notices.length}가지 있습니다`
+            : '주요 구조 검증 PASS — 한글 호환 패키지 조건 충족')
         : `구조 검증 경고 ${issues.length || 1}건 — 다운로드 전 미리보기를 확인하세요`;
-    const validClass = validation.pass ? 'result-valid' : 'result-warn';
+    const validClass = validation.pass && !notices.length ? 'result-valid' : 'result-warn';
     const cardClass = validation.pass ? '' : ' result-card--warn';
     const autoText = state.autoDownload && validation.pass
         ? '자동 다운로드가 시작되었습니다. 필요하면 다시 다운로드하거나 미리보기를 여세요.'
@@ -3990,6 +4024,10 @@ function showResult({ url, fileName, size, validation }) {
                     <button class="btn-preview" id="preview-result-btn">
                         👁 미리보기
                     </button>
+                    ${state.inputMode === 'paste' ? `
+                    <button type="button" class="btn-preview" id="edit-paste-btn">
+                        ✏ 내용 수정
+                    </button>` : ''}
                     <button class="btn-secondary-export" id="export-hwp-btn"
                             title="구버전 한/글에서도 열리는 HWP 파일로 변환합니다">
                         ⬇ HWP로도 받기
@@ -4002,9 +4040,17 @@ function showResult({ url, fileName, size, validation }) {
             </div>
             <div class="result-hwp-export" id="hwp-export-slot" hidden></div>
             <div class="result-validation ${validClass}">
-                <span class="result-validation-mark">${validation.pass ? '✓' : '!'}</span>
+                <span class="result-validation-mark">${validation.pass && !notices.length ? '✓' : '!'}</span>
                 <span>${escHtml(validText)}</span>
             </div>
+            ${notices.length ? `
+            <div class="result-notices">
+                <strong>이 파일에서 빠지거나 바뀐 내용</strong>
+                <ul>
+                    ${notices.map(item => `<li>${escHtml(noticeText(item))}</li>`).join('')}
+                </ul>
+            </div>
+            ` : ''}
             ${govReport && govReport.applied > 0 ? `
             <div class="result-gov-note">
                 <strong>📑 공문서 항목 들여쓰기를 적용했습니다</strong>
@@ -4033,7 +4079,7 @@ function showResult({ url, fileName, size, validation }) {
                     <div><dt>쪽수</dt><dd>${escHtml(String(pdfAudit.pages))}쪽</dd></div>
                     <div><dt>추론 결과</dt><dd>제목 ${escHtml(String(pdfAudit.counts.headings))} · 문단 ${escHtml(String(pdfAudit.counts.paragraphs))} · 표 ${escHtml(String(pdfAudit.counts.tables))} · 목록 ${escHtml(String(pdfAudit.counts.listItems))}</dd></div>
                 </dl>
-                <span class="inference-warn">그림·셀 병합·글자 서식은 가져오지 않습니다. 원본 문서 파일이 있다면 그쪽이 항상 더 정확합니다.</span>
+                <span class="inference-warn">중첩 표·글꼴 이름·표 밖 도형과 페이지 배치는 가져오지 않습니다. 원본 문서 파일이 있다면 그쪽이 항상 더 정확합니다.</span>
             </div>
             ` : ''}
             ${sourceAudit ? `
@@ -4055,7 +4101,7 @@ function showResult({ url, fileName, size, validation }) {
             <div class="result-trust-list" aria-label="산출물 신뢰도 요약">
                 <span class="${validation.pass ? 'trust-ok' : 'trust-warn'}"><b>검증</b>${validation.pass ? '패키지 구조 통과' : '구조 확인 필요'}</span>
                 <span class="trust-info"><b>처리</b>브라우저 내부</span>
-                <span class="trust-info"><b>링크</b>5분 유지</span>
+                <span class="trust-info"><b>결과 보관</b>이 화면을 닫거나 초기화할 때까지</span>
             </div>
             ${issuePreview.length ? `
                 <ul class="result-issues">
@@ -4091,6 +4137,7 @@ function showResult({ url, fileName, size, validation }) {
     `;
     area.style.display = 'block';
     area.querySelector('#download-link')?.addEventListener('click', () => {
+        markDownloaded();
         const validationEl = area.querySelector('.result-validation');
         if (validationEl && !validationEl.textContent.includes('다운로드됨')) {
             validationEl.textContent += ' (다운로드됨)';
@@ -4103,6 +4150,10 @@ function showResult({ url, fileName, size, validation }) {
         }
     });
     area.querySelector('#preview-result-btn')?.addEventListener('click', () => openPreview(state.hwpxBlob));
+    area.querySelector('#edit-paste-btn')?.addEventListener('click', () => {
+        goWorkspace('settings');
+        document.getElementById('paste-input')?.focus();
+    });
     area.querySelector('#export-hwp-btn')?.addEventListener('click', ev => {
         runHwpExport(ev.currentTarget, fileName);
     });
@@ -4264,6 +4315,7 @@ function showBatchResults({ okCount, warnCount, errCount, total }) {
                 <div class="batch-row-main">
                     <strong class="batch-row-name">${escHtml(item.fileName)}</strong>
                     <span class="batch-row-meta">${formatBytes(item.blob.size)} · 입력 ${escHtml(inputLabel)}${warn ? ' · 구조 확인 필요' : ''}</span>
+                    ${(item.validation?.notices || []).map(n => `<span class="batch-row-notice">${escHtml(noticeText(n))}</span>`).join('')}
                 </div>
                 <div class="batch-row-actions">
                     <button type="button" class="batch-preview" data-id="${item.id}">👁 미리보기</button>
@@ -4288,7 +4340,7 @@ function showBatchResults({ okCount, warnCount, errCount, total }) {
             <ul class="batch-result-list">${rows}</ul>
             <div class="result-download-location">
                 저장 위치: 브라우저 기본 다운로드 폴더
-                <small>설정에 따라 달라질 수 있습니다 · 다운로드 링크는 5분간 유지됩니다</small>
+                <small>설정에 따라 달라질 수 있습니다 · 결과는 이 화면을 닫거나 초기화할 때까지 받을 수 있습니다</small>
             </div>
         </div>
     `;
@@ -4334,7 +4386,7 @@ function downloadBatchReport() {
 
     const rows = [[
         '원본 파일', '입력 형식', '결과', '출력 파일', '출력 크기(B)',
-        '문단', '표', '행', '셀', '경고/오류',
+        '문단', '표', '행', '셀', '경고/오류', '빠지거나 바뀐 내용',
     ]];
 
     // ZIP 안에서 실제로 쓰이는 이름을 그대로 적는다. 확장자만 다른 동명 파일이
@@ -4365,6 +4417,7 @@ function downloadBatchReport() {
             item.blob ? item.blob.size : '',
             m.paragraphs ?? '', m.tables ?? '', m.rows ?? '', m.cells ?? '',
             note,
+            (item.validation?.notices || []).map(noticeText).join(' / '),
         ]);
     }
 
@@ -4402,6 +4455,7 @@ async function downloadAllAsZip() {
         const a = document.createElement('a');
         a.href = url;
         a.download = `변환결과_${ymdStamp()}.zip`;
+        markDownloaded(ready);
         a.style.display = 'none';
         document.body.appendChild(a);
         a.click();
@@ -4464,7 +4518,7 @@ function formatSpecificRecovery(ext) {
         hwpx: '이미 HWPX인 파일은 변환보다 원본 사용을 권장합니다. 복구가 목적이면 한컴에서 열리는지 먼저 확인하세요.',
         json: 'JSON 문법 오류가 없는지 확인하고, 너무 깊은 중첩이나 큰 배열은 나누어 변환해 보세요.',
         ipynb: '노트북 JSON 구조가 깨지지 않았는지 확인하고, 이미지·차트 출력이 많다면 Markdown 또는 DOCX로 내보낸 뒤 변환해 보세요.',
-        xlsx: '첫 번째 시트만 변환됩니다. 필요한 시트를 맨 앞으로 옮기고, 병합 셀·차트·이미지를 줄인 뒤 다시 시도하세요.',
+        xlsx: '처음 보이는 시트만 변환됩니다. 필요한 시트를 맨 앞으로 옮기고, 병합 셀·차트·이미지를 줄인 뒤 다시 시도하세요.',
         xls: '가능하면 XLSX로 다시 저장하고, 필요한 시트를 맨 앞으로 옮긴 뒤 다시 시도하세요.',
         csv: '구분자와 따옴표가 깨지지 않았는지 확인하고, Excel에서 CSV UTF-8로 다시 저장해 보세요.',
         md: 'Markdown 문법을 단순화하고, 복잡한 인라인 HTML이나 이미지가 많으면 제거한 뒤 다시 시도하세요.',
@@ -4540,15 +4594,15 @@ function getConversionSummaryForExt(ext) {
             lossy: '중첩 표, 글꼴 이름, 페이지 배치, 표 밖의 도형·벡터 장식, 테두리 색·굵기. 스캔 이미지 PDF는 글자 레이어가 없어 변환 불가',
         },
         md: {
-            preserved: '제목, 문단, 목록, 표, 코드블록, 클릭 가능한 본문 링크, PNG/JPEG/GIF/BMP/WebP 이미지, GFM 각주, YAML frontmatter 제목',
-            lossy: '상대경로·접근 차단 이미지의 실제 그림, 표 안 링크 기능, 복잡한 HTML, 사용자 정의 스타일, 페이지 배치',
+            preserved: '제목, 문단, 목록, 표, 코드블록, 클릭 가능한 본문·표 안 링크, PNG/JPEG/GIF/BMP/WebP 이미지, GFM 각주, YAML frontmatter 제목',
+            lossy: '상대경로·접근 차단 이미지의 실제 그림, 표 안의 그림, 복잡한 HTML, 사용자 정의 스타일, 페이지 배치',
         },
         markdown: {
-            preserved: '제목, 문단, 목록, 표, 코드블록, 클릭 가능한 본문 링크, PNG/JPEG/GIF/BMP/WebP 이미지, GFM 각주, YAML frontmatter 제목',
-            lossy: '상대경로·접근 차단 이미지의 실제 그림, 표 안 링크 기능, 복잡한 HTML, 사용자 정의 스타일, 페이지 배치',
+            preserved: '제목, 문단, 목록, 표, 코드블록, 클릭 가능한 본문·표 안 링크, PNG/JPEG/GIF/BMP/WebP 이미지, GFM 각주, YAML frontmatter 제목',
+            lossy: '상대경로·접근 차단 이미지의 실제 그림, 표 안의 그림, 복잡한 HTML, 사용자 정의 스타일, 페이지 배치',
         },
         html: {
-            preserved: 'h1-h6, p, 중첩 ul/ol, 병합 표, strong/em/u/s, 일부 글자색과 태그 없는 일반 텍스트, 원본 우선 서식 정책',
+            preserved: 'h1-h6, p, 줄바꿈, 중첩 ul/ol, 병합 표와 표 안 링크·서식, strong/em/u/s, 일부 글자색과 태그 없는 일반 텍스트, 원본 우선 서식 정책',
             lossy: '웹 화면 배치, CSS 레이아웃, 이미지, SVG, 스크립트, 외부 리소스',
         },
         htm: {
@@ -4556,7 +4610,7 @@ function getConversionSummaryForExt(ext) {
             lossy: 'CSS 레이아웃, 이미지, SVG, 스크립트, 외부 리소스',
         },
         docx: {
-            preserved: 'OOXML 결함 안전 복구, 원본 용지·여백·기본 글자 크기·줄 간격, 본문·제목·목록, 표 폭·열 비율·셀 다중 문단·병합, 수동 줄바꿈, 링크·인라인 서식·강조색·이미지·각주',
+            preserved: 'OOXML 결함 안전 복구, 원본 용지·여백·기본 글자 크기·줄 간격, 본문·제목·목록, 표 폭·열 비율·셀 다중 문단·병합, 수동 줄바꿈, 링크·인라인 서식·강조색·이미지, 각주·미주, 가나다·원문자·로마자 번호, 기본 머리글·바닥글과 쪽 번호',
             lossy: '섹션별 용지 전환·Word 테마·정밀 페이지 배치, WMF/EMF 실제 그림, 변경 추적 표시, 텍스트 상자·수식 등 복잡한 개체',
         },
         pptx: {
@@ -4564,11 +4618,11 @@ function getConversionSummaryForExt(ext) {
             lossy: '슬라이드 레이아웃·디자인·애니메이션, 도형 위치(텍스트 상자 외)',
         },
         txt: {
-            preserved: '원문 텍스트, 줄바꿈, 빈 줄 기준 문단',
+            preserved: '원문 텍스트, 원래 번호, 줄바꿈, 빈 줄 기준 문단',
             lossy: '제목 구조, 표 구조, 굵게/색상 같은 서식 정보',
         },
         text: {
-            preserved: '원문 텍스트, 줄바꿈, 빈 줄 기준 문단',
+            preserved: '원문 텍스트, 원래 번호, 줄바꿈, 빈 줄 기준 문단',
             lossy: '제목 구조, 표 구조, 굵게/색상 같은 서식 정보',
         },
         csv: {
@@ -4576,11 +4630,11 @@ function getConversionSummaryForExt(ext) {
             lossy: '셀 병합, 수식 자체, 색상, 차트, 이미지, 여러 시트',
         },
         xlsx: {
-            preserved: '첫 번째 시트의 행/열, 빈 셀, 첫 행 머리글, 원본 우선 서식 정책',
+            preserved: '처음 보이는 시트의 행/열, 날짜, 빈 셀, 첫 행 머리글, 원본 우선 서식 정책',
             lossy: '여러 시트, 수식 자체, 차트, 이미지, 일부 셀 병합과 세부 서식',
         },
         xls: {
-            preserved: '첫 번째 시트의 행/열, 빈 셀, 첫 행 머리글',
+            preserved: '처음 보이는 시트의 행/열, 날짜, 빈 셀, 첫 행 머리글',
             lossy: '여러 시트, 수식 자체, 차트, 이미지, 셀 병합과 세부 서식',
         },
         json: {
@@ -4588,7 +4642,7 @@ function getConversionSummaryForExt(ext) {
             lossy: '보고서형 레이아웃, 데이터 타입 의미, 원본 들여쓰기',
         },
         ipynb: {
-            preserved: '마크다운 셀, 코드 셀, 텍스트 출력, 코드 셀 이미지 출력(PNG/JPEG)',
+            preserved: '마크다운 셀, 코드 셀, 텍스트 출력과 오류 출력, 코드 셀 이미지 출력(PNG/JPEG)',
             lossy: '실행 상태, 차트 라이브러리 위젯 출력, LaTeX 수식, 메타데이터',
         },
         hwp: {
@@ -4715,17 +4769,13 @@ function ensureHwpxBlob(blob) {
 }
 
 function revokeDownloadUrl() {
-    if (state.downloadTimer) {
-        clearTimeout(state.downloadTimer);
-        state.downloadTimer = null;
-    }
     if (state.downloadUrl) {
         URL.revokeObjectURL(state.downloadUrl);
         state.downloadUrl = null;
     }
 }
 
-/** 단일/배치 모든 결과 Blob URL과 타이머를 해제(메모리 누수·개인정보 보호) */
+/** 단일/배치 모든 결과 Blob URL을 해제한다. 초기화·재변환·파일 교체 때만 부른다. */
 function revokeAllQueueUrls() {
     revokeDownloadUrl();
     for (const item of state.queue) {
@@ -5135,7 +5185,7 @@ function initModals() {
         if (e.target === e.currentTarget) closeAdvancedGuide();
     });
 
-    // ESC: 모달이 열려 있으면 닫고, 아니면 초기화 버튼과 동일하게 동작
+    // ESC: 모달이 열려 있으면 닫고, 아니면 입력 포커스·포맷 안내만 닫는다(작업물은 유지)
     document.addEventListener('keydown', (e) => {
         const open = document.querySelector('.modal-overlay.open');
         if (e.key === 'Tab' && open) {
@@ -5166,7 +5216,8 @@ function initModals() {
         const ae = document.activeElement;
         const typing = ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable);
         if (typing) { ae.blur(); return; }   // 입력 중이면 포커스 해제만
-        resetConverterState();
+        // 작업물(파일·입력 글·결과)은 Esc로 지우지 않는다. 초기화는 초기화 버튼에서만 한다.
+        closeFormatPanels();
     });
 
     // 체인지로그 탭 전환
@@ -5359,11 +5410,11 @@ function initConverterDropArea() {
     const fileInput = document.getElementById('file-input');
     if (!area || !fileInput) return;
 
-    area.addEventListener('click', () => fileInput.click());
+    area.addEventListener('click', () => openFilePicker());
     area.addEventListener('keydown', e => {
         if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
-            fileInput.click();
+            openFilePicker();
         }
     });
     area.addEventListener('dragover', e => {
@@ -5407,6 +5458,29 @@ function showToast(html, { timeout = 4000 } = {}) {
     if (timeout > 0) showToast._timer = setTimeout(close, timeout);
     requestAnimationFrame(() => toast.classList.add('app-toast--show'));
     return toast;
+}
+
+/** 결과를 한 번이라도 내려받았으면 표시한다. 닫기 전 확인에서 쓴다. */
+function markDownloaded(items = state.queue) {
+    for (const item of items) item.downloaded = true;
+}
+
+/** 닫으면 사라지는 작업이 있는가 — 변환 중, 받지 않은 결과, 저장되지 않은 입력 글. */
+function hasUnsavedWork() {
+    if (state.isConverting) return true;
+    if (state.queue.some(item => item.blob && !item.downloaded)) return true;
+    const text = document.getElementById('paste-input')?.value || '';
+    const converted = state.queue.some(item => item.blob && item.downloaded);
+    const drafted = !!document.getElementById('paste-draft-enabled')?.checked;
+    return !!text.trim() && !converted && !drafted;
+}
+
+function initUnsavedWorkGuard() {
+    window.addEventListener('beforeunload', event => {
+        if (!hasUnsavedWork()) return;
+        event.preventDefault();
+        event.returnValue = '';   // 구형 브라우저 호환
+    });
 }
 
 function initResetButton() {
@@ -5531,11 +5605,8 @@ function applyStylePolicyUi(policy = state.stylePolicy) {
     if (detailSection) detailSection.hidden = policy === 'source';
 }
 
-function resetConverterState() {
-    clearSelectedFile();
-    hideAlert();
-
-    // "더 알아보기" 포맷 탭이 열려 있으면 버튼(active/aria-selected)과 패널을 함께 닫는다.
+/** "더 알아보기" 포맷 탭이 열려 있으면 버튼(active/aria-selected)과 패널을 함께 닫는다. */
+function closeFormatPanels() {
     document.querySelectorAll('.format-tab.active').forEach(tab => {
         tab.classList.remove('active');
         tab.setAttribute('aria-selected', 'false');
@@ -5543,6 +5614,13 @@ function resetConverterState() {
     document.querySelectorAll('.format-panel.active').forEach(panel => {
         panel.classList.remove('active');
     });
+}
+
+function resetConverterState() {
+    clearSelectedFile();
+    hideAlert();
+
+    closeFormatPanels();
 
     // 직접 입력 내용·모드 초기화 → 파일 업로드 모드로 복귀
     const pasteInputEl = document.getElementById('paste-input');
@@ -5847,7 +5925,7 @@ function irListToHtml(block) {
         const ordered = it.ordered != null ? it.ordered : !!block.ordered;
         let marker;
         if (it.task) marker = it.checked ? '☑' : '☐';
-        else if (ordered) marker = `${it.marker != null ? it.marker : (++auto)}.`;
+        else if (ordered) marker = typeof it.marker === 'string' ? it.marker : `${it.marker != null ? it.marker : (++auto)}.`;
         else marker = '•';
         const content = Array.isArray(it.runs) && it.runs.length ? irRunsToHtml(it.runs) : cell(it);
         h += `<div class="ir-li" data-ir-indent="${level}">${escHtml(marker)} ${content}</div>`;
