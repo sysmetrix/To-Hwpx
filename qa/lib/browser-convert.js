@@ -15,6 +15,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
+const { listenOnSafePort } = require('../../tests/listen.js');
 
 const ROOT = path.resolve(__dirname, '../..');
 
@@ -35,7 +36,7 @@ const TYPES = {
 };
 
 /** 저장소 루트를 정적으로 서빙한다(경로 이탈 차단). */
-function serve(port = 0) {
+function serve() {
     return new Promise((resolve, reject) => {
         const srv = http.createServer((req, res) => {
             let urlPath = decodeURIComponent(req.url.split('?')[0]);
@@ -48,8 +49,7 @@ function serve(port = 0) {
                 res.end(data);
             });
         });
-        srv.on('error', reject);
-        srv.listen(port, '127.0.0.1', () => resolve(srv));
+        listenOnSafePort(srv).then(() => resolve(srv), reject);
     });
 }
 
