@@ -67,7 +67,7 @@ function readHwpx(section, header) {
         linkEnds: count(section, /<hp:fieldEnd\b/g),
         linkPaths: all(section, /<hp:stringParam[^>]*name="Path"[^>]*>([\s\S]*?)<\/hp:stringParam>/g)
             .map(m => m[1].replace(/&amp;/g, '&')),
-        codeRuns: count(section, /charPrIDRef="6"/g),
+        codeRuns: count(section, /charPrIDRef="(?:6|13)"/g),
         quoteParas: count(section, /paraPrIDRef="19"/g),
         colSpan: count(section, /colSpan="([2-9]|\d\d+)"/g),
         rowSpan: count(section, /rowSpan="([2-9]|\d\d+)"/g),

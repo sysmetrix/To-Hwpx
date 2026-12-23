@@ -428,7 +428,7 @@ DrawOPS는 pdf.js가 내보내지 않으므로 숫자로 적을 수밖에 없다
 - marked가 구두점 인접 강조를 놓치는 경우가 있어 `splitInlineEmphasis()` 보정이 있다.
 - 작은따옴표(`'`)는 `hp:t` 본문에서 `&apos;`로 바꾸지 않고 문자 그대로 출력한다. XML 문법상 안전하며, 한컴에서 `&apos;`가 표시되지 않는 회귀를 막기 위한 처리다.
 - Markdown 입력의 HTML 엔티티 작은따옴표(`&#39;`, `&apos;`)는 일반 문단뿐 아니라 강조·목록·표에서도 문자 `'`로 복원한다. `marked` 목록 토큰의 `item.text` fallback과 하위 `text` 토큰도 반드시 `decodeMdEntities()`를 거쳐야 하며, 한 경로라도 빠지면 목록에서만 엔티티가 그대로 노출된다.
-- 일반 문장 안의 인라인 코드(`codespan`)는 문단을 끊지 않고 `code:true` 런으로 출력한다. 문단 전체가 단일 인라인 코드인 경우에만 기존 코드 블록(표) 표현을 유지한다.
+- 일반 문장 안의 인라인 코드(`codespan`)는 문단을 끊지 않고 `code:true` 런으로 출력한다. 문단 전체가 단일 인라인 코드인 경우에만 기존 코드 블록(표) 표현을 유지한다. 글자 모양은 13번(어두운 글자, 옅은 음영)이다. 6번은 검은 코드 상자용 흰 글자이므로 문장 안에 쓰면 보이지 않는다(v4.22.5까지 실제로 그랬다).
 - `marked`의 `link` 토큰은 표시 문자열과 `href/title`을 분리해 공통 run IR로 보존한다. 링크와 `strong/em/del`이 중첩되어도 재귀 run 변환으로 두 속성을 함께 유지한다.
 - 클릭 가능한 URL은 `http:`, `https:`, `mailto:`만 허용한다. 위험하거나 잘못된 URL은 표시 문자열만 남긴다.
 - HWPX 링크는 `hp:fieldBegin type="HYPERLINK"` → 표시 문자열 run → 같은 `id/fieldid`의 `hp:fieldEnd` 순서다. `Command`와 `Path`를 모두 기록하고 XML escape를 적용한다.
@@ -447,7 +447,7 @@ DrawOPS는 pdf.js가 내보내지 않으므로 숫자로 적을 수밖에 없다
 - `tests/fixtures/sample.md`
 - 코드블록, 목록, 표, 인용구, 한글/영문 혼합, 특수문자가 `section0.xml`에 남는지 본다.
 - 작은따옴표 회귀는 일반 문장·인라인 강조의 원문 `'`와 입력 엔티티 `&#39;`가 문단·강조·목록·표 모두에서 문자 `'`로 남는지 확인한다. `section0.xml`에는 `&apos;`, `&#39;`, `&amp;#39;`가 없어야 한다.
-- 인라인 코드는 앞뒤 텍스트와 같은 `hp:p` 안에서 코드용 `charPrIDRef="6"` 런으로 남고, 단독 코드 문단은 코드 블록 표로 유지되는지 확인한다.
+- 인라인 코드는 앞뒤 텍스트와 같은 `hp:p` 안에서 코드용 `charPrIDRef="13"` 런으로 남고, 단독 코드 문단은 코드 블록 표로 유지되는지 확인한다.
 - 인용구 회귀는 `section0.xml`에 `paraPrIDRef="19"`가 있고 `▶ Quoted Alpha line`이 없어야 한다.
 - 링크 회귀는 `fieldBegin/fieldEnd`의 `id/fieldid` 쌍, `Path` URL의 `&amp;` escape, 위험 URL 부재를 검사한다.
 - 목록 링크 회귀는 일반 문단 링크와 별도로 `item.runs`가 남고 HWPX 링크 필드 개수가 증가하는지 검사한다.

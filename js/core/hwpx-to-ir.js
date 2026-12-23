@@ -138,13 +138,18 @@ function nearestAncestor(node, name) {
  * charPr 정의를 읽어 id → 서식으로 만든다.
  * 서식은 header.xml에만 있으므로 section만 보고는 굵게/색을 알 수 없다.
  */
-function readCharProperties(headerDoc) {
+function readCharProperties(headerDoc, own = false) {
     const map = new Map();
     if (!headerDoc) return map;
     for (const cp of descendants(headerDoc, 'charPr')) {
         const id = cp.getAttribute('id');
         if (id == null) continue;
         const color = (cp.getAttribute('textColor') || '').toUpperCase();
+        // 우리 파일의 문장 안 코드. v4.22.5까지는 코드 상자와 같은 6번(흰 글자)이었다.
+        if (own && (id === '6' || (id === '13' && cp.getAttribute('shadeColor') === '#EEF1F4'))) {
+            map.set(id, { code: true });
+            continue;
+        }
         map.set(String(id), {
             bold: childElements(cp, 'bold').length > 0,
             italic: childElements(cp, 'italic').length > 0,
@@ -216,6 +221,7 @@ function readRuns(paraEl, charMap, boldFaceIds) {
             if (fmt.underline) run.underline = true;
             if (fmt.strike) run.strike = true;
             if (fmt.color) run.color = fmt.color;
+            if (fmt.code) run.code = true;
             if (activeHref) run.href = activeHref;
             runs.push(run);
             text = '';
@@ -470,7 +476,7 @@ export async function hwpxToIr(input, options = {}) {
     const own = isOwnVersion(await readZipText(zip, 'version.xml'));
     const roles = own ? PARA_ROLE : readParaRoles(headerDoc);
 
-    const charMap = readCharProperties(headerDoc);
+    const charMap = readCharProperties(headerDoc, own);
 
     // 굵게를 별도 Bold 폰트 face로 표현하는 경로 — face id 1이 그 자리다.
     const boldFaceIds = new Set(own ? ['1'] : []);

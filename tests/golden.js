@@ -405,7 +405,7 @@ async function validateHwpxPackage(page, zip, testCase) {
       .find(para => para.includes('문장 안의 ') && para.includes('인라인 코드')
         && para.includes('는 앞뒤 문장과 같은 문단에 자연스럽게 이어집니다.'));
     assert(inlineCodePara, `${testCase.name}: 인라인 코드가 앞뒤 문장과 다른 문단으로 분리됨`);
-    assert(/charPrIDRef="6"><hp:t>인라인 코드<\/hp:t>/.test(inlineCodePara),
+    assert(/charPrIDRef="13"><hp:t>인라인 코드<\/hp:t>/.test(inlineCodePara),
       `${testCase.name}: 인라인 코드 런에 코드 글자 모양이 적용되지 않음`);
     assert(sectionXml.includes('<hp:t xml:space="preserve">단독 코드 문단</hp:t>'),
       `${testCase.name}: 단독 코드 문단의 기존 코드 블록 표현이 유지되지 않음`);
@@ -414,7 +414,7 @@ async function validateHwpxPackage(page, zip, testCase) {
       .find(table => table.includes('표 안의 굵은 글씨') && table.includes('표 안 코드'));
     assert(markdownTable && /charPrIDRef="7"><hp:t>표 안의 굵은 글씨<\/hp:t>/.test(markdownTable),
       `${testCase.name}: Markdown 표 셀의 굵게 서식이 보존되지 않음`);
-    assert(markdownTable && /charPrIDRef="6"><hp:t>표 안 코드<\/hp:t>/.test(markdownTable),
+    assert(markdownTable && /charPrIDRef="13"><hp:t>표 안 코드<\/hp:t>/.test(markdownTable),
       `${testCase.name}: Markdown 표 셀의 인라인 코드 서식이 보존되지 않음`);
   }
 
