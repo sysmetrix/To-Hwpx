@@ -697,9 +697,8 @@ async function convertThroughUi(page, { inputPath, format, text, baseName, setup
   if (setup) await setup(page);
   await page.locator('#convert-btn').click();
   const download = await downloadPromise;
-  const outPath = path.join(os.tmpdir(), `to-hwpx-direct-${format}-${inputPath ? 'file' : 'paste'}.hwpx`);
-  await download.saveAs(outPath);
-  const zip = await JSZip.loadAsync(fs.readFileSync(outPath));
+  // 구역들이 동시에 돌므로 이름을 정해 저장하면 서로 덮어쓴다. 내려받은 파일을 그대로 읽는다.
+  const zip = await JSZip.loadAsync(fs.readFileSync(await download.path()));
   const section = await zip.file('Contents/section0.xml').async('string');
   if (!returnPackage) return section;
   return {
