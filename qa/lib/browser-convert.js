@@ -108,11 +108,11 @@ async function withConverter(fn, options = {}) {
             if (el) el.value = '';
         });
 
-        if (typeof opts.beforeConvert === 'function') await opts.beforeConvert(page);
-
         const dlPromise = page.waitForEvent('download', { timeout });
         await page.setInputFiles('#file-input', abs);
         await page.waitForTimeout(400);
+        // 설정은 파일을 고른 뒤에 나타난다.
+        if (typeof opts.beforeConvert === 'function') await opts.beforeConvert(page);
         await page.locator('#convert-btn').click();
         const dl = await dlPromise;
 

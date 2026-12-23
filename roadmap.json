@@ -613,6 +613,12 @@
       "checks": "CFB 시그니처 · content-loss · 쪽수 유지 · 왕복 텍스트 · 렌더 요소 유지"
     },
     {
+      "script": "test:export-ui",
+      "label": "내보내기 화면",
+      "since": "4.22.5",
+      "checks": "결과 카드의 HWP·PDF 내보내기 · A4 세로와 A3 가로 인쇄 크기 · 쪽 나눔"
+    },
+    {
       "script": "test:core",
       "label": "웹앱 ≡ Node 코어",
       "since": "4.16.15",
