@@ -93,6 +93,17 @@ const runOf = ch => (new RegExp(`<hp:run charPrIDRef="(\\d+)"><hp:t>${ch}</hp:t>
 const fontOf = id => (new RegExp(`<hh:charPr id="${id}"[\\s\\S]*?<hh:fontRef hangul="(\\d+)"`).exec(doc.header) || [])[1];
 check('이모지는 이모지 글꼴을 참조', emojiFont !== undefined && fontOf(runOf('🚀')) === emojiFont);
 check('한글 글꼴에 있는 기호는 본문 글꼴 유지', s.includes('기호 ★ ☎'));
+// 글자가 있어도 흰 종이에 흰 글자면 한글에서 빈칸이다. 표 칸은 바탕색이 따로 있어 제외한다.
+const invisibleRuns = ({ header, section }) => {
+    const pale = new Set([...header.matchAll(/<hh:charPr id="(\d+)"[^>]*textColor="#([0-9A-F]{6})" shadeColor="none"/g)]
+        .filter(([, , hex]) => [0, 2, 4].every(i => parseInt(hex.slice(i, i + 2), 16) > 200)).map(m => m[1]));
+    let text = section;
+    while (/<hp:tbl\b/.test(text)) text = text.replace(/<hp:tbl\b(?:(?!<hp:tbl\b)[\s\S])*?<\/hp:tbl>/g, '');
+    return [...text.matchAll(/<hp:run charPrIDRef="(\d+)"[^>]*><hp:t[^>]*>([^<]*\S[^<]*)/g)].filter(m => pale.has(m[1])).map(m => m[2]);
+};
+check('흰 종이에서 보이지 않는 글자가 없음', invisibleRuns(doc).length === 0, invisibleRuns(doc).join(', '));
+check('자체 검증: 흰 글자로 바뀐 문장 안 코드를 잡음', s.includes('charPrIDRef="13"')
+    && invisibleRuns({ ...doc, section: s.replace('charPrIDRef="13"', 'charPrIDRef="6"') }).length === 1);
 check('XML 금지 문자 제거', s.includes('제어문자제거'));
 check('문서 제목과 그림 설명', doc.package.includes('<opf:title>기능 전체 &amp; 확인</opf:title>')
     && s.includes('<hp:shapeComment>그림 설명</hp:shapeComment>'));
@@ -101,6 +112,7 @@ check('미리보기 텍스트에 본문 포함', doc.preview.includes('각주 �
 const { ir: back } = await hwpxToIr(doc.bytes, { parseXml: xml => new DOMParser().parseFromString(xml, 'text/xml') });
 check('되읽기: 제목·머리말·꼬리말', back.title === '기능 전체 & 확인' && back.header === '머리말 글' && back.footer === '꼬리말 글',
     JSON.stringify([back.title, back.header, back.footer]));
+check('되읽기: 문장 안 코드', back.blocks.some(b => b.runs?.some(run => run.code && run.text.includes('코드') && !run.color)));
 check('되읽기: 그림 설명', back.blocks.some(b => b.type === 'image' && b.alt === '그림 설명'));
 const md = irToMarkdown(back);
 check('되읽기: Markdown 각주', md.includes('각주 앞[^1]') && md.includes('[^1]: 첫 각주'), md.slice(0, 400));

@@ -379,6 +379,9 @@ function getBoldFontName(name) {
     return null;
 }
 
+/** 문장 안 코드: 흰 종이에서도, 색이 있는 표 칸에서도 읽히도록 어두운 글자와 옅은 음영을 함께 쓴다. */
+const INLINE_CODE_STYLE = Object.freeze({ color: '#1F2937', highlight: '#EEF1F4' });
+
 /**
  * HEADER_XML 동적 생성
  * @param {string}   fontName         글꼴명 (기본: 휴먼명조)
@@ -387,7 +390,7 @@ function getBoldFontName(name) {
  * @param {Array}    imageBlocks      IR image 블록 배열
  * @param {number}   lineSpacingPercent 본문 줄 간격 퍼센트
  *
- * [charPr ID]  0=본문, 1=H1, 2=H2, 3=H3, 4=H4, 5=표머리, 6=코드, 7=본문bold, 8=본문italic
+ * [charPr ID]  0=본문, 1=H1, 2=H2, 3=H3, 4=H4, 5=표머리, 6=코드 상자(검은 바탕의 흰 글자), 7=본문bold, 8=본문italic
  * [paraPr ID]  0=본문, 1=H1, 2=H2, 3=H3, 4=H4, 5=목록, 6=코드블록, 7=표셀(CENTER), 19=인용
  * [borderFill] 1=테두리없음, 2=실선(표셀), 3=실선+회색음영(표머리)
  *              4~9=표 좌/우 바깥 테두리 제거 변형
@@ -483,9 +486,9 @@ ${fontFaceBlock('OTHER')}
 ${fontFaceBlock('SYMBOL')}
 ${fontFaceBlock('USER')}
     </hh:fontfaces>
-    <hh:charProperties itemCnt="${13 + customCharMap.size}">
-      <!-- 0=본문, 1=H1, 2=H2, 3=H3, 4=H4, 5=표머리, 6=코드, 7=본문bold, 8=본문italic, 9=본문bold+italic,
-           10=H5, 11=H6, 12=1pt(표지 색띠 높이 최소화), 13~ = 동적 확장(밑줄/취소선/글자색) -->
+    <hh:charProperties itemCnt="${14 + customCharMap.size}">
+      <!-- 0=본문, 1=H1, 2=H2, 3=H3, 4=H4, 5=표머리, 6=코드 상자(검은 바탕의 흰 글자), 7=본문bold, 8=본문italic, 9=본문bold+italic,
+           10=H5, 11=H6, 12=1pt(표지 색띠 높이 최소화), 13=문장 안 코드, 14~ = 동적 확장(밑줄/취소선/글자색) -->
 ${charBase(0, sz.body,  false, false)}
 ${charBase(1, sz.h1,   true,  false)}
 ${charBase(2, sz.h2,   true,  false)}
@@ -499,6 +502,7 @@ ${charBase(9, sz.body, true,  true)}
 ${charBase(10, sz.h5,  true,  false)}
 ${charBase(11, sz.h6,  true,  false)}
 ${charBase(12, 100,    false, false)}
+${charBase(13, sz.code, false, false, null, INLINE_CODE_STYLE)}
 ${[...customCharMap.entries()].map(([key, cid]) => {
     const [flags, color, height, highlight, emoji] = String(key).split('|');
     return charBase(cid, height ? +height : sz.body, flags[0] === '1', flags[1] === '1',
@@ -963,7 +967,7 @@ function buildParaRuns(runs, paraId = '0', customCharMap = new Map(), options = 
             : run.text;
         let cId = '0';
         if (run.code) {
-            cId = '6';
+            cId = '13';   // 6은 검은 상자용 흰 글자라 본문에서 보이지 않는다
         } else if (href && linkStyle === 'plain') {
             if (run.bold && run.italic) cId = '9';
             else if (run.bold) cId = '7';
@@ -1972,7 +1976,7 @@ export async function buildHwpx(ir, fontName = '휴먼명조', fontSize = 12, ma
     // 인라인 확장 서식(밑줄/취소선/글자색) 수집 → 동적 charPr 생성용
     // (header가 section보다 먼저 빌드되므로 customBfMap과 동일하게 사전 스캔)
     const customCharMap = new Map();
-    let nextCharId = 13;   // 0~11 기본 + 12(1pt) 이후부터 동적 확장
+    let nextCharId = 14;   // 0~11 기본 + 12(1pt) + 13(문장 안 코드) 이후부터 동적 확장
     const addExtChar = (run) => {
         if (!runNeedsExtChar(run, renderContext)) return null;
         const key = extCharKey(run, renderContext);
@@ -2062,6 +2066,7 @@ export async function buildHwpx(ir, fontName = '휴먼명조', fontSize = 12, ma
         3: `1000|#000000|${_headingSizes.h3}|`, 4: `1000|#000000|${_headingSizes.h4}|`, 5: '1000|#000000||',
         6: `0000|#FFFFFF|${_headingSizes.code}|`, 7: '1000|#000000||', 8: '0100|#000000||', 9: '1100|#000000||',
         10: `1000|#000000|${_headingSizes.h5}|`, 11: `1000|#000000|${_headingSizes.h6}|`,
+        13: `0000|${INLINE_CODE_STYLE.color}|${_headingSizes.code}|${INLINE_CODE_STYLE.highlight}`,
     };
     renderContext.emojiCharId = (charId) => {
         const base = fixedCharKeys[charId]
