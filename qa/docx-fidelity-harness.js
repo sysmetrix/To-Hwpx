@@ -2,6 +2,7 @@
 
 const fs = require('fs');
 const http = require('http');
+const { listenOnSafePort } = require('../tests/listen');
 const os = require('os');
 const path = require('path');
 const JSZip = require('jszip');
@@ -30,7 +31,7 @@ function serve() {
         response.end(data);
       });
     });
-    server.listen(0, '127.0.0.1', () => resolve(server));
+    listenOnSafePort(server).then(() => resolve(server));
   });
 }
 

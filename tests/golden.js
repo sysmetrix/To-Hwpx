@@ -1139,7 +1139,10 @@ async function validateCommercialUx(page) {
     if (request.url().startsWith('https://us.i.posthog.com/')) posthogRequests.push(request.url());
   });
   await page.route('https://us.i.posthog.com/**', route => route.abort());
-  await page.locator('#analytics-consent-allow').click();
+  await Promise.all([
+    page.waitForRequest(request => request.url().startsWith('https://us.i.posthog.com/'), { timeout: 10000 }),
+    page.locator('#analytics-consent-allow').click(),
+  ]);
   await page.waitForFunction(() => !!window.posthog);
   assert(posthogRequests.length > 0, 'privacy: 명시 동의 후에도 분석 스크립트 요청이 시작되지 않음');
   await page.evaluate(() => window.ToHwpxAnalytics.setConsent('denied'));
@@ -2448,49 +2451,79 @@ async function validateFolderDrop(page) {
 
   const srv = await serve();
   const browser = await chromium.launch();
-  const context = await browser.newContext({ acceptDownloads: true });
-  await context.addInitScript(() => {
-    localStorage.setItem('tohwpx_autoDownload', 'true');
-    localStorage.setItem('tohwpx_onboarding_seen', '1');
-  });
-  await context.route('https://edwardkim.github.io/**', route => route.abort());
-  const page = await context.newPage();
-  const pageErrors = [];
-  page.on('pageerror', err => {
-    const message = err.message || '';
-    // localStorage 접근 오류는 테스트 인프라 아티팩트(addInitScript가 sandboxed iframe에서 실행)이므로 무시.
-    // "Access is denied"(IE), "sandboxed ... lacks the 'allow-same-origin' flag"(Chromium) 두 패턴 모두 처리.
-    if (/localStorage/i.test(message)) return;
-    console.error('[PAGE ERROR]', message);
-    pageErrors.push(message);
-  });
+
+  // 구역마다 새 컨텍스트를 줘 localStorage·IndexedDB·서비스워커가 서로 섞이지 않게 하고 동시에 돌린다.
+  async function isolated(name, fn) {
+    const context = await browser.newContext({ acceptDownloads: true });
+    await context.addInitScript(() => {
+      localStorage.setItem('tohwpx_autoDownload', 'true');
+      localStorage.setItem('tohwpx_onboarding_seen', '1');
+    });
+    await context.route('https://edwardkim.github.io/**', route => route.abort());
+    const page = await context.newPage();
+    const pageErrors = [];
+    page.on('pageerror', err => {
+      const message = err.message || '';
+      // localStorage 접근 오류는 테스트 인프라 아티팩트(addInitScript가 sandboxed iframe에서 실행)이므로 무시.
+      // "Access is denied"(IE), "sandboxed ... lacks the 'allow-same-origin' flag"(Chromium) 두 패턴 모두 처리.
+      if (/localStorage/i.test(message)) return;
+      console.error(`[PAGE ERROR] ${name}:`, message);
+      pageErrors.push(message);
+    });
+    try {
+      await fn(page, context);
+      assert(pageErrors.length === 0, `${name} 브라우저 오류 발생: ${pageErrors.join(' | ')}`);
+    } finally {
+      await context.close();
+    }
+  }
+
+  const half = Math.ceil(CASES.length / 2);
+  const runCases = cases => async page => { for (const testCase of cases) await runCase(page, testCase); };
+  const sections = [
+    ['ux', validateCommercialUx],
+    ['direct', validateDirectInput],
+    ['detail', validateDetailSettingsUx],
+    ['cases-1', runCases(CASES.slice(0, half))],
+    ['cases-2', runCases(CASES.slice(half))],
+    ['paper', validatePaperMatrix],
+    ['rejected', validateRejectedInputs],
+    ['offline', validateOfflineAppShell],
+    ['async', validateAsyncAnalysisCoordination],
+    ['batch', validateBatchKanban],
+    ['xss', validateXssHardening],
+    ['line', validateLineSpacingOption],
+    ['mobile', validateMobileFormFontSize],
+    ['font', validatePretendardCompatibility],
+    ['core', validateCoreParityHook],
+    ['folder', validateFolderDrop],
+  ];
+  // GOLDEN_ONLY=direct,ux 처럼 일부 구역만 돌릴 수 있다. 릴리스에서는 지정하지 않는다.
+  const only = process.env.GOLDEN_DIRECT_ONLY === '1' ? ['direct'] : (process.env.GOLDEN_ONLY || '').split(',').filter(Boolean);
+  const unknown = only.filter(name => !sections.some(([key]) => key === name));
+  assert(unknown.length === 0, `알 수 없는 GOLDEN_ONLY 구역: ${unknown.join(', ')}`);
+  const queue = sections.filter(([name]) => !only.length || only.includes(name));
+  const total = queue.length;
+  const failures = [];
 
   try {
-    if (process.env.GOLDEN_DIRECT_ONLY === '1') {
-      await validateDirectInput(page);
-      assert(pageErrors.length === 0, `브라우저 오류 발생: ${pageErrors.join(' | ')}`);
-      console.log('\nGOLDEN DIRECT: passed');
-      return;
-    }
-    for (const testCase of CASES) {
-      await runCase(page, testCase);
-    }
-    await validateDirectInput(page);
-    await validateXssHardening(page);
-    await validateCommercialUx(page);
-    await validateOfflineAppShell(page, context);
-    await validateRejectedInputs(page);
-    await validateAsyncAnalysisCoordination(page);
-    await validateBatchKanban(page);
-    await validatePaperMatrix(page);
-    await validateLineSpacingOption(page);
-    await validateDetailSettingsUx(page);
-    await validateMobileFormFontSize(page);
-    await validatePretendardCompatibility(page);
-    await validateCoreParityHook(page);
-    await validateFolderDrop(page);
-    assert(pageErrors.length === 0, `브라우저 오류 발생: ${pageErrors.join(' | ')}`);
-    console.log(`\nGOLDEN: ${CASES.length} cases passed`);
+    const worker = async () => {
+      while (queue.length) {
+        const [name, fn] = queue.shift();
+        const started = Date.now();
+        try {
+          await isolated(name, fn);
+          if (process.env.GOLDEN_TIMING) console.log(`  · ${name} ${((Date.now() - started) / 1000).toFixed(1)}s`);
+        } catch (err) {
+          failures.push(name);
+          console.error(`FAIL ${name}: ${err.stack || err.message}`);
+        }
+      }
+    };
+    const workers = Math.max(1, Number(process.env.GOLDEN_WORKERS) || 4);
+    await Promise.all(Array.from({ length: Math.min(workers, total) }, worker));
+    assert(failures.length === 0, `실패한 구역: ${failures.join(', ')}`);
+    console.log(only.length ? `\nGOLDEN PARTIAL: ${total} sections passed` : `\nGOLDEN: ${CASES.length} cases, ${total} sections passed`);
   } finally {
     await browser.close();
     srv.close();

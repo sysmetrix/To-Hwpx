@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  actions: write   # 자기 자신을 다시 활성화해 60일 무활동 자동 중지를 막는다
 
 concurrency:
   group: production-smoke
@@ -25,3 +26,8 @@ jobs:
           node-version: 22
       - name: 기본·미러 상태, 버전, 보안 헤더, vendor 해시 확인
         run: node qa/production-smoke.js
+      - name: 예약 실행 자동 중지 방지
+        if: always() && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/production-smoke.yml/enable"

@@ -3374,6 +3374,7 @@ function downloadPasteHtml() {
 <html lang="ko">
 <head>
   <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: https:; style-src 'unsafe-inline'">
   <title>${escHtml(title)}</title>
 </head>
 <body>
@@ -5839,7 +5840,7 @@ function irListToHtml(block) {
         else if (ordered) marker = `${it.marker != null ? it.marker : (++auto)}.`;
         else marker = '•';
         const content = Array.isArray(it.runs) && it.runs.length ? irRunsToHtml(it.runs) : cell(it);
-        h += `<div class="ir-li" data-ir-indent="${level}">${marker} ${content}</div>`;
+        h += `<div class="ir-li" data-ir-indent="${level}">${escHtml(marker)} ${content}</div>`;
         for (const cb of (it.codeBlocks || [])) h += `<pre class="ir-code"><code>${escHtml(cb.text || '')}</code></pre>`;
     }
     return h + '</div>';
@@ -6039,8 +6040,8 @@ async function loadRhwpPrecise() {
         if (!_rhwpClient) _rhwpClient = new RhwpEditorClient(iframe);
         await _rhwpClient.waitReady();
         const buf      = await state.hwpxBlob.arrayBuffer();
-        const fileName = (state.file?.name || 'document').replace(/\.[^.]+$/, '') + '.hwpx';
-        const result   = await _rhwpClient.loadFile(buf, fileName);
+        // 외부 뷰어에는 문서 바이트만 넘긴다. 원본 파일명은 개인정보일 수 있어 고정 이름을 쓴다.
+        const result   = await _rhwpClient.loadFile(buf, 'document.hwpx');
         if (result?.pageCount && countEl) countEl.textContent = `총 ${result.pageCount}페이지`;
         loading.style.display = 'none';
     } catch (err) {

@@ -2,6 +2,7 @@
 
 const fs = require('fs');
 const http = require('http');
+const { listenOnSafePort } = require('./listen');
 const path = require('path');
 const { chromium, firefox, webkit } = require('playwright');
 const AxeBuilder = require('@axe-core/playwright').default;
@@ -25,7 +26,7 @@ function startServer() {
             response.setHeader('Content-Type', types[path.extname(target).toLowerCase()] || 'application/octet-stream');
             response.end(fs.readFileSync(target));
         });
-        server.listen(0, '127.0.0.1', () => resolve({ server, port: server.address().port }));
+        listenOnSafePort(server).then(port => resolve({ server, port }));
     });
 }
 

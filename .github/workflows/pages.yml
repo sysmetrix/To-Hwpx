@@ -12,6 +12,7 @@
 name: GitHub Pages 배포
 
 on:
+  pull_request:       # 병합 전에 같은 게이트를 돌린다(배포는 하지 않음)
   push:
     branches:
       - main          # main 브랜치 push 시 자동 배포
@@ -25,7 +26,7 @@ permissions:
 
 # 동시 배포 방지 (이전 실행 취소 후 최신 실행만 유지)
 concurrency:
-  group: "pages"
+  group: ${{ github.event_name == 'pull_request' && format('gates-{0}', github.ref) || 'pages' }}
   cancel-in-progress: true
 
 jobs:
@@ -70,6 +71,7 @@ jobs:
   deploy:
     name: GitHub Pages 배포
     needs: [release-gates, browser-compatibility]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -84,10 +86,13 @@ jobs:
       - name: 배포 파일 구성
         run: |
           node scripts/stage-static-site.mjs --source . --dest _site
-          mkdir -p "$RUNNER_TEMP/tohwpx-v4.21.6"
-          git archive b8999b4ff8b6dd11c591983bc8516a5b8fad2f63 | tar -x -C "$RUNNER_TEMP/tohwpx-v4.21.6"
-          node scripts/stage-static-site.mjs --source "$RUNNER_TEMP/tohwpx-v4.21.6" --dest _site/legacy/v4.21.6 --legacy
-          test "$(grep -o '📋 v4.21.6' _site/legacy/v4.21.6/index.html | head -1)" = "📋 v4.21.6"
+          # 직전판 버전·커밋의 단일 출처는 release.json이다.
+          PREV_VERSION="$(node -p "require('./release.json').previous.version")"
+          PREV_COMMIT="$(node -p "require('./release.json').previous.commit")"
+          mkdir -p "$RUNNER_TEMP/legacy"
+          git archive "$PREV_COMMIT" | tar -x -C "$RUNNER_TEMP/legacy"
+          node scripts/stage-static-site.mjs --source "$RUNNER_TEMP/legacy" --dest "_site/legacy/v$PREV_VERSION" --legacy "$PREV_VERSION"
+          grep -q "📋 v$PREV_VERSION" "_site/legacy/v$PREV_VERSION/index.html"
       - name: 정적 파일 업로드
         uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:

@@ -2,6 +2,7 @@
 
 const fs = require('fs');
 const http = require('http');
+const { listenOnSafePort } = require('./listen');
 const os = require('os');
 const path = require('path');
 const JSZip = require('jszip');
@@ -23,7 +24,7 @@ function startServer() {
       if (mime) response.setHeader('Content-Type', `${mime}; charset=utf-8`);
       response.end(fs.readFileSync(file));
     });
-    staticServer.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${staticServer.address().port}/`));
+    listenOnSafePort(staticServer).then(port => resolve(`http://127.0.0.1:${port}/`));
   });
 }
 

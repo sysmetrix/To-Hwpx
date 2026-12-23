@@ -10,7 +10,10 @@ const args = Object.fromEntries(process.argv.slice(2).map((arg, index, all) => {
 
 const source = path.resolve(String(args.source || '.'));
 const dest = path.resolve(String(args.dest || '_site'));
-const legacy = args.legacy === true || args.legacy === 'true';
+const legacyVersion = typeof args.legacy === 'string' ? args.legacy : null;
+if (args.legacy && !/^\d+\.\d+\.\d+$/.test(legacyVersion || '')) throw new Error('--legacy needs a version, e.g. --legacy 4.21.7');
+// Fonts whose redistribution terms are unconfirmed must never reach a public deployment.
+const excluded = new Set(['fonts/KoPubWorldDotum-Medium.ttf'].map(file => path.join(source, file)));
 const files = [
     'index.html', 'style.css', 'legal.css', 'privacy.html', 'terms.html', 'notices.html',
     'LICENSE', 'robots.txt', 'sitemap.xml', 'sw.js', 'manifest.json', 'changelog.json', 'roadmap.json',
@@ -24,15 +27,20 @@ for (const file of files) {
 }
 for (const dir of dirs) {
     const from = path.join(source, dir);
-    if (fs.existsSync(from)) fs.cpSync(from, path.join(dest, dir), { recursive: true });
+    if (fs.existsSync(from)) fs.cpSync(from, path.join(dest, dir), { recursive: true, filter: file => !excluded.has(file) });
 }
 
-if (legacy) {
+if (legacyVersion) {
     const swPath = path.join(dest, 'sw.js');
-    let sw = fs.readFileSync(swPath, 'utf8');
-    sw = sw.replace(
-        "const CACHE_PREFIX = 'to-hwpx-v';\nconst CACHE_VERSION = 'to-hwpx-v4.21.6';",
-        "const CACHE_PREFIX = 'to-hwpx-legacy-v4.21.6-';\nconst CACHE_VERSION = 'to-hwpx-legacy-v4.21.6-cache';",
-    );
-    fs.writeFileSync(swPath, sw);
+    fs.writeFileSync(swPath, isolateLegacyCache(fs.readFileSync(swPath, 'utf8'), legacyVersion));
+}
+
+function isolateLegacyCache(sw, version) {
+    const patched = sw
+        .replace(/const CACHE_PREFIX = 'to-hwpx-v';/, `const CACHE_PREFIX = 'to-hwpx-legacy-v${version}-';`)
+        .replace(`const CACHE_VERSION = 'to-hwpx-v${version}';`, `const CACHE_VERSION = 'to-hwpx-legacy-v${version}-cache';`);
+    if (!patched.includes(`'to-hwpx-legacy-v${version}-';`) || !patched.includes(`'to-hwpx-legacy-v${version}-cache';`)) {
+        throw new Error(`legacy service worker cache could not be isolated for v${version}`);
+    }
+    return patched;
 }

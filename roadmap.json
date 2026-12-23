@@ -1,14 +1,169 @@
 {
   "schemaVersion": 1,
-  "updated": "2026-09-25",
+  "updated": "2026-12-24",
   "note": "관리자 모드 '고도화 계획' 탭의 단일 출처. qa/roadmap-gate.js가 여기 적힌 버전·PR·게이트가 실제로 존재하는지 검사한다. 손으로 적은 계획이 저장소와 어긋나면 게이트가 실패한다.",
   "thesis": {
     "from": "파일을 HWPX로 바꿔주는 웹사이트",
     "to": "검증 가능한 HWPX 저작 엔진 — 웹사이트는 그 엔진의 첫 번째 배포 채널",
-    "why": "시장에 HWPX 리더는 넘치지만(rhwp, hwpxlib, hwp.js, kordoc, MCP 6종) 라이터는 없다. 대표 격 hwp-mcp조차 새 문서의 표를 텍스트 행으로 평탄화한다. 한컴이 조용히 무시하는 것을 아는 축적된 지식이 이 저장소의 유일 자산이고, 그것이 페이지 안에 갇혀 있었다.",
-    "marketWindow": "2026-05-18 지방정부 온나라까지 HWPX 의무화, 2026-10 hwp 첨부 제한. 유료 경쟁자 텍스트림 AI(hwp.ai.kr)는 서비스 종료."
+    "why": "2026-12 기준 HWPX 쓰기가 되는 공개 도구(kordoc, rhwp, python-hwpx 등)가 이미 여럿이다. '유일한 라이터'는 더는 사실이 아니다. 차별점은 설치·가입·업로드 없이 변환하고, 한글에서 실제로 보이는지 검증하며, 무엇이 빠졌는지 파일별로 드러내는 것이다.",
+    "marketWindow": "2026-05-18 지방 온나라 HWPX 첨부 제한(1차 자료 확인). 2026-10 온메일·공직자통합메일 제한은 계획만 확인했고 시행 여부는 미확인. 2026-11 한컴이 공공용 한글의 기본 저장을 HWPX로 바꾼다고 발표(보도 기준)."
   },
   "phases": [
+    {
+      "id": "phase-14",
+      "name": "스킬·MCP 정리",
+      "status": "planned",
+      "versions": [],
+      "prs": [],
+      "goal": "에이전트가 쓰는 경로도 웹앱과 같은 엔진·같은 정직함을 갖게 한다.",
+      "items": [
+        {
+          "title": "Python 스킬을 JS 코어 호출로 통합",
+          "status": "planned",
+          "note": "자체 생성기는 목록·그림을 망가뜨리고도 통과를 냈다."
+        },
+        {
+          "title": "CLI·MCP 안전장치",
+          "status": "planned",
+          "note": "덮어쓰기 거절, 의존성 없이 실행, 누락 경고."
+        },
+        {
+          "title": "MCP 최신 규격 대응",
+          "status": "planned",
+          "note": "2026-07-28 규격과 기존 규격 동시 지원."
+        }
+      ]
+    },
+    {
+      "id": "phase-13",
+      "name": "공문서에 강한 도구",
+      "status": "planned",
+      "versions": [],
+      "prs": [],
+      "goal": "한글의 실제 문서 구조를 쓰고, 기관이 요구하는 형식을 점검한다.",
+      "items": [
+        {
+          "title": "개요 스타일",
+          "status": "planned",
+          "note": "제목을 한글 개요로 출력."
+        },
+        {
+          "title": "AI 친화 점검",
+          "status": "planned",
+          "note": "병합 칸·표 안의 표·표 제목 누락 안내."
+        },
+        {
+          "title": "수식",
+          "status": "planned",
+          "note": "LaTeX를 한글 수식으로."
+        },
+        {
+          "title": "표 안 링크",
+          "status": "planned",
+          "note": "공용 cell run 계약."
+        }
+      ]
+    },
+    {
+      "id": "phase-12",
+      "name": "쓰기 쉽고 빠르게",
+      "status": "planned",
+      "versions": [],
+      "prs": [],
+      "goal": "기다림과 헛걸음을 줄인다.",
+      "items": [
+        {
+          "title": "변환 대기 시간 단축",
+          "status": "planned",
+          "note": "블록 수가 아니라 시간 기준으로 양보한다."
+        },
+        {
+          "title": "미리보기 쪽수 일치",
+          "status": "planned",
+          "note": "기기 폭과 무관하게 같은 쪽수."
+        },
+        {
+          "title": "첫 방문 캐시 축소",
+          "status": "planned",
+          "note": "무거운 엔진은 처음 쓸 때 받는다."
+        }
+      ]
+    },
+    {
+      "id": "phase-11",
+      "name": "내용이 바뀌지 않게",
+      "status": "planned",
+      "versions": [],
+      "prs": [],
+      "goal": "조용한 손실을 없애고, 남는 손실은 드러낸다.",
+      "items": [
+        {
+          "title": "입력 훼손 수정",
+          "status": "planned",
+          "note": "물결표·날짜·번호·줄바꿈·제목."
+        },
+        {
+          "title": "파일별 손실 보고",
+          "status": "planned",
+          "note": "개수가 다르면 PASS를 주지 않는다."
+        }
+      ]
+    },
+    {
+      "id": "phase-10",
+      "name": "한글에서 실제로 보이게",
+      "status": "planned",
+      "versions": [],
+      "prs": [],
+      "goal": "안내한 기능이 한글 2024에서 실제로 렌더되는지 한글로 확인한다.",
+      "items": [
+        {
+          "title": "문단 여백·들여쓰기",
+          "status": "planned",
+          "note": "hh: → hc: 네임스페이스. Phase 4의 들여쓰기는 이 결함 때문에 한글에서 적용되지 않았다."
+        },
+        {
+          "title": "긴 표 칸 잘림",
+          "status": "planned",
+          "note": "pageBreak TABLE → CELL."
+        },
+        {
+          "title": "각주·머리말·꼬리말",
+          "status": "planned",
+          "note": "한컴 표준 구조로 교체."
+        },
+        {
+          "title": "렌더 게이트",
+          "status": "planned",
+          "note": "요소 경로 허용목록과 한글 자동 열기 검사."
+        }
+      ]
+    },
+    {
+      "id": "phase-9",
+      "name": "안전장치 복구",
+      "status": "in-progress",
+      "versions": [],
+      "prs": [],
+      "goal": "검사가 배포를 막고, 멈추면 알 수 있고, 안내와 실제 전송이 같게 한다.",
+      "items": [
+        {
+          "title": "PR 게이트",
+          "status": "planned",
+          "note": "배포 전에 전체 게이트를 돌린다."
+        },
+        {
+          "title": "전송 최소화",
+          "status": "planned",
+          "note": "통계 자동 속성과 외부 뷰어 파일명 제거."
+        },
+        {
+          "title": "직전판 단일 출처",
+          "status": "planned",
+          "note": "release.json."
+        }
+      ]
+    },
     {
       "id": "phase-8",
       "name": "브라우저·설치 환경별 아이콘 완성",
@@ -333,7 +488,7 @@
         {
           "title": "공문서 항목 들여쓰기 (규정 2타)",
           "status": "done",
-          "note": "기호 8종(1. 가. 1) 가) (1) (가) ① ㉮), 기호와 내용 사이 1타, 둘째 줄부터 내용 첫 글자 정렬. 기본값은 꺼짐 — 일반 문서에 켜면 원문보다 나빠진다."
+          "note": "기호 8종(1. 가. 1) 가) (1) (가) ① ㉮), 기호와 내용 사이 1타, 둘째 줄부터 내용 첫 글자 정렬. 기본값은 꺼짐 — 일반 문서에 켜면 원문보다 나빠진다. [2026-12-24 정정] 네임스페이스 결함으로 한글 2024에서는 적용되지 않았다. phase-10에서 고친다."
         },
         {
           "title": "공문 구성요소 인식",
