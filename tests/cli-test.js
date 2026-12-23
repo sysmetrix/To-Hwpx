@@ -83,6 +83,16 @@ function run(args) {
     const r5c = run(['qa/fixtures/md_hwpx_test.md', '--nope']);
     note(r5c.code === 2, '⑤ 알 수 없는 옵션 종료 코드 2', `code=${r5c.code}`);
 
+    // ⑤-b 쪽 번호 옵션이 산출물까지 가는가, 빠진 내용은 표준 오류로 알리는가
+    const outPn = path.join(TMP, 'page-number.hwpx');
+    const noticeIn = path.join(TMP, 'notice.md');
+    fs.writeFileSync(noticeIn, '본문\n\n<table><tr><td><img src="x.png">칸</td></tr></table>\n', 'utf8');
+    const rPn = run([noticeIn, '-o', outPn, '--page-number', 'center', '-q']);
+    const pnSection = rPn.code === 0
+        ? await (await JSZip.loadAsync(fs.readFileSync(outPn))).file('Contents/section0.xml').async('string') : '';
+    note(/<hp:pageNum\b/.test(pnSection), '⑤ --page-number가 산출물에 반영', `code=${rPn.code}`);
+    note(/그림/.test(rPn.err || ''), '⑤ 옮기지 않은 그림을 표준 오류로 알림', rPn.err);
+
     // ⑥ --out + 여러 입력 거절
     const r6 = run(['qa/fixtures/md_hwpx_test.md', 'qa/fixtures/sample.csv', '-o', path.join(TMP, 'x.hwpx')]);
     note(r6.code === 2, '⑥ --out과 다중 입력 동시 사용 거절', `code=${r6.code}`);

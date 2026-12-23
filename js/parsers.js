@@ -46,6 +46,18 @@ function emptyIR(title = '제목 없음', docType = 'plain') {
     return { title: sanitize(title), doc_type: docType, blocks: [] };
 }
 
+/**
+ * 변환에서 빠지거나 바뀐 내용을 IR에 적는다. 결과 카드·CLI·MCP가 같은 목록을 보여 준다.
+ * 조용히 버리지 않는 것이 규칙이다 — 옮기지 못하면 개수와 함께 남긴다.
+ */
+function addNotice(ir, code, message, count = 1) {
+    if (!count) return;
+    ir.notices = ir.notices || [];
+    const same = ir.notices.find(notice => notice.code === code);
+    if (same) same.count += count;
+    else ir.notices.push({ code, count, message });
+}
+
 // GFM 각주 처리용 모듈 레벨 Map — parseMd 호출마다 초기화된다.
 const _mdFnMap = new Map();
 
@@ -64,26 +76,70 @@ function parseFrontmatter(text) {
     return { meta, body: text.slice(m[0].length) };
 }
 
+/** 코드 펜스 밖의 줄에만 fn을 적용한다. 펜스 안은 글자 하나도 바꾸지 않는다. */
+function mapMdProseLines(text, fn) {
+    let fence = null;
+    return text.split('\n').map(line => {
+        const mark = /^\s*(?:>\s*)*(?:[-*+]\s+|\d+[.)]\s+)?(`{3,}|~{3,})/.exec(line);
+        if (fence) {
+            if (mark && mark[1][0] === fence[0] && mark[1].length >= fence.length && !line.slice(mark[0].length).trim()) fence = null;
+            return line;
+        }
+        if (mark) { fence = mark[1]; return line; }
+        return fn(line);
+    }).join('\n');
+}
+
+/**
+ * "2026. 12. 24."처럼 숫자와 마침표가 이어지는 줄은 Markdown 문법상 겹친 순서 목록이라
+ * 날짜가 여러 줄로 쪼개진다. 첫 마침표를 이스케이프해 원문 그대로 둔다.
+ */
+function protectMdDateLines(text) {
+    return mapMdProseLines(text, line =>
+        line.replace(/^(\s*(?:>\s*)*(?:[-*+]\s+)?\d{1,4})\.(?=\s+\d{1,2}\.(?:\s|\(|$))/, '$1\\.'));
+}
+
 /**
  * GFM 각주 전처리.
- * [^id]: text 정의를 _mdFnMap에 저장하고 본문에서 제거한다.
+ * [^id]: text 정의(들여쓴 이어지는 줄 포함)를 _mdFnMap에 저장하고 본문에서 제거한다.
  * [^id] 참조를 U+FFF9 N U+FFFA 마커로 치환해 markdownInlineRuns에서 footnote run으로 복원한다.
+ * 코드 블록과 인라인 코드 안의 [^id]는 건드리지 않는다.
  */
 function preProcessMdFootnotes(text) {
     _mdFnMap.clear();
     const defs = {};
-    const body = text.replace(/^\[\^([^\]\n]+)\]:[ \t]+(.+)$/gm, (_, id, def) => {
-        defs[id.trim()] = def.trim();
-        return '';
+    let openId = null;
+    const body = mapMdProseLines(text, line => {
+        const def = /^\[\^([^\]\n]+)\]:[ \t]*(.*)$/.exec(line);
+        if (def) {
+            openId = def[1].trim();
+            defs[openId] = def[2].trim();
+            return '';
+        }
+        if (openId && /^(?: {2,}|\t)\S/.test(line)) {
+            defs[openId] = `${defs[openId]} ${line.trim()}`.trim();
+            return '';
+        }
+        openId = null;
+        return line;
     });
     let counter = 0;
-    return body.replace(/\[\^([^\]\n]+)\]/g, (_, id) => {
-        const fnText = defs[id.trim()];
-        if (fnText === undefined) return `[^${id}]`;
-        const idx = counter++;
-        _mdFnMap.set(idx, fnText);
-        return `￹${idx}￺`;
-    });
+    return mapMdProseLines(body, line => line.split(/(`+[^`]*`+)/).map((part, index) => index % 2 ? part
+        : part.replace(/\[\^([^\]\n]+)\]/g, (whole, id) => {
+            const fnText = defs[id.trim()];
+            if (fnText === undefined) return whole;
+            const idx = counter++;
+            _mdFnMap.set(idx, plainMdText(marked.lexer(fnText)));
+            return `￹${idx}￺`;
+        })).join(''));
+}
+
+/** "~"는 한국어에서 범위 기호(1~3월)다. 취소선은 물결표 두 개(~~)일 때만 인정한다. */
+let _markedConfigured = false;
+function configureMarked() {
+    if (_markedConfigured || typeof marked.use !== 'function') return;
+    marked.use({ tokenizer: { del(src) { return src.startsWith('~~') ? false : undefined; } } });
+    _markedConfigured = true;
 }
 
 /**
@@ -148,25 +204,25 @@ function convertWebpToPng(bytes) {
 //     방법: 자체 호스팅 marked.js로 MD→HTML 변환 후, HTML 파서 재사용
 //     장점: marked.js가 CommonMark 표준을 처리하므로 별도 MD 파싱 불필요
 // ─────────────────────────────────────────────────────────────────────────
-export function parseMd(text, docType = 'plain') {
+export function parseMd(text, docType = 'plain', { promoteTitle = true } = {}) {
     // marked.js 고정 파일이 로드되지 않았으면 TXT 파서로 폴백
     if (typeof marked === 'undefined') {
         console.warn('[parsers] marked.js 미로드 — TXT 파서로 폴백');
         return parseTxt(text, docType);
     }
+    configureMarked();
     // YAML frontmatter 추출 → title/meta 분리
     const { meta: fmMeta, body: fmBody } = parseFrontmatter(text);
-    // GFM 각주 전처리: [^id]: text 정의 추출 + [^id] 참조를 마커로 치환
-    const fnBody = preProcessMdFootnotes(fmBody);
-    // 3개 이상 연속 빈 줄 → 빈 단락 HTML 마커로 보존
-    // (marked.js는 연속 빈 줄을 하나의 단락 구분으로 처리해서 정보가 손실됨)
-    const preprocessed = fnBody.replace(/\n{3,}/g, '\n\n<p></p>\n\n');
+    // 날짜 줄 보호 → GFM 각주 전처리: [^id]: text 정의 추출 + [^id] 참조를 마커로 치환
+    const preprocessed = preProcessMdFootnotes(protectMdDateLines(fmBody));
     if (typeof marked.lexer === 'function') {
         try {
             const tokens = marked.lexer(preprocessed);
             const ir = emptyIR('제목 없음', docType);
+            _mdSkippedImages = 0;
             extractMarkdownTokens(tokens, ir.blocks);
-            const firstH1Idx = ir.blocks.findIndex(b => b.type === 'heading' && b.level === 1);
+            addNotice(ir, 'HTML_IMAGE_SKIPPED', '표 안에 HTML로 넣은 그림은 옮기지 않습니다. 필요한 그림은 한글에서 직접 넣어 주세요.', _mdSkippedImages);
+            const firstH1Idx = promoteTitle ? ir.blocks.findIndex(b => b.type === 'heading' && b.level === 1) : -1;
             if (firstH1Idx !== -1) {
                 ir.title = ir.blocks[firstH1Idx].text;
                 ir.blocks.splice(firstH1Idx, 1);
@@ -195,14 +251,31 @@ export function parseMd(text, docType = 'plain') {
  * `A &amp; B`, `"` → `&quot;` 처럼 깨져 보인다. 알려진 엔티티만 역변환(&amp;는 마지막).
  * (펜스 코드블록 .text는 이스케이프되지 않으므로 이 함수를 적용하지 않는다)
  */
+const HTML_ENTITIES = {
+    quot: '"', apos: "'", lt: '<', gt: '>', nbsp: ' ', middot: '·', hellip: '…', ndash: '–', mdash: '—',
+    lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”', times: '×', divide: '÷', plusmn: '±', deg: '°',
+    copy: '©', reg: '®', trade: '™', larr: '←', rarr: '→', uarr: '↑', darr: '↓', bull: '•', sect: '§', amp: '&',
+};
 function decodeMdEntities(s) {
-    return String(s == null ? '' : s)
-        .replace(/&quot;/g, '"')
-        .replace(/&#39;/g, "'")
-        .replace(/&apos;/g, "'")
-        .replace(/&lt;/g, '<')
-        .replace(/&gt;/g, '>')
-        .replace(/&amp;/g, '&');
+    return String(s == null ? '' : s).replace(/&(?:#(\d{1,7})|#x([\da-f]{1,6})|([a-z]+));/gi, (whole, dec, hex, name) => {
+        if (name) return HTML_ENTITIES[name] ?? whole;
+        const code = parseInt(dec || hex, dec ? 10 : 16);
+        return code > 0 && code <= 0x10FFFF ? String.fromCodePoint(code) : whole;
+    });
+}
+
+/** 문장 안에 섞인 HTML 태그. 아는 태그만 서식·줄바꿈으로 바꾸고, List<String> 같은 글자는 그대로 둔다. */
+const INLINE_HTML_RE = /^<(\/?)(br|b|strong|i|em|u|ins|s|strike|del|sub|sup|mark|span|font|small|big|kbd|code|a|wbr|center)\b([^>]*)>$/i;
+const INLINE_HTML_STYLE = {
+    b: 'bold', strong: 'bold', i: 'italic', em: 'italic', u: 'underline', ins: 'underline',
+    s: 'strike', strike: 'strike', del: 'strike', code: 'code', kbd: 'code',
+};
+function inlineHtmlTag(token) {
+    if (token?.type !== 'html') return null;
+    const raw = String(token.raw || token.text || '').trim();
+    if (raw.startsWith('<!--')) return { name: 'comment' };
+    const m = INLINE_HTML_RE.exec(raw);
+    return m ? { close: !!m[1], name: m[2].toLowerCase(), attrs: m[3] } : null;
 }
 
 function plainMdText(token) {
@@ -211,8 +284,11 @@ function plainMdText(token) {
     if (Array.isArray(token)) return sanitize(token.map(plainMdText).join(''));
     if (token.type === 'codespan') return sanitize(decodeMdEntities(token.text || token.raw || ''));
     if (token.type === 'br') return '\n';
+    const tag = inlineHtmlTag(token);
+    if (tag) return tag.name === 'br' ? '\n' : '';
     if (token.tokens) return plainMdText(token.tokens);
-    return sanitize(decodeMdEntities(token.text || token.raw || ''));
+    // 각주 자리 표시는 내부 표식이므로 평문에 남기지 않는다.
+    return sanitize(decodeMdEntities(token.text || token.raw || '')).replace(/\uFFF9\d+\uFFFA/g, '');
 }
 
 /**
@@ -244,11 +320,30 @@ function splitInlineEmphasis(text) {
  * 링크는 표시 문자열과 href/title을 분리해 보존하고, strong/em/del의 중첩 서식을 유지한다.
  * image 토큰은 문단 블록 분할이 필요하므로 processMdInlineBlocks()에서 처리한다.
  */
-function markdownInlineRuns(tokens, inherited = {}) {
+function markdownInlineRuns(tokens, base = {}) {
     const runs = [];
     const source = Array.isArray(tokens) ? tokens : [];
+    let inherited = base;
+    const openTags = [];
     for (const token of source) {
         if (!token || token.type === 'image') continue;
+        const tag = inlineHtmlTag(token);
+        if (tag) {
+            if (tag.name === 'br') runs.push({ ...inherited, text: '\n' });
+            else if (tag.close) {
+                const at = openTags.map(open => open.name).lastIndexOf(tag.name);
+                if (at >= 0) openTags.splice(at, 1);
+            } else if (!['wbr', 'comment'].includes(tag.name)) openTags.push(tag);
+            inherited = { ...base };
+            for (const open of openTags) {
+                if (INLINE_HTML_STYLE[open.name]) inherited[INLINE_HTML_STYLE[open.name]] = true;
+                const color = /color\s*[:=]\s*["']?\s*(#[\da-f]{3,6}|[a-z]+)/i.exec(open.attrs || '');
+                if (color && ['span', 'font'].includes(open.name)) inherited.color = normalizeHexColor(color[1]) || inherited.color;
+                const href = /href\s*=\s*["']([^"']+)["']/i.exec(open.attrs || '');
+                if (href && /^(https?:|mailto:)/i.test(href[1])) inherited.href = sanitize(decodeMdEntities(href[1]));
+            }
+            continue;
+        }
         if (token.type === 'br') {
             runs.push({ ...inherited, text: '\n' });
             continue;
@@ -281,24 +376,36 @@ function markdownInlineRuns(tokens, inherited = {}) {
             runs.push(...markdownInlineRuns(token.tokens, inherited));
             continue;
         }
-        const text = plainMdText(token.text || token.raw);
+        const text = sanitize(decodeMdEntities(token.text || token.raw || ''));
         if (text) {
             for (const run of splitWithFnRefs(text)) runs.push({ ...inherited, ...run });
         }
     }
-    return runs;
+    return mergeSameRuns(runs);
+}
+
+/** 서식이 같은 이웃 run을 합친다. 이스케이프 문자 때문에 "2026", "." 처럼 쪼개진 것을 되돌린다. */
+function mergeSameRuns(runs) {
+    const format = ({ text: _text, ...rest }) => JSON.stringify(rest);
+    const out = [];
+    for (const run of runs) {
+        const last = out[out.length - 1];
+        if (last && !run.footnote && !last.footnote && format(last) === format(run)) last.text += run.text;
+        else out.push({ ...run });
+    }
+    return out;
 }
 
 /**
  * Markdown 표 셀 → 문자열 또는 서식 있는 공통 셀 객체.
- * 평문 셀은 기존 문자열 IR을 유지하고, bold/italic/code/strike가 있을 때만
- * { text, runs }로 승격한다. 표 내부 링크·이미지는 아직 표시 텍스트만 보존한다.
+ * 평문 셀은 기존 문자열 IR을 유지하고, 서식·링크·각주가 있을 때만
+ * { text, runs }로 승격한다. 링크·각주도 run으로 보존하고, 이미지는 표시 텍스트만 남긴다.
  */
 function markdownTableCell(cell) {
     const source = cell?.tokens || cell?.text || cell || '';
     const text = sanitize(plainMdText(source).trim());
     const runs = markdownInlineRuns(Array.isArray(source) ? source : [{ type: 'text', text: source }])
-        .map(({ text: runText, bold, italic, code, underline, strike, color }) => ({
+        .map(({ text: runText, bold, italic, code, underline, strike, color, href, title, footnote }) => ({
             text: sanitize(runText ?? ''),
             ...(bold ? { bold: true } : {}),
             ...(italic ? { italic: true } : {}),
@@ -306,11 +413,11 @@ function markdownTableCell(cell) {
             ...(underline ? { underline: true } : {}),
             ...(strike ? { strike: true } : {}),
             ...(color ? { color } : {}),
+            ...(href ? { href, ...(title ? { title } : {}) } : {}),
+            ...(footnote ? { footnote } : {}),
         }))
-        .filter(run => run.text);
-    const hasFormatting = runs.some(run =>
-        run.bold || run.italic || run.code || run.underline || run.strike || run.color
-    );
+        .filter(run => run.text || run.footnote);
+    const hasFormatting = runs.some(run => Object.keys(run).length > 1);
     return hasFormatting ? { text, runs } : text;
 }
 
@@ -324,8 +431,17 @@ function markdownImageSource(token) {
     };
 }
 
+/** <img> 태그 → Markdown 그림 토큰. README류 문서는 크기를 주려고 그림을 태그로 넣는다. */
+const HTML_IMG_RE = /<img\b[^>]*>/gi;
+function htmlImageToken(raw) {
+    const attr = name => (new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i').exec(raw) || [])
+        .slice(1).find(value => value !== undefined) || '';
+    return { type: 'image', href: attr('src'), text: attr('alt'), title: attr('title') };
+}
+
 function processMdInlineBlocks(tokens, blocks) {
-    const source = Array.isArray(tokens) ? tokens : [];
+    const source = (Array.isArray(tokens) ? tokens : []).map(token => (
+        token?.type === 'html' && /^\s*<img\b[^>]*>\s*$/i.test(token.raw || '') ? htmlImageToken(token.raw) : token));
     const meaningful = source.filter(token => {
         if (!token) return false;
         if (token.type === 'br') return true;
@@ -342,8 +458,12 @@ function processMdInlineBlocks(tokens, blocks) {
     }
 
     let paraRuns = [];
+    let pending = [];
     function flushPara() {
-        const hasText = paraRuns.some(r => r.text && r.text.trim());
+        // 태그 여닫음(<u>…</u>)이 여러 토큰에 걸치므로 그림 사이의 토큰은 한꺼번에 넘긴다.
+        paraRuns.push(...markdownInlineRuns(pending));
+        pending = [];
+        const hasText = paraRuns.some(r => (r.text && r.text.trim()) || r.footnote);
         if (hasText) blocks.push({ type: 'para', runs: paraRuns });
         paraRuns = [];
     }
@@ -353,7 +473,7 @@ function processMdInlineBlocks(tokens, blocks) {
             blocks.push(markdownImageSource(token));
             continue;
         }
-        paraRuns.push(...markdownInlineRuns([token]));
+        pending.push(token);
     }
     flushPara();
 }
@@ -415,12 +535,43 @@ function flattenMdList(listToken, level, out) {
     }
 }
 
+/** Markdown에 섞인 HTML 덩어리. Node(CLI·MCP)에는 DOM이 없으므로 태그만 걷고 글자는 남긴다. */
+function markdownHtmlBlocks(html) {
+    if (typeof DOMParser !== 'undefined') return parseHtml(html, 'plain', { promoteTitle: false }).blocks;
+    const text = decodeMdEntities(html
+        .replace(/<!--[\s\S]*?-->/g, '')
+        .replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, '')
+        .replace(/<br\s*\/?>|<\/(?:p|div|li|tr|h[1-6])>/gi, '\n')
+        .replace(/<\/(?:td|th)>/gi, '\t')
+        .replace(/<[^>]+>/g, ''));
+    return text.split(/\n+/).map(line => sanitize(line.trim())).filter(Boolean).map(line => ({ type: 'para', text: line }));
+}
+
+/** HTML 덩어리 안의 그림을 순서대로 살린다. 표 안 그림은 옮길 자리가 없어 개수만 센다. */
+let _mdSkippedImages = 0;
+function pushMarkdownHtml(html, blocks) {
+    const images = html.replace(/<!--[\s\S]*?-->/g, '').match(HTML_IMG_RE) || [];
+    if (!images.length || /<table\b/i.test(html)) {
+        _mdSkippedImages += images.length;
+        blocks.push(...markdownHtmlBlocks(html));
+        return;
+    }
+    html.replace(/<!--[\s\S]*?-->/g, '').split(HTML_IMG_RE).forEach((part, index) => {
+        if (part.trim()) blocks.push(...markdownHtmlBlocks(part));
+        if (images[index]) blocks.push(markdownImageSource(htmlImageToken(images[index])));
+    });
+}
+
 function extractMarkdownTokens(tokens, blocks) {
     for (const token of (tokens || [])) {
         if (!token) continue;
         if (token.type === 'heading') {
             const text = sanitize(plainMdText(token.tokens || token.text).trim());
-            if (text) blocks.push({ type: 'heading', level: token.depth || 1, text });
+            const runs = markdownInlineRuns(token.tokens || []);
+            if (text) blocks.push({
+                type: 'heading', level: token.depth || 1, text,
+                ...(runs.some(run => run.footnote) ? { runs } : {}),
+            });
         } else if (token.type === 'paragraph') {
             processMdInlineBlocks(token.tokens || [{ type: 'text', text: token.text || '' }], blocks);
         } else if (token.type === 'image') {
@@ -429,6 +580,8 @@ function extractMarkdownTokens(tokens, blocks) {
             blocks.push({ type: 'code', text: sanitize(token.text || ''), lang: sanitize(token.lang || '').trim() });
         } else if (token.type === 'space') {
             blocks.push({ type: 'blank' });
+            // 빈 줄이 둘 이상이면 의도한 간격으로 보고 한 줄 더 남긴다.
+            if ((String(token.raw || '').match(/\n/g) || []).length >= 3) blocks.push({ type: 'blank' });
         } else if (token.type === 'hr') {
             blocks.push({ type: 'hr' });
         } else if (token.type === 'list') {
@@ -447,8 +600,7 @@ function extractMarkdownTokens(tokens, blocks) {
             );
             blocks.push({ type: 'table', header, rows });
         } else if (token.type === 'html') {
-            const htmlIr = parseHtml(token.raw || token.text || '', 'plain');
-            blocks.push(...htmlIr.blocks);
+            pushMarkdownHtml(token.raw || token.text || '', blocks);
         } else if (token.tokens) {
             extractMarkdownTokens(token.tokens, blocks);
         } else if (token.text) {
@@ -490,7 +642,7 @@ function collectCodeAudit(blocks) {
 //     방법: DOMParser API로 HTML DOM을 생성하고 요소 순회하며 IR 블록 추출
 //     보안: 파싱 결과를 textContent로만 읽어 XSS 실행 불가
 // ─────────────────────────────────────────────────────────────────────────
-export function parseHtml(htmlText, docType = 'plain') {
+export function parseHtml(htmlText, docType = 'plain', { promoteTitle = true } = {}) {
     const parser = new DOMParser();
     const doc = parser.parseFromString(htmlText, 'text/html');
 
@@ -503,7 +655,9 @@ export function parseHtml(htmlText, docType = 'plain') {
 
     // <title> 없는 경우(Markdown→HTML 변환 등): 첫 번째 H1 블록을 문서 제목으로 승격
     // 승격된 H1은 본문 목록에서 제거 (buildSection이 ir.title을 별도로 출력)
-    if (!explicitTitle) {
+    const images = doc.querySelectorAll('img').length;
+    addNotice(ir, 'HTML_IMAGE_SKIPPED', 'HTML 안의 그림은 옮기지 않습니다. 필요한 그림은 한글에서 직접 넣어 주세요.', images);
+    if (!explicitTitle && promoteTitle) {
         const firstH1Idx = ir.blocks.findIndex(b => b.type === 'heading' && b.level === 1);
         if (firstH1Idx !== -1) {
             ir.title = ir.blocks[firstH1Idx].text;
@@ -543,6 +697,31 @@ function extractNodeColor(node) {
     return normalizeHexColor(node.getAttribute('color'));
 }
 
+const HTML_SKIP_TAGS = new Set(['script', 'style', 'head', 'nav', 'footer', 'aside', 'template', 'noscript']);
+const HTML_BLOCK_SELECTOR = 'p,div,section,article,main,header,h1,h2,h3,h4,h5,h6,ul,ol,table,pre,blockquote,hr,dl,figure,form';
+
+/** 문장 앞뒤 공백과 줄바꿈 옆 공백, 이어진 공백을 화면에 보이는 모양으로 정리한다. */
+function trimHtmlRuns(runs) {
+    const out = [];
+    let atStart = true;
+    for (const run of runs) {
+        const text = atStart ? run.text.replace(/^ +/, '') : run.text;
+        if (!text) continue;
+        out.push({ ...run, text });
+        atStart = /[ \n]$/.test(text);
+    }
+    while (out.length) {
+        const last = out[out.length - 1];
+        last.text = last.text.replace(/[ \n]+$/, '');
+        if (last.text) break;
+        out.pop();
+    }
+    while (out.length && !out[0].text.trim()) out.shift();
+    return out;
+}
+
+const runsPlainText = runs => runs.map(run => run.text).join('');
+
 /**
  * DOM 요소 안의 인라인 서식을 runs 배열로 추출
  * bold/italic/code 외에 underline(u/ins)·strike(s/strike/del)·color(style/font)도 보존.
@@ -552,12 +731,15 @@ function extractInlineRuns(el) {
     const runs = [];
     function walk(node, st) {
         if (node.nodeType === 3) {
-            const text = sanitize(node.textContent || '');
+            // 소스의 줄바꿈·들여쓰기는 화면에서 공백 하나로 보인다. 실제 줄바꿈은 <br>뿐이다.
+            const text = sanitize(node.textContent || '').replace(/[ \t\r\n\f]+/g, ' ');
             if (text) runs.push({ text, bold: st.bold, italic: st.italic, code: st.code,
                 underline: st.underline, strike: st.strike, color: st.color || null,
                 href: st.href || undefined, title: st.title || undefined });
         } else if (node.nodeType === 1) {
             const t = (node.tagName || '').toLowerCase();
+            if (HTML_SKIP_TAGS.has(t)) return;
+            if (t === 'br') { runs.push({ text: '\n' }); return; }
             // <a href>는 Markdown link 토큰과 같은 공통 run 계약(href/title)으로 보존한다.
             // IR 레벨에서 위험 스킴을 차단한다(defense-in-depth) — hwpx.js와 preview도 각자 검증.
             let href = st.href, title = st.title;
@@ -578,24 +760,32 @@ function extractInlineRuns(el) {
             for (const ch of node.childNodes) walk(ch, next);
         }
     }
-    for (const ch of el.childNodes) walk(ch, { bold: false, italic: false, code: false, underline: false, strike: false, color: null, href: '', title: '' });
-    return runs;
+    for (const ch of el.childNodes || el) walk(ch, { bold: false, italic: false, code: false, underline: false, strike: false, color: null, href: '', title: '' });
+    return trimHtmlRuns(runs);
 }
 
 /** HTML 노드 재귀 순회 → 의미 있는 요소를 IR 블록으로 추출 */
 function extractFromNode(node, blocks) {
+    // 블록 태그 사이에 놓인 글자와 인라인 태그는 한 문단으로 이어진다(<div>가 <b>나</b>다</div>).
+    let inline = [];
+    const flushInline = () => {
+        const runs = extractInlineRuns(inline);
+        inline = [];
+        if (!runs.length) return;
+        const formatted = runs.some(run => run.bold || run.italic || run.code || run.underline || run.strike || run.color || run.href);
+        blocks.push(formatted ? { type: 'para', runs } : { type: 'para', text: runsPlainText(runs) });
+    };
     for (const child of node.childNodes) {
         const tag = (child.tagName || '').toLowerCase();
+        const isInline = child.nodeType === 3
+            || (child.nodeType === 1 && !HTML_SKIP_TAGS.has(tag)
+                && !child.matches(HTML_BLOCK_SELECTOR) && !child.querySelector(HTML_BLOCK_SELECTOR));
+        if (isInline) { inline.push(child); continue; }
+        flushInline();
 
-        if (child.nodeType === Node.TEXT_NODE) {
-            // HTML 소스 대신 웹 화면의 일반 텍스트를 붙여넣은 경우에도 빈 문서가 되지 않게 보존한다.
-            // 요소 사이의 들여쓰기/개행처럼 공백뿐인 텍스트 노드는 건너뛴다.
-            const text = sanitize(child.textContent.trim());
-            if (text) blocks.push({ type: 'para', text });
-
-        } else if (/^h[1-6]$/.test(tag)) {
+        if (/^h[1-6]$/.test(tag)) {
             // h1~h6 → heading 블록 (level = 숫자 부분)
-            const text = sanitize(child.textContent.trim());
+            const text = runsPlainText(extractInlineRuns(child));
             if (text) blocks.push({ type: 'heading', level: parseInt(tag[1], 10), text });
 
         } else if (tag === 'p') {
@@ -622,13 +812,9 @@ function extractFromNode(node, blocks) {
         } else if (tag === 'pre') {
             // <pre> 또는 <pre><code> → code 블록 (코드 스타일 9pt 들여쓰기)
             const codeEl = child.querySelector('code') || child;
-            const text = sanitize(codeEl.textContent.trim());
+            // 첫 줄 들여쓰기도 코드의 일부이므로 앞뒤 빈 줄만 뗀다.
+            const text = sanitize(codeEl.textContent.replace(/\r\n?/g, '\n').replace(/^\s*\n|\s+$/g, ''));
             if (text) blocks.push({ type: 'code', text });
-
-        } else if (tag === 'code' && (child.parentNode && (child.parentNode.tagName || '').toLowerCase() !== 'pre')) {
-            // 인라인 <code>: 백틱 감싸서 para로 처리 (블록 수준 code와 구분)
-            const text = sanitize(child.textContent.trim());
-            if (text) blocks.push({ type: 'para', text: '`' + text + '`' });
 
         } else if (tag === 'blockquote') {
             // 인용 → quote IR. HWPX 출력에서 전용 문단 모양(왼쪽 선+배경)을 적용한다.
@@ -646,12 +832,13 @@ function extractFromNode(node, blocks) {
             blocks.push({ type: 'hr' });
 
         } else if (child.childNodes && child.childNodes.length > 0
-            && !['script', 'style', 'head', 'nav', 'footer', 'aside'].includes(tag)) {
+            && !HTML_SKIP_TAGS.has(tag)) {
             // div, section, article 등 컨테이너는 재귀 탐색
             // script/style/nav/footer 등 비콘텐츠 요소는 건너뜀
             extractFromNode(child, blocks);
         }
     }
+    flushInline();
 }
 
 function extractHtmlList(listEl, level = 0, out = []) {
@@ -661,10 +848,10 @@ function extractHtmlList(listEl, level = 0, out = []) {
     children.forEach((li, index) => {
         const clone = li.cloneNode(true);
         clone.querySelectorAll('ul, ol').forEach(nested => nested.remove());
-        const text = sanitize(clone.textContent.trim());
         // 항목 텍스트만 담으면 <li> 안의 굵게·기울임·글자색과 <a href> 링크가 통째로
         // 사라진다. Markdown 목록과 같은 공통 run 계약({text, runs})으로 함께 보존한다.
-        const runs = extractInlineRuns(clone).filter(r => r.text && r.text.trim());
+        const runs = extractInlineRuns(clone);
+        const text = runsPlainText(runs);
         if (text) {
             out.push({
                 text, level, ordered, marker: ordered ? start + index : null,
@@ -680,15 +867,27 @@ function extractHtmlList(listEl, level = 0, out = []) {
 
 /** <table> DOM 요소 → IR table 블록 변환 */
 function extractHtmlTable(tableEl) {
-    const rows = tableEl.querySelectorAll('tr');
+    // 칸 안에 든 표의 행까지 세면 같은 내용이 두 번 나온다. 이 표에 직접 속한 행만 쓴다.
+    const rows = Array.from(tableEl.querySelectorAll('tr')).filter(tr => tr.closest('table') === tableEl);
     if (!rows.length) return null;
 
     const allRows = Array.from(rows).map(tr =>
-        Array.from(tr.querySelectorAll(':scope > th, :scope > td')).map(td => ({
-            text: sanitize(td.textContent.trim()),
-            colSpan: Math.max(1, parseInt(td.getAttribute('colspan') || '1', 10) || 1),
-            rowSpan: Math.max(1, parseInt(td.getAttribute('rowspan') || '1', 10) || 1),
-        }))
+        Array.from(tr.querySelectorAll(':scope > th, :scope > td')).map(td => {
+            const span = {
+                colSpan: Math.max(1, parseInt(td.getAttribute('colspan') || '1', 10) || 1),
+                rowSpan: Math.max(1, parseInt(td.getAttribute('rowspan') || '1', 10) || 1),
+            };
+            if (td.querySelector(HTML_BLOCK_SELECTOR)) {
+                // 문단·목록·표가 든 칸은 구조를 유지한다.
+                const blocks = [];
+                extractFromNode(td, blocks);
+                const text = blocks.map(docxBlockText).filter(Boolean).join('\n');
+                return blocks.every(block => block.type === 'para') ? { text, ...span } : { text, blocks, ...span };
+            }
+            const runs = extractInlineRuns(td);
+            const formatted = runs.some(run => run.bold || run.italic || run.code || run.underline || run.strike || run.color || run.href);
+            return { text: runsPlainText(runs), ...(formatted ? { runs } : {}), ...span };
+        })
     );
 
     if (!allRows.length) return null;
@@ -728,11 +927,15 @@ export function parseTxt(text, docType = 'plain') {
 
         // 줄 단위 목록 인식 ("- " / "* " / "+ " 으로 시작하는 항목들)
         const lines = para.split('\n').map(l => sanitize(l.trim())).filter(Boolean);
-        const isList = lines.every(l => /^[-*+]\s/.test(l) || /^\d+\.\s/.test(l));
+        // "2026. 12. 24." 같은 날짜는 번호 목록이 아니다.
+        const numbered = l => /^\d{1,3}\.\s/.test(l) && !/^\d+\.\s+\d{1,2}\./.test(l);
+        const isList = lines.every(l => /^[-*+]\s/.test(l) || numbered(l));
         if (isList && lines.length > 0) {
-            const isOrdered = /^\d+\.\s/.test(lines[0]);
-            const items = lines.map(l => l.replace(/^[-*+]\s+/, '').replace(/^\d+\.\s+/, ''));
-            ir.blocks.push({ type: 'list', ordered: isOrdered, items });
+            // 번호는 원문 값을 그대로 쓴다. 3부터 시작하는 목록이 1부터로 바뀌면 안 된다.
+            const items = lines.map(l => numbered(l)
+                ? { text: l.replace(/^\d+\.\s+/, ''), level: 0, ordered: true, marker: parseInt(l, 10) }
+                : { text: l.replace(/^[-*+]\s+/, ''), level: 0, ordered: false, marker: null });
+            ir.blocks.push({ type: 'list', ordered: items[0].ordered, items });
             continue;
         }
 
@@ -890,6 +1093,8 @@ async function parseXlsx(arrayBuffer, docType = 'plain') {
 
     const ir = parseCsv(result.csvText, docType);
     ir.title = sanitize(result.sheetName) || 'XLSX 문서';
+    addNotice(ir, 'XLSX_SHEETS_SKIPPED', `첫 번째 보이는 시트 '${sanitize(result.sheetName)}'만 옮겼습니다. 옮기지 않은 시트: ${(result.skippedSheets || []).slice(0, 5).map(sanitize).join(', ')}`, (result.skippedSheets || []).length);
+    addNotice(ir, 'XLSX_FORMULA_WITHOUT_VALUE', '계산값이 저장되지 않은 수식 칸이 비어 있습니다. 엑셀에서 열어 저장한 뒤 다시 변환해 주세요.', result.emptyFormulas || 0);
     return ir;
 }
 
@@ -994,14 +1199,14 @@ function parseIpynb(text, docType = 'plain') {
 
     for (const cell of cells) {
         // source는 문자열 배열 또는 단일 문자열로 올 수 있음
-        const source = Array.isArray(cell.source) ? cell.source.join('') : (cell.source || '');
+        const rawSource = cell.source ?? cell.input;   // nbformat 3은 코드가 input에 있다
+        const source = Array.isArray(rawSource) ? rawSource.join('') : (rawSource || '');
 
         if (cell.cell_type === 'markdown') {
             // 마크다운 셀 → MD 파서 재사용
-            const mdIR = parseMd(source, docType);
-            if (mdIR.title && mdIR.title !== '제목 없음' && ir.title === 'Jupyter Notebook') {
-                ir.title = mdIR.title;
-            }
+            // 제목으로 올리는 것은 첫 H1 하나뿐이다. 뒤 셀의 H1은 본문 제목으로 남긴다.
+            const mdIR = parseMd(source, docType, { promoteTitle: ir.title === 'Jupyter Notebook' });
+            if (mdIR.title && mdIR.title !== '제목 없음') ir.title = mdIR.title;
             ir.blocks.push(...mdIR.blocks);
 
         } else if (cell.cell_type === 'code') {
@@ -1012,13 +1217,19 @@ function parseIpynb(text, docType = 'plain') {
             // 실행 출력 처리
             for (const out of (cell.outputs || [])) {
                 const otype = out.output_type;
-                if (otype === 'stream' || otype === 'execute_result' || otype === 'display_data') {
+                if (otype === 'error' || otype === 'pyerr') {
+                    ir.blocks.push({ type: 'para', text: `[오류] ${sanitize(out.ename || '')}: ${sanitize(out.evalue || '')}` });
+                } else if (['stream', 'execute_result', 'display_data', 'pyout'].includes(otype)) {
                     // text 출력만 처리. stream은 out.text를 쓰지만 execute_result와
                     // display_data는 out.data['text/plain']에 값을 둔다 — 이걸 안 보면
                     // 셀 결과값(노트북에서 가장 흔한 출력)이 통째로 사라진다.
                     const rawText = out.text
                         ?? (out.data && (out.data['text/plain'] ?? out.data['text/html']));
-                    const txt = Array.isArray(rawText) ? rawText.join('') : (rawText || '');
+                    const joined = Array.isArray(rawText) ? rawText.join('') : (rawText || '');
+                    // 터미널 색상 코드는 글자가 아니다. 그림이 있으면 "<Figure size …>" 설명도 뺀다.
+                    const plain = String(joined).replace(/\x1B\[[\d;]*[A-Za-z]/g, '');
+                    const hasImage = !!(out.data?.['image/png'] || out.data?.['image/jpeg']);
+                    const txt = hasImage && /^<[^>]+>$/.test(plain.trim()) ? '' : plain;
                     if (txt.trim()) {
                         ir.blocks.push({ type: 'para', text: '[출력] ' + sanitize(txt) });
                     }
@@ -1122,7 +1333,8 @@ async function parseDocxNumbering(zip) {
     const numMap = {};
     const abstractMap = {};
     const numFile = zip.file('word/numbering.xml');
-    if (!numFile) return { numMap, abstractMap };
+    const restarts = {};
+    if (!numFile) return { numMap, abstractMap, restarts, counters: {}, started: new Set() };
     try {
         const xml = await numFile.async('string');
         const doc = new DOMParser().parseFromString(xml, 'application/xml');
@@ -1142,7 +1354,12 @@ async function parseDocxNumbering(zip) {
                 const start = startEl
                     ? (parseInt(startEl.getAttributeNS(DOCX_NS, 'val') || startEl.getAttribute('w:val') || '1', 10) || 1)
                     : 1;
-                lvls[ilvl] = { ordered: !['bullet', 'none', 'chicago'].includes(fmt), start };
+                const textEl = lvl.getElementsByTagNameNS(DOCX_NS, 'lvlText')[0];
+                lvls[ilvl] = {
+                    ordered: !['bullet', 'none', 'chicago'].includes(fmt),
+                    start, fmt,
+                    pattern: textEl ? docxAttr(textEl, 'val', '') : `%${ilvl + 1}.`,
+                };
             }
             abstractMap[absId] = { lvls };
         }
@@ -1154,14 +1371,72 @@ async function parseDocxNumbering(zip) {
                 ? (absRefEl.getAttributeNS(DOCX_NS, 'val') || absRefEl.getAttribute('w:val') || '')
                 : '';
             if (numId && absId) numMap[numId] = absId;
+            for (const override of num.getElementsByTagNameNS(DOCX_NS, 'lvlOverride')) {
+                const startEl = override.getElementsByTagNameNS(DOCX_NS, 'startOverride')[0];
+                if (!startEl) continue;
+                restarts[numId] = restarts[numId] || {};
+                restarts[numId][docxAttr(override, 'ilvl', '0')] = parseInt(docxAttr(startEl, 'val', '1'), 10) || 1;
+            }
         }
     } catch (_) {}
-    return { numMap, abstractMap };
+    return { numMap, abstractMap, restarts, counters: {}, started: new Set() };
+}
+
+function romanNumeral(value) {
+    let n = value, out = '';
+    for (const [unit, mark] of [[1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'], [100, 'C'], [90, 'XC'],
+        [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']]) {
+        while (n >= unit) { out += mark; n -= unit; }
+    }
+    return out;
+}
+
+/** Word 번호 형식(w:numFmt) → 화면에 보이는 번호 글자 */
+function docxNumberText(value, fmt) {
+    const pick = (letters) => letters[(value - 1) % letters.length];
+    switch (fmt) {
+        case 'lowerLetter': return pick('abcdefghijklmnopqrstuvwxyz').repeat(Math.ceil(value / 26));
+        case 'upperLetter': return pick('ABCDEFGHIJKLMNOPQRSTUVWXYZ').repeat(Math.ceil(value / 26));
+        case 'lowerRoman': return romanNumeral(value).toLowerCase();
+        case 'upperRoman': return romanNumeral(value);
+        case 'ganada': return pick('가나다라마바사아자차카타파하');
+        case 'chosung': return pick('ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ');
+        case 'decimalEnclosedCircle':
+        case 'decimalEnclosedCircleChinese': return value <= 20 ? String.fromCodePoint(0x2460 + value - 1) : String(value);
+        case 'decimalZero': return String(value).padStart(2, '0');
+        case 'koreanDigital':
+        case 'koreanCounting': return pick('일이삼사오육칠팔구십');
+        default: return String(value);
+    }
+}
+
+/**
+ * 문서에 나온 순서대로 번호를 센다. Word의 번호는 중간에 본문이 끼어도 이어지고,
+ * startOverride가 있는 목록에서만 다시 시작한다.
+ * @returns {number|string|null} "1." 꼴이면 숫자, 그 밖의 형식이면 "가."·"(1)"·"제1조" 같은 글자
+ */
+function nextDocxMarker(info, numId, ilvl) {
+    const absId = info.numMap[numId];
+    const levels = info.abstractMap[absId]?.lvls;
+    if (!levels?.[ilvl]?.ordered) return null;
+    const counters = info.counters[absId] = info.counters[absId] || {};
+    if (!info.started.has(numId)) {
+        info.started.add(numId);
+        for (const [level, start] of Object.entries(info.restarts[numId] || {})) counters[level] = start - 1;
+    }
+    counters[ilvl] = (counters[ilvl] ?? levels[ilvl].start - 1) + 1;
+    for (const level of Object.keys(counters)) if (Number(level) > ilvl) delete counters[level];
+    const text = String(levels[ilvl].pattern || '').replace(/%(\d)/g, (_, digit) => {
+        const level = Number(digit) - 1;
+        return docxNumberText(counters[level] ?? levels[level]?.start ?? 1, levels[level]?.fmt);
+    }).trim();
+    if (!text) return null;
+    return text === `${counters[ilvl]}.` ? counters[ilvl] : sanitize(text);
 }
 
 /**
  * parseDocx 내부 전용: 연속된 _list_item 블록을 list 블록으로 묶는 후처리.
- * 순서 목록의 마커 번호를 레벨별로 독립 추적한다.
+ * 번호는 문단을 읽을 때 nextDocxMarker()가 문서 순서대로 이미 매겼다.
  */
 function groupDocxListItems(blocks) {
     const result = [];
@@ -1169,23 +1444,15 @@ function groupDocxListItems(blocks) {
     while (i < blocks.length) {
         if (blocks[i]?.type !== '_list_item') { result.push(blocks[i++]); continue; }
         const items = [];
-        const orderCounters = {};
         while (i < blocks.length && blocks[i]?.type === '_list_item') {
             const b = blocks[i++];
             const lvl = Math.max(0, Math.min(b.level || 0, 2));
-            if (b.ordered) {
-                orderCounters[lvl] = (orderCounters[lvl] || 0) + 1;
-                for (const k of Object.keys(orderCounters))
-                    if (Number(k) > lvl) delete orderCounters[k];
-            } else {
-                delete orderCounters[lvl];
-            }
             items.push({
                 text: b.text || '',
                 runs: b.runs || [],
                 level: lvl,
                 ordered: b.ordered || false,
-                marker: b.ordered ? orderCounters[lvl] : null,
+                marker: b.marker ?? null,
                 task: false, checked: false, codeBlocks: [],
             });
         }
@@ -1214,6 +1481,9 @@ function extractDocxInlineRuns(pNode, relsMap = {}, footnotesMap = {}, commentsM
                     const fnId = fnRef.getAttributeNS(DOCX_NS, 'id') || fnRef.getAttribute('w:id') || '';
                     if (fnId && footnotesMap[fnId]) runs.push({ text: '', footnote: footnotesMap[fnId] });
                 }
+                const enRef = child.getElementsByTagNameNS(DOCX_NS, 'endnoteReference')[0];
+                const endnote = enRef && footnotesMap[`endnote:${docxAttr(enRef, 'id', '')}`];
+                if (endnote) runs.push({ text: '', footnote: endnote });
                 // 주석(comments.xml)도 각주와 같은 run.footnote 필드로 본문에 삽입한다(별도 렌더 경로 없이
                 // 기존 각주 출력 방식을 재사용 — QUALITY_HISTORY의 "주석을 각주 형태로 변환" 계획대로).
                 const cmRef = child.getElementsByTagNameNS(DOCX_NS, 'commentReference')[0];
@@ -1353,6 +1623,25 @@ async function extractDocxImage(pNode, relsMap, zip, counter) {
         heightHwp,
         alt:       altText,
     };
+}
+
+/** 한 문단에 그림이 여러 개 있어도 모두 옮긴다. 정렬은 문단 정렬을 따른다. */
+async function extractDocxParagraphImages(pNode, context) {
+    const blocks = [];
+    const align = docxParagraphAlign(pNode);
+    const drawings = Array.from(pNode.getElementsByTagName('*')).filter(el => el.localName === 'drawing'
+        // 글상자 안의 그림이 바깥 drawing과 함께 두 번 잡히지 않게 한다.
+        && !Array.from(el.getElementsByTagName('*')).some(inner => inner.localName === 'drawing'));
+    for (const drawing of drawings) {
+        const block = await extractDocxImage(drawing, context.relsMap || {}, context.zip, context.imageCounter.value);
+        if (!block) continue;
+        if (block.type === 'image') {
+            if (['center', 'right', 'left'].includes(align)) block.align = align;
+            context.imageCounter.value++;
+        }
+        blocks.push(block);
+    }
+    return blocks;
 }
 
 async function parseDocx(arrayBuffer, docType = 'plain') {
@@ -1515,18 +1804,18 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
 
     // word/footnotes.xml 로드 → 각주 ID → 텍스트 맵
     const footnotesMap = {};
-    const fnFile = zip.file('word/footnotes.xml');
-    if (fnFile) {
+    // 미주(endnotes.xml)도 같은 방식으로 읽어 각주로 옮긴다.
+    for (const [path, tag, prefix] of [['word/footnotes.xml', 'footnote', ''], ['word/endnotes.xml', 'endnote', 'endnote:']]) {
+        const noteFile = zip.file(path);
+        if (!noteFile) continue;
         try {
-            const fnXml = await fnFile.async('string');
-            const fnDoc = new DOMParser().parseFromString(fnXml, 'application/xml');
-            for (const fn of fnDoc.getElementsByTagNameNS(DOCX_NS, 'footnote')) {
-                const fnId = fn.getAttributeNS(DOCX_NS, 'id') || fn.getAttribute('w:id') || '';
-                // id -1과 0은 특수 구분자 — 건너뜀
-                if (fnId === '-1' || fnId === '0') continue;
-                const tEls = fn.getElementsByTagNameNS(DOCX_NS, 't');
-                const fnText = sanitize(Array.from(tEls).map(t => t.textContent).join('').trim());
-                if (fnId && fnText) footnotesMap[fnId] = fnText;
+            const noteDoc = new DOMParser().parseFromString(await noteFile.async('string'), 'application/xml');
+            for (const note of noteDoc.getElementsByTagNameNS(DOCX_NS, tag)) {
+                const id = docxAttr(note, 'id', '');
+                // separator 등 특수 항목은 구분선이지 주석이 아니다.
+                if (!id || /separator|continuation/i.test(docxAttr(note, 'type', '')) || id === '-1') continue;
+                const text = docxParagraphsText(note);
+                if (text) footnotesMap[prefix + id] = text;
             }
         } catch (_) {}
     }
@@ -1549,32 +1838,29 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
         } catch (_) {}
     }
 
-    // 머리글/바닥글 텍스트 추출 헬퍼
-    const extractFileText = async (relTarget) => {
-        const f = zip.file('word/' + relTarget);
-        if (!f) return '';
+    // 머리글/바닥글: 첫 구역이 참조하는 기본(default) 것을 쓴다. 관계 파일 순서로 고르면
+    // 첫 쪽 전용이나 짝수 쪽용이 뽑힐 수 있다.
+    const furniture = async (kind) => {
+        const refs = Array.from(xmlDoc.getElementsByTagNameNS(DOCX_NS, `${kind}Reference`));
+        const ref = refs.find(el => docxAttr(el, 'type', 'default') === 'default') || refs[0];
+        const relId = ref ? (ref.getAttributeNS(DOCX_NS_R, 'id') || ref.getAttribute('r:id') || '') : '';
+        const target = relsMap[relId]?.target
+            || Object.values(relsMap).find(rel => rel.type.endsWith(`/${kind}`))?.target;
+        const f = target && zip.file('word/' + target);
+        if (!f) return null;
         try {
-            const xml = await f.async('string');
-            const doc = new DOMParser().parseFromString(xml, 'application/xml');
-            const tEls = doc.getElementsByTagNameNS(DOCX_NS, 't');
-            return sanitize(Array.from(tEls).map(t => t.textContent).join(' ').trim());
-        } catch (_) { return ''; }
+            const doc = new DOMParser().parseFromString(await f.async('string'), 'application/xml');
+            const hasPage = /<w:instrText[^>]*>\s*PAGE\b|w:instr="\s*PAGE\b/.test(new XMLSerializer().serializeToString(doc));
+            const text = docxParagraphsText(doc, ' ');
+            // 쪽 번호 필드에 저장된 숫자와 장식(- 1 -)은 글자가 아니라 쪽 번호다.
+            return { text: hasPage && !/[^\s\d/|·•\-–—]/.test(text) ? '' : text, hasPage, right: !!doc.querySelector && /<w:jc[^>]*w:val="(?:right|end)"/.test(new XMLSerializer().serializeToString(doc)) };
+        } catch (_) { return null; }
     };
-
-    // relsMap에서 머리글/바닥글 파일 찾기 (첫 번째만 사용)
-    const headerTargets = [], footerTargets = [];
-    for (const rel of Object.values(relsMap)) {
-        if (rel.type.endsWith('/header')) headerTargets.push(rel.target);
-        if (rel.type.endsWith('/footer')) footerTargets.push(rel.target);
-    }
-    if (headerTargets.length) {
-        const text = await extractFileText(headerTargets[0]);
-        if (text) ir.header = text;
-    }
-    if (footerTargets.length) {
-        const text = await extractFileText(footerTargets[0]);
-        if (text) ir.footer = text;
-    }
+    const header = await furniture('header');
+    const footer = await furniture('footer');
+    if (header?.text) ir.header = header.text;
+    if (footer?.text) ir.footer = footer.text;
+    if (header?.hasPage || footer?.hasPage) ir.pageNumber = (footer?.hasPage ? footer : header).right ? 'right' : 'center';
 
     // w:body 직계 자식 순회 (단락: w:p, 표: w:tbl)
     const body = xmlDoc.getElementsByTagNameNS(DOCX_NS, 'body')[0];
@@ -1594,31 +1880,12 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
         imageCounter,
     };
     let bodyNodeCount = 0;
-    for (const node of body.childNodes) {
+    for (const node of docxUnwrappedChildren(body)) {
         if (++bodyNodeCount % 40 === 0) await uiYield();
         const localName = node.localName || '';
 
         if (localName === 'p') {
-            // w:drawing이 있는 단락은 이미지 처리 시도 (localName으로 탐색, NS prefix 무관)
-            const hasDrawing = Array.from(node.getElementsByTagName('*'))
-                .some(el => el.localName === 'drawing');
-            if (hasDrawing) {
-                const imgOrFallback = await extractDocxImage(node, relsMap, zip, imageCounter.value);
-                if (imgOrFallback) {
-                    if (imgOrFallback.type === 'image') {
-                        // 이미지가 든 단락의 정렬(가운데/오른쪽/왼쪽)을 이미지 블록에 보존한다.
-                        const imgAlign = docxParagraphAlign(node);
-                        if (imgAlign === 'center' || imgAlign === 'right' || imgAlign === 'left') {
-                            imgOrFallback.align = imgAlign;
-                        }
-                        ir.blocks.push(imgOrFallback);
-                        imageCounter.value++;
-                    } else {
-                        // WMF/EMF alt-text fallback 또는 기타 비이미지 블록
-                        ir.blocks.push(imgOrFallback);
-                    }
-                }
-            }
+            ir.blocks.push(...await extractDocxParagraphImages(node, docxContext));
             const block = extractDocxParagraph(node, stylesMap, footnotesMap, relsMap, numberingInfo, commentsMap, styleColorMap, styleFormatMap);
             if (block) ir.blocks.push(wrapDocxCalloutBlock(block, node));
         } else if (localName === 'tbl') {
@@ -1645,6 +1912,26 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
     stripInvisibleWhiteRuns(ir.blocks);
 
     return ir;
+}
+
+/** 문단마다 글자를 이어 붙인다. run 사이에 공백을 넣으면 한 낱말이 쪼개진다. */
+function docxParagraphsText(root, separator = '\n') {
+    return Array.from(root.getElementsByTagNameNS(DOCX_NS, 'p'))
+        .map(p => sanitize(Array.from(p.getElementsByTagNameNS(DOCX_NS, 't')).map(t => t.textContent).join('')).trim())
+        .filter(Boolean).join(separator);
+}
+
+/** 콘텐츠 컨트롤(w:sdt)·사용자 XML은 껍데기다. 안의 문단·표를 원래 자리의 직계 자식처럼 펼친다. */
+function docxUnwrappedChildren(el, localName) {
+    const out = [];
+    for (const child of docxDirectChildren(el)) {
+        if (child.localName === 'sdt') {
+            for (const content of docxDirectChildren(child, 'sdtContent')) out.push(...docxUnwrappedChildren(content, localName));
+        } else if (['customXml', 'smartTag', 'ins', 'moveTo'].includes(child.localName)) {
+            out.push(...docxUnwrappedChildren(child, localName));
+        } else if (!localName || child.localName === localName) out.push(child);
+    }
+    return out;
 }
 
 /** w:p 단락의 정렬(w:pPr/w:jc) → 'center'|'right'|'left'|'justify'|null */
@@ -1757,7 +2044,8 @@ function extractDocxParagraph(pNode, stylesMap = {}, footnotesMap = {}, relsMap 
                 const inlineRuns = extractDocxInlineRuns(pNode, relsMap, footnotesMap, commentsMap, styleFormatMap, styleId);
                 const text = sanitize(inlineRuns.filter(r => r.text).map(r => r.text).join('').trim());
                 if (!text && !inlineRuns.some(r => r.footnote)) return null;
-                return { type: '_list_item', text, runs: inlineRuns, level: Math.min(ilvl, 2), ordered };
+                const marker = nextDocxMarker(numberingInfo, numId, ilvl);
+                return { type: '_list_item', text, runs: inlineRuns, level: Math.min(ilvl, 2), ordered: ordered && marker != null, marker };
             }
         }
     }
@@ -1862,20 +2150,10 @@ function docxBlockText(block) {
 /** 셀의 직계 문단·중첩 표를 IR blocks로 보존한다. */
 async function extractDocxCellBlocks(tc, context = {}) {
     const blocks = [];
-    for (const child of docxDirectChildren(tc)) {
+    for (const child of docxUnwrappedChildren(tc)) {
         if (child.localName === 'p') {
-            const hasDrawing = Array.from(child.getElementsByTagName('*')).some(el => el.localName === 'drawing');
-            if (hasDrawing && context.zip && context.imageCounter) {
-                const image = await extractDocxImage(child, context.relsMap || {}, context.zip, context.imageCounter.value);
-                if (image) {
-                    const align = docxParagraphAlign(child);
-                    if (image.type === 'image') {
-                        if (align) image.align = align;
-                        context.imageCounter.value++;
-                    }
-                    blocks.push(image);
-                }
-            }
+            const images = context.zip && context.imageCounter ? await extractDocxParagraphImages(child, context) : [];
+            blocks.push(...images);
             const paragraph = extractDocxParagraph(
                 child,
                 context.stylesMap || {},
@@ -1887,7 +2165,7 @@ async function extractDocxCellBlocks(tc, context = {}) {
                 context.styleFormatMap || {}
             );
             if (paragraph) blocks.push(wrapDocxCalloutBlock(paragraph, child));
-            else if (!hasDrawing) blocks.push({ type: 'blank' });
+            else if (!images.length) blocks.push({ type: 'blank' });
         } else if (child.localName === 'tbl') {
             const nested = await extractDocxTable(child, context);
             if (nested) blocks.push(nested);
@@ -1991,7 +2269,7 @@ function extractDocxTableGeometry(tblNode) {
 /** w:tbl 표 노드 → IR table 블록. 셀 문단·원본 격자·병합을 보존한다. */
 async function extractDocxTable(tblNode, context = {}) {
     // 직계 자식 행/셀만 사용해 중첩 표가 바깥 격자에 누수되지 않게 한다.
-    const rowEls = docxDirectChildren(tblNode, 'tr');
+    const rowEls = docxUnwrappedChildren(tblNode, 'tr');
     if (!rowEls.length) return null;
 
     const geometry = extractDocxTableGeometry(tblNode);
@@ -2003,7 +2281,7 @@ async function extractDocxTable(tblNode, context = {}) {
     for (const tr of rowEls) {
         if (++tableRowCount % 25 === 0) await uiYield();
         const rawCells = [];
-        const cells = docxDirectChildren(tr, 'tc');
+        const cells = docxUnwrappedChildren(tr, 'tc');
         for (const tc of cells) {
             const blocks = await extractDocxCellBlocks(tc, context);
             const text = sanitize(blocks.map(docxBlockText).filter(Boolean).join('\n').trim());

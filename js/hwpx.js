@@ -1169,6 +1169,11 @@ function buildFootnoteRun(footnoteText, context) {
         `${buildSubList(para)}</hp:footNote></hp:ctrl></hp:run>`;
 }
 
+/** 순서 목록 번호. 숫자는 "1.", 원본이 "가."·"(1)"·"①" 같은 글자를 주면 그대로 쓴다. */
+function orderedMarker(marker) {
+    return typeof marker === 'string' ? `${marker} ` : `${marker}. `;
+}
+
 /** heading level → charId / paraId 매핑 (1~4→charPr/paraPr 1~4, 5→10/15, 6→11/16) */
 function headingIds(level) {
     const lv = Math.max(1, Math.min(level || 1, 6));
@@ -1325,9 +1330,6 @@ function buildCellBlockContent(blocks, fallback, context) {
                 ...run,
                 ...(isHd ? { bold: true } : {}),
                 ...(color && !run.color ? { color } : {}),
-                // 표 내부 링크는 공용 cell run 계약을 별도로 정할 때까지 활성화하지 않는다.
-                href: undefined,
-                title: undefined,
             })), paraId, customCharMap, options);
         }
         return buildPara(cellText(fallback), cId, paraId, renderContext);
@@ -1347,8 +1349,6 @@ function buildCellBlockContent(blocks, fallback, context) {
                         ...run,
                         ...(isHd ? { bold: true } : {}),
                         ...(color && !run.color ? { color } : {}),
-                        href: undefined,
-                        title: undefined,
                     })), blockParaId, customCharMap, options));
                 } else if (block.text) {
                     parts.push(buildPara(block.text, cId, blockParaId, renderContext));
@@ -1368,7 +1368,7 @@ function buildCellBlockContent(blocks, fallback, context) {
                 for (const rawItem of (block.items || [])) {
                     const item = typeof rawItem === 'object' ? rawItem : { text: rawItem };
                     const marker = item.task ? (item.checked ? '▣ ' : '□ ')
-                        : (item.ordered ?? block.ordered) ? `${item.marker ?? (++autoNum)}. ` : '· ';
+                        : (item.ordered ?? block.ordered) ? orderedMarker(item.marker ?? (++autoNum)) : '· ';
                     if (item.runs?.length) {
                         parts.push(buildParaRuns([{ text: marker }, ...item.runs], blockParaId, customCharMap, options));
                     } else {
@@ -1623,7 +1623,9 @@ async function buildSection(ir, marginsHwp, paperKey, landscape = false, customB
     const contentWidthHwp = getContentWidthHwp(marginsHwp, paperKey, landscape, pageSetup);
     const parts = [];
     const pageFurniture = buildPageFurniture({
-        header: String(ir.header || ''), footer: String(ir.footer || ''), pageNumber: options.pageNumber,
+        header: String(ir.header || ''), footer: String(ir.footer || ''),
+        // 사용자가 고르지 않았으면 원본 문서의 쪽 번호를 따른다.
+        pageNumber: PAGE_NUMBER_POSITIONS[options.pageNumber] ? options.pageNumber : ir.pageNumber,
     }, contentWidthHwp, Object.assign({}, DEFAULT_MARGINS_HWP, marginsHwp || {}), context);
     parts.push(buildSectionBootstrap(buildSecPr(marginsHwp, paperKey, landscape, pageSetup), contentWidthHwp, context, pageFurniture));
 
@@ -1676,7 +1678,7 @@ async function buildSection(ir, marginsHwp, paperKey, landscape = false, customB
                     const bullets = ['· ', '◦ ', '▪ '];
                     let marker;
                     if (item.task) marker = item.checked ? '▣ ' : '□ ';
-                    else if (ordered) marker = `${item.marker != null ? item.marker : (++autoNum)}. `;
+                    else if (ordered) marker = orderedMarker(item.marker != null ? item.marker : (++autoNum));
                     else marker = bullets[level];
                     if (item.runs && item.runs.length) {
                         parts.push(buildParaRuns([{ text: marker }, ...item.runs], quotePid, customCharMap, options));
@@ -1763,7 +1765,7 @@ async function buildSection(ir, marginsHwp, paperKey, landscape = false, customB
                 // 체크박스: ☑/☐는 본문 글꼴에 없는 경우가 많아
                 // 한글 글꼴에 있는 기하 도형으로 체크(▣)/미체크(□)를 구분 표기
                 if (item.task) marker = item.checked ? '▣ ' : '□ ';
-                else if (ordered) marker = `${item.marker != null ? item.marker : (++autoNum)}. `;
+                else if (ordered) marker = orderedMarker(item.marker != null ? item.marker : (++autoNum));
                 else marker = bullets[level];
                 if (item.runs && item.runs.length) {
                     parts.push(buildParaRuns([{ text: marker }, ...item.runs], listParaId, customCharMap, options));

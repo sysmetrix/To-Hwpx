@@ -181,14 +181,14 @@
                         </button>
                     </li>
                     <li>
-                        <button class="nav-reset-btn" id="reset-btn" aria-label="선택 파일과 변환 옵션 초기화" title="초기화 (Esc)">
+                        <button class="nav-reset-btn" id="reset-btn" aria-label="선택 파일과 변환 옵션 초기화" title="초기화">
                             <span class="nav-btn-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 .49-3.66"/></svg></span>
                             초기화
                         </button>
                     </li>
                     <li>
                         <!-- [주의] id="open-changelog"는 app.js에서 관리자 모드일 때 업데이트 내역 모달을 여는 연결값 -->
-                        <button class="util-changelog-btn" id="open-changelog" aria-label="버전 정보">📋 v4.22.1</button>
+                        <button class="util-changelog-btn" id="open-changelog" aria-label="버전 정보">📋 v4.22.2</button>
                     </li>
                 </ul>
             </nav>
@@ -1217,8 +1217,8 @@
                             <td><strong>XLSX</strong></td>
                             <td>★★☆</td>
                             <td><span class="card-badge badge-beta">베타</span></td>
-                            <td>SheetJS → 첫 시트 → IR</td>
-                            <td>첫 번째 시트만 변환, 셀 서식 대부분 손실</td>
+                            <td>SheetJS → 처음 보이는 시트 → IR</td>
+                            <td>처음 보이는 시트만 변환, 셀 서식 대부분 손실</td>
                         </tr>
                         <tr>
                             <td><strong>JSON</strong></td>
@@ -1605,7 +1605,7 @@
                 <dl class="shortcut-list">
                     <div><dt>Ctrl/⌘ + O</dt><dd>파일 선택 열기</dd></div>
                     <div><dt>Ctrl/⌘ + Enter</dt><dd>선택한 파일 변환 시작</dd></div>
-                    <div><dt>Esc</dt><dd>열린 안내창 닫기, 없으면 초기화</dd></div>
+                    <div><dt>Esc</dt><dd>열린 안내창 닫기</dd></div>
                     <div><dt>Ctrl/⌘ + D</dt><dd>브라우저 즐겨찾기</dd></div>
                     <div><dt>Shift + D</dt><dd>다크/라이트 테마 전환</dd></div>
                     <div><dt>Shift + / (?)</dt><dd>도움말 열기</dd></div>
