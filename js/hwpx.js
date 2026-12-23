@@ -24,6 +24,7 @@
 import { requireZip, zipOutputType, toZipInput, checkXmlWellFormed } from './core/runtime.js';
 // 공문서 들여쓰기 값은 규정 해석과 함께 gov-doc.js에 둔다. 렌더러가 따로
 // 계산하면 규칙이 두 군데로 갈라져 언젠가 어긋난다.
+import { estimateEquationSize } from './equation.js';
 import { indentStepHwp as govIndentStepHwp, hangingIndentHwp as govHangingIndentHwp } from './gov-doc.js';
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -180,7 +181,10 @@ function buildPreviewText(ir, limit = 1000) {
  * 그림(hc:img@binaryItemIDRef)이 참조하는 id = 여기 opf:item@id (binName에서 확장자 제외).
  * (한컴 호환 라이브러리 hwpxlib SimplePicture.hwpx 기준)
  */
-function buildContentHpf(imageBlocks = [], title = '') {
+function buildContentHpf(imageBlocks = [], { title = '', summary = '', keywords = '' } = {}) {
+    // 한글의 [문서 정보]에 보이는 값이다(한글 2024에서 Comments·Keywords로 읽히는 것을 확인). 본문에는 넣지 않는다.
+    const info = [['description', summary], ['keyword', keywords]].filter(([, value]) => value)
+        .map(([name, value]) => `<opf:meta name="${name}" content="text">${xmlEsc(value)}</opf:meta>`).join('');
     const items = imageBlocks.map(img => {
         const id  = String(img.binName).replace(/\.[^.]+$/, '');
         const ext = String(img.binName).split('.').pop().toLowerCase();
@@ -189,7 +193,7 @@ function buildContentHpf(imageBlocks = [], title = '') {
     }).join('\n');
     return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <opf:package xmlns:opf="http://www.idpf.org/2007/opf/" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core" xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head" xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hpf="http://www.hancom.co.kr/schema/2011/hpf" version="" unique-identifier="" id="">
-  <opf:metadata><opf:title>${xmlEsc(title)}</opf:title><opf:language>ko</opf:language></opf:metadata>
+  <opf:metadata><opf:title>${xmlEsc(title)}</opf:title><opf:language>ko</opf:language>${info}</opf:metadata>
   <opf:manifest>
     <opf:item id="header" href="Contents/header.xml" media-type="application/xml"/>
 ${items ? items + '\n' : ''}    <opf:item id="section0" href="Contents/section0.xml" media-type="application/xml"/>
@@ -270,7 +274,7 @@ function buildImageRun(imgBlock, imgIndex, contentWidthHwp = 48000, options = {}
     const shapeId = 1500000000 + imgIndex;
     const instId  = 1600000000 + imgIndex;
     // OWPML 정식 그림 구조 (hwpxlib SimplePicture.hwpx 기준). hc: 요소는 section0 루트에 xmlns:hc 선언됨.
-    return `<hp:p id="${pid}" paraPrIDRef="${paraId}" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
+    return `<hp:p id="${pid}" paraPrIDRef="${paraId}" styleIDRef="${OUTLINE_LEVELS[paraId] || 0}" pageBreak="0" columnBreak="0" merged="0">` +
         `<hp:run charPrIDRef="0">` +
         `<hp:pic id="${shapeId}" zOrder="0" numberingType="PICTURE" textWrap="TOP_AND_BOTTOM" ` +
         `textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" href="" groupLevel="0" instid="${instId}" reverse="0">` +
@@ -459,7 +463,7 @@ function buildHeaderXml(fontName, basePt, customBfMap = new Map(), imageBlocks =
     const paraBase = (id, align, spacing, prev, next, indentLeft = 0, borderRef = '1', intent = 0) =>
         `      <hh:paraPr id="${id}" tabPrIDRef="0" condense="0" fontLineHeight="0" snapToGrid="1" suppressLineNumbers="0" checked="0">
         <hh:align horizontal="${align}" vertical="BASELINE"/>
-        <hh:heading type="NONE" idRef="0" level="0"/>
+        ${OUTLINE_LEVELS[id] ? `<hh:heading type="OUTLINE" idRef="0" level="${OUTLINE_LEVELS[id] - 1}"/>` : '<hh:heading type="NONE" idRef="0" level="0"/>'}
         <hh:breakSetting breakLatinWord="KEEP_WORD" breakNonLatinWord="KEEP_WORD" widowOrphan="0" keepWithNext="0" keepLines="0" pageBreakBefore="0" lineWrap="BREAK"/>
         <hh:margin><hc:intent value="${intent}" unit="HWPUNIT"/><hc:left value="${indentLeft}" unit="HWPUNIT"/><hc:right value="0" unit="HWPUNIT"/><hc:prev value="${prev}" unit="HWPUNIT"/><hc:next value="${next}" unit="HWPUNIT"/></hh:margin>
         <hh:lineSpacing type="PERCENT" value="${spacing}" unit="HWPUNIT"/>
@@ -502,6 +506,10 @@ ${[...customCharMap.entries()].map(([key, cid]) => {
         { underline: flags[2] === '1', strike: flags[3] === '1', color, highlight });
 }).join('\n')}
     </hh:charProperties>
+    <hh:tabProperties itemCnt="1"><hh:tabPr id="0" autoTabLeft="0" autoTabRight="0"/></hh:tabProperties>
+    <!-- 개요 번호 모양: 글자를 비워 두면 번호 없이 개요 수준만 가진다(원문 번호와 겹치지 않게). -->
+    <hh:numberings itemCnt="1"><hh:numbering id="1" start="0">${Array.from({ length: 7 }, (_, i) =>
+        `<hh:paraHead start="1" level="${i + 1}" align="LEFT" useInstWidth="0" autoIndent="0" widthAdjust="0" textOffsetType="PERCENT" textOffset="0" numFormat="DIGIT" charPrIDRef="4294967295" checkable="0"/>`).join('')}</hh:numbering></hh:numberings>
     <hh:paraProperties itemCnt="${20 + customQuoteMap.size + govParaMap.size}">
       <!-- id  정렬    행간  전    후   들여  테두리참조 -->
 ${paraBase(0, 'JUSTIFY', bodyLineSpacing, paragraphSpacing.bodyPrev, paragraphSpacing.bodyNext,    0)}
@@ -757,6 +765,11 @@ ${(() => {
     return entries.map(e => e.xml).join('\n');
 })()}
     </hh:borderFills>
+    <hh:styles itemCnt="7">
+      <hh:style id="0" type="PARA" name="바탕글" engName="Normal" paraPrIDRef="0" charPrIDRef="0" nextStyleIDRef="0" langID="1042" lockForm="0"/>
+${Object.entries(OUTLINE_LEVELS).map(([paraId, level]) =>
+        `      <hh:style id="${level}" type="PARA" name="개요 ${level}" engName="Outline ${level}" paraPrIDRef="${paraId}" charPrIDRef="${headingIds(level).charId}" nextStyleIDRef="0" langID="1042" lockForm="0"/>`).join('\n')}
+    </hh:styles>
   </hh:refList>
 </hh:head>`;
 }
@@ -832,7 +845,7 @@ function textRuns(text, charId, context) {
 
 function buildPara(text, charId = '0', paraId = '0', context) {
     const pid  = nextParaId(context);
-    return `<hp:p id="${pid}" paraPrIDRef="${paraId}" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
+    return `<hp:p id="${pid}" paraPrIDRef="${paraId}" styleIDRef="${OUTLINE_LEVELS[paraId] || 0}" pageBreak="0" columnBreak="0" merged="0">` +
         `${textRuns(text, charId, context)}</hp:p>`;
 }
 
@@ -911,6 +924,23 @@ function buildHyperlinkEnd(ids) {
  *            10~ = 동적 확장(밑줄/취소선/글자색) — customCharMap 조회.
  * run.footnote 가 있으면 그 자리에 각주 컨트롤 run을 넣는다.
  */
+/**
+ * 한글 수식 개체. 원래 LaTeX는 개체 설명에 남겨 화면낭독기와 되읽기에서 쓴다.
+ * @param {{equation:string, text?:string}} run equation은 한글 수식 스크립트
+ */
+function buildEquationRun(run, options = {}) {
+    const basePt = Number(options.renderContext?.basePt) || 12;
+    const size = estimateEquationSize(run.equation, basePt);
+    const id = nextParaId(options.renderContext);
+    return `<hp:run charPrIDRef="0"><hp:equation id="${id}" zOrder="0" numberingType="EQUATION" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" `
+        + `version="Equation Version 60" baseLine="${size.baseLine}" textColor="#000000" baseUnit="${Math.round(basePt * 100)}" lineMode="CHAR" font="HYhwpEQ">`
+        + `<hp:sz width="${size.width}" widthRelTo="ABSOLUTE" height="${size.height}" heightRelTo="ABSOLUTE" protect="0"/>`
+        + '<hp:pos treatAsChar="1" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="PARA" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/>'
+        + '<hp:outMargin left="56" right="56" top="0" bottom="0"/>'
+        + `<hp:shapeComment>${xmlEsc(`수식: ${run.text || run.equation}`)}</hp:shapeComment>`
+        + `<hp:script>${xmlEsc(run.equation)}</hp:script></hp:equation><hp:t/></hp:run>`;
+}
+
 function buildParaRuns(runs, paraId = '0', customCharMap = new Map(), options = {}) {
     const context = options.renderContext;
     const pid = nextParaId(context);
@@ -920,6 +950,10 @@ function buildParaRuns(runs, paraId = '0', customCharMap = new Map(), options = 
         if (run.footnote) {
             // 각주 번호는 원문에서 표시가 있던 자리에 온다.
             runsXml += buildFootnoteRun(run.footnote, context);
+            continue;
+        }
+        if (run.equation) {
+            runsXml += buildEquationRun(run, options);
             continue;
         }
         if (!run.text) continue;
@@ -955,7 +989,7 @@ function buildParaRuns(runs, paraId = '0', customCharMap = new Map(), options = 
         }
     }
     if (!runsXml) return buildBlankPara('0', context);
-    return `<hp:p id="${pid}" paraPrIDRef="${paraId}" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">${runsXml}</hp:p>`;
+    return `<hp:p id="${pid}" paraPrIDRef="${paraId}" styleIDRef="${OUTLINE_LEVELS[paraId] || 0}" pageBreak="0" columnBreak="0" merged="0">${runsXml}</hp:p>`;
 }
 
 /**
@@ -972,7 +1006,7 @@ function buildCodePara(text, paraId = '14', charId = '6', context) {
     const pid = nextParaId(context);
     const raw = String(text ?? '');
     const safe = xmlEsc(raw === '' ? ' ' : raw);
-    return `<hp:p id="${pid}" paraPrIDRef="${paraId}" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
+    return `<hp:p id="${pid}" paraPrIDRef="${paraId}" styleIDRef="${OUTLINE_LEVELS[paraId] || 0}" pageBreak="0" columnBreak="0" merged="0">` +
         `<hp:run charPrIDRef="${charId}"><hp:t xml:space="preserve">${safe}</hp:t></hp:run></hp:p>`;
 }
 
@@ -1173,6 +1207,9 @@ function buildFootnoteRun(footnoteText, context) {
 function orderedMarker(marker) {
     return typeof marker === 'string' ? `${marker} ` : `${marker}. `;
 }
+
+/** 제목 문단모양 id → 개요 수준. 한글의 개요 보기·자동 목차가 이 수준을 읽는다. */
+const OUTLINE_LEVELS = Object.freeze({ 1: 1, 2: 2, 3: 3, 4: 4, 15: 5, 16: 6 });
 
 /** heading level → charId / paraId 매핑 (1~4→charPr/paraPr 1~4, 5→10/15, 6→11/16) */
 function headingIds(level) {
@@ -1556,7 +1593,7 @@ function buildSecPr(marginsHwp, paperKey, landscape = false, pageSetup = null) {
     const paper = paperBase;
     const m = Object.assign({}, DEFAULT_MARGINS_HWP, marginsHwp || {});
     return `<hp:secPr id="" textDirection="HORIZONTAL" spaceColumns="1134" tabStop="8000" ` +
-        `tabStopVal="4000" tabStopUnit="HWPUNIT" outlineShapeIDRef="0" memoShapeIDRef="0" ` +
+        `tabStopVal="4000" tabStopUnit="HWPUNIT" outlineShapeIDRef="1" memoShapeIDRef="0" ` +
         `textVerticalWidthHead="0" masterPageCnt="0">` +
         `<hp:grid lineGrid="0" charGrid="0" wonggojiFormat="0"/>` +
         `<hp:startNum pageStartsOn="BOTH" page="0" pic="0" tbl="0" equation="0"/>` +
@@ -1856,6 +1893,7 @@ export async function buildHwpx(ir, fontName = '휴먼명조', fontSize = 12, ma
         ? sourceLineSpacing
         : lineSpacingPercent;
     const renderContext = createRenderContext(Math.round((Number(effectiveFontSize) || 12) * 100));
+    renderContext.basePt = Number(effectiveFontSize) || 12;
     buildOptions.renderContext = renderContext;
 
     const sourcePageSetup = buildOptions.preserveSourcePageSetup ? ir.pageSetup : null;
@@ -2057,7 +2095,7 @@ ${imageBlocks.map(img => `  <odf:file-entry odf:full-path="BinData/${img.binName
     zip.file('META-INF/manifest.xml',  manifestXml);
     zip.file('Contents/header.xml',    headerXml);
     zip.file('Contents/section0.xml',  section0Xml);
-    zip.file('Contents/content.hpf',   buildContentHpf(imageBlocks, ir.title));
+    zip.file('Contents/content.hpf',   buildContentHpf(imageBlocks, ir));
     zip.file('Preview/PrvText.txt',    buildPreviewText(ir));
     zip.file('Preview/PrvImage.png',   MIN_PNG_B64, { base64: true });
 

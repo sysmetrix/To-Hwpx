@@ -205,6 +205,26 @@ async function main() {
     await page.locator('#paste-input').waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
     check(await page.locator('#paste-input').isVisible() && /고칠 내용/.test(await page.locator('#paste-input').inputValue()), '화면 "내용 수정"으로 입력 글에 돌아감');
 
+    // 양식 가져오기·문서 정보·읽기 쉬운 문서 점검
+    const { irToHwpx } = await import('../js/core/index.js');
+    const form = Buffer.from((await irToHwpx({ title: '', blocks: [{ type: 'para', text: '기관 양식 본문입니다. '.repeat(5) }] },
+      { fontName: '기관체', fontSize: 13, lineSpacingPercent: 170, marginsMm: { top: 15, bottom: 15, left: 22, right: 22, header: 10, footer: 10 } })).bytes);
+    await page.locator('#mode-upload').evaluate(node => node.click());
+    await page.setInputFiles('#file-input', mdFile('form.md', '# 양식 시험\n\n본문\n\n| 가 |\n|---|\n| 1 |'));
+    await page.setInputFiles('#template-file', { name: '기관.hwpx', mimeType: 'application/octet-stream', buffer: form });
+    await page.waitForFunction(() => /기관\.hwpx/.test(document.getElementById('template-import-note').textContent));
+    const applied = await page.evaluate(() => ['doc-font', 'font-size', 'line-spacing', 'margin-left'].map(id => document.getElementById(id).value));
+    check(applied.join() === '기관체,13,170,22', '화면 양식 모양을 설정에 옮김', applied.join());
+    await page.setInputFiles('#template-file', { name: 'x.hwpx', mimeType: 'application/octet-stream', buffer: Buffer.from('x') });
+    await page.waitForFunction(() => /읽지 못했습니다/.test(document.getElementById('template-import-note').textContent));
+    await page.locator('#doc-summary').evaluate(node => { node.value = '요지 한 줄'; node.dispatchEvent(new Event('input')); });
+    await page.waitForFunction(() => !document.getElementById('convert-btn').disabled);
+    await page.locator('#convert-btn').evaluate(node => node.click());
+    await page.locator('.result-advice').waitFor({ state: 'attached', timeout: 30000 });
+    check(/제목이 없는 표가 1개/.test(await page.locator('.result-advice').textContent()), '화면 읽기 쉬운 문서 점검');
+    const rendered = await page.evaluate(() => window.__tohwpxDebug.lastRender);
+    check(rendered.ir.summary === '요지 한 줄' && rendered.options.fontName === '기관체' && rendered.options.marginsMm.left === 22, '화면 요지·양식 글꼴·여백이 결과에 쓰임', JSON.stringify(rendered.options));
+
     // DOCX 구조가 온전하면 손실 알림이 없어야 한다(세로 병합을 손실로 오판하지 않기).
     const structure = await page.evaluate(async () => {
       const { docxStructureNotices } = await import('/js/docx-audit.js');
@@ -212,8 +232,7 @@ async function main() {
       return { same: docxStructureNotices(audit, { tables: 1, rows: 2, cells: 3 }).length, lost: docxStructureNotices(audit, { tables: 0, rows: 0, cells: 0 }).length };
     });
     check(structure.same === 0 && structure.lost === 1, 'DOCX 표 개수 비교(병합은 정상, 감소는 알림)', JSON.stringify(structure));
-    await page.locator('#mode-upload').evaluate(node => node.click());
-    await page.setInputFiles('#file-input', { name: 'plan.docx', mimeType: 'application/octet-stream', buffer: docx });
+    await pick('#drop-zone [data-file-pick="replace"]', { name: 'plan.docx', mimeType: 'application/octet-stream', buffer: docx });
     await page.waitForFunction(() => !document.getElementById('convert-btn').disabled);
     await page.locator('#convert-btn').evaluate(node => node.click());
     await page.locator('.result-source-audit').waitFor({ state: 'attached', timeout: 30000 });

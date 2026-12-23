@@ -77,6 +77,9 @@ const next = all.find(l => l.text.includes('이어지는줄표식'));
 check('목록 둘째 줄이 내용 첫 글자에 맞음', !!wrapped && !!next && Math.abs(next.x - (wrapped.x + 18)) < 1, JSON.stringify([wrapped?.x, next?.x]));
 const steps = ['1.첫째항목', '가.둘째항목', '1)셋째항목'].map(t => all.find(l => l.text === t)?.x);
 check('공문서 항목이 단계마다 한글 1자씩 들어감', Math.abs(steps[1] - steps[0] - 12) < 0.6 && Math.abs(steps[2] - steps[1] - 12) < 0.6, JSON.stringify(steps));
+// 한글은 수식 글자를 전용 글꼴(사용자 영역 코드)로 그린다. 분자·분모(QA·QB)가 두 줄로 나와야 한다.
+const fraction = all.filter(line => /\uE010[\uE000\uE001]/.test(line.text));
+check('수식이 분수로 그려짐', new Set(fraction.map(line => line.y)).size === 2 && !find('over'), JSON.stringify(fraction));
 check('★·☎ 기호가 보임', !!find('★☎'), find('기호')?.text);
 check('문서 끝까지 출력됨', !!find('문서끝'));
 

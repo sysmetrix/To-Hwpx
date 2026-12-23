@@ -1,6 +1,24 @@
 {
-  "current": "4.22.3",
+  "current": "4.22.4",
   "versions": [
+    {
+      "version": "4.22.4",
+      "date": "2026-12-24",
+      "user": [
+        "Markdown과 노트북의 LaTeX 수식을 한글 수식으로 바꿉니다. 바꾸지 못한 수식은 원문을 남기고 알려 줍니다.",
+        "제목이 한글의 개요로 들어가 개요 보기와 차례 만들기에 쓸 수 있습니다.",
+        "기관 양식(HWPX)에서 글꼴·크기·줄 간격·용지·여백·표 머리행 색을 가져올 수 있습니다.",
+        "문서 요지와 키워드를 한글 문서 정보에 적을 수 있습니다.",
+        "합친 칸, 제목 없는 표, 설명 없는 그림처럼 읽기 어려운 구조를 결과에서 알려 줍니다."
+      ],
+      "dev": [
+        "js/equation.js·js/doc-check.js·js/template.js 추가. run.equation 계약과 hp:equation 생성·되읽기.",
+        "paraPr heading OUTLINE, hh:numberings·hh:styles 정의, outlineShapeIDRef=1.",
+        "content.hpf에 description·keyword 메타 기록(ir.summary·ir.keywords, Markdown 머리 정보 포함).",
+        "CLI에 --template·--check·--summary·--keywords·--fields·--fill 추가.",
+        "npm run test:official 추가 및 test:release 편입, test:hancom에 수식 검사 추가."
+      ]
+    },
     {
       "version": "4.22.3",
       "date": "2026-12-24",

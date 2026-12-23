@@ -1,0 +1,227 @@
+/* ===================================================================
+ * [template.js]  기관 양식 HWPX — 본문 모양 읽기 · 누름틀 채우기
+ * ===================================================================
+ * 두 가지만 한다.
+ *   ① readTemplateStyle  양식의 글꼴·크기·줄 간격·용지·여백·표 머리행 색을 읽는다.
+ *   ② fillFields         누름틀 안의 글자만 바꾼다. 나머지 XML은 한 글자도 건드리지 않는다.
+ *
+ * 양식의 모양을 통째로 복제하지 않는다. 읽지 못한 값은 null로 두고 지어내지 않는다.
+ * XML을 다시 직렬화하면 한글이 쓴 속성 순서·공백이 바뀌므로 문자열로 다룬다.
+ * ===================================================================*/
+
+import { requireZip, toZipInput } from './core/runtime.js';
+
+const HWP_PER_MM = 283.465;
+const PAPERS = { A4: [59528, 84188], A3: [84189, 119055], B5: [51430, 72817], Letter: [61200, 79200] };
+/** 압축을 푼 XML 크기 한도. 작은 파일이 거대한 XML로 풀려 화면이 멈추는 것을 막는다. */
+const MAX_XML_CHARS = 40 * 1024 * 1024;
+
+const attr = (tag, name) => (new RegExp(`\\s${name}="([^"]*)"`).exec(tag || '') || [])[1];
+const decode = text => text.replace(/&(lt|gt|quot|apos|amp|#\d+|#x[\da-f]+);/gi, (_, e) => {
+    if (e[0] !== '#') return { lt: '<', gt: '>', quot: '"', apos: "'", amp: '&' }[e.toLowerCase()];
+    const code = /^#x/i.test(e) ? parseInt(e.slice(2), 16) : Number(e.slice(1));
+    return code > 0 && code <= 0x10FFFF ? String.fromCodePoint(code) : '';
+});
+const encode = text => String(text)
+    // XML 1.0에 넣을 수 없는 글자를 걷는다
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/\r\n?|\n/g, '<hp:lineBreak/>');
+const plainText = xml => decode(xml.replace(/<hp:lineBreak\s*\/>/g, '\n').replace(/<[^>]+>/g, ''));
+
+async function openPackage(input) {
+    let zip;
+    try { zip = await requireZip().loadAsync(await toZipInput(input)); }
+    catch { throw new Error('HWPX 파일로 읽을 수 없습니다. 한글에서 "HWPX 문서"로 저장한 파일인지 확인하세요.'); }
+    const sections = Object.keys(zip.files).filter(name => /^Contents\/section\d+\.xml$/.test(name))
+        .sort((a, b) => parseInt(a.replace(/\D/g, ''), 10) - parseInt(b.replace(/\D/g, ''), 10));
+    if (!sections.length) throw new Error('HWPX 본문(section0.xml)이 없습니다. HWP 파일이라면 한글에서 HWPX로 다시 저장해 주세요.');
+    return { zip, sections };
+}
+
+async function readXml(zip, name) {
+    const xml = await zip.file(name)?.async('string') || '';
+    if (xml.length > MAX_XML_CHARS) throw new Error('양식 파일이 너무 큽니다.');
+    return xml;
+}
+
+/** 가장 바깥 표를 걷어 낸다. 표가 본문보다 많은 양식에서도 본문 모양을 고르기 위해서다. */
+function withoutTables(xml) {
+    let depth = 0, last = 0, out = '';
+    for (const m of xml.matchAll(/<(\/?)hp:tbl\b[^>]*>/g)) {
+        if (!m[1] && depth++ === 0) out += xml.slice(last, m.index);
+        else if (m[1] && --depth === 0) last = m.index + m[0].length;
+    }
+    return depth === 0 ? out + xml.slice(last) : xml;
+}
+
+/** 글자 수가 가장 많은 (글자 모양, 문단 모양). 스타일 이름보다 실제로 쓰인 값이 믿을 만하다. */
+function dominantStyle(xml) {
+    const chars = new Map(), paras = new Map();
+    let para = '0', char = '0';
+    for (const m of xml.matchAll(/<hp:p\s[^>]*>|<hp:run\s[^>]*>|<hp:t>([\s\S]*?)<\/hp:t>/g)) {
+        if (m[0].startsWith('<hp:p ')) para = attr(m[0], 'paraPrIDRef') ?? '0';
+        else if (m[0].startsWith('<hp:run')) char = attr(m[0], 'charPrIDRef') ?? '0';
+        else {
+            const size = plainText(m[1]).replace(/\s/g, '').length;
+            chars.set(char, (chars.get(char) || 0) + size);
+            paras.set(para, (paras.get(para) || 0) + size);
+        }
+    }
+    const top = map => [...map].sort((a, b) => b[1] - a[1])[0] || ['0', 0];
+    return { charId: top(chars)[0], paraId: top(paras)[0], size: [...chars.values()].reduce((a, b) => a + b, 0) };
+}
+
+/**
+ * 양식의 본문 모양을 읽는다. 알 수 없는 값은 null이다.
+ * @returns {Promise<{fontName:string|null, fontSize:number|null, lineSpacing:number|null, paperSize:string|null,
+ *   orientation:string|null, marginsMm:object|null, tableHeaderBg:string|null}>}
+ */
+export async function readTemplateStyle(input) {
+    const { zip, sections } = await openPackage(input);
+    const header = await readXml(zip, 'Contents/header.xml');
+    const section = await readXml(zip, sections[0]);
+
+    const body = dominantStyle(withoutTables(section));
+    const style = body.size >= 20 ? body : dominantStyle(section);
+    const element = (name, id) => (new RegExp(`<hh:${name}\\s[^>]*\\bid="${id}"[^>]*>[\\s\\S]*?</hh:${name}>`).exec(header) || [''])[0];
+
+    const charPr = element('charPr', style.charId);
+    const height = Number(attr(/^<[^>]*>/.exec(charPr)?.[0], 'height'));
+    const fontId = attr(/<hh:fontRef\b[^>]*>/.exec(charPr)?.[0], 'hangul');
+    const faces = (/<hh:fontface\s[^>]*lang="HANGUL"[^>]*>[\s\S]*?<\/hh:fontface>/.exec(header) || [''])[0];
+    const font = [...faces.matchAll(/<hh:font\s[^>]*>/g)].map(m => m[0]).find(tag => attr(tag, 'id') === fontId);
+    const spacing = /<hh:lineSpacing\b[^>]*>/.exec(element('paraPr', style.paraId))?.[0];
+
+    const pagePr = /<hp:pagePr\b[^>]*>/.exec(section)?.[0];
+    const margin = pagePr && /<hp:margin\b[^>]*>/.exec(section.slice(section.indexOf(pagePr)))?.[0];
+    const size = pagePr ? [Number(attr(pagePr, 'width')), Number(attr(pagePr, 'height'))].sort((a, b) => a - b) : null;
+    const paper = size && Object.entries(PAPERS).find(([, [w, h]]) => Math.abs(size[0] - w) < 600 && Math.abs(size[1] - h) < 600);
+    const mm = name => Math.round(Number(attr(margin, name)) / HWP_PER_MM);
+    // 여백 칸은 0~60mm(머리말·꼬리말은 30mm)만 받는다. 벗어난 양식은 여백을 옮기지 않는다.
+    const margins = margin ? { top: mm('top'), bottom: mm('bottom'), left: mm('left'), right: mm('right'), header: mm('header'), footer: mm('footer') } : null;
+    const marginsOk = margins && Object.entries(margins).every(([key, value]) => value >= 0 && value <= (/er$/.test(key) ? 30 : 60));
+
+    let tableHeaderBg = null;
+    for (const cell of section.matchAll(/<hp:tc\s[^>]*\bheader="1"[^>]*>/g)) {
+        const color = attr(/<hc:winBrush\b[^>]*>/.exec(element('borderFill', attr(cell[0], 'borderFillIDRef')))?.[0], 'faceColor');
+        if (/^#[\dA-F]{6}$/i.test(color || '') && !/^#FFFFFF$/i.test(color)) { tableHeaderBg = color.slice(1).toUpperCase(); break; }
+    }
+
+    const points = height / 100;
+    const percent = attr(spacing, 'type') === 'PERCENT' ? Number(attr(spacing, 'value')) : NaN;
+    return {
+        fontName: font ? decode(attr(font, 'face') || '') || null : null,
+        fontSize: points >= 6 && points <= 36 ? points : null,
+        lineSpacing: percent >= 50 && percent <= 500 ? percent : null,
+        paperSize: paper ? paper[0] : null,
+        orientation: pagePr ? (attr(pagePr, 'landscape') === 'NARROWLY' ? 'landscape' : 'portrait') : null,
+        marginsMm: marginsOk ? margins : null,
+        tableHeaderBg,
+    };
+}
+
+/** 양식의 표 머리행 색을 IR 표에 입힌다. 원본이 정한 색은 그대로 둔다. */
+export function applyTableHeaderBg(ir, color) {
+    if (!color) return ir;
+    for (const block of ir.blocks || []) {
+        if (block?.type !== 'table' || !block.header?.length) continue;
+        block.header = block.header.map(cell => (typeof cell === 'object' && cell
+            ? { ...cell, bg: cell.bg || color } : { text: String(cell ?? ''), bg: color }));
+    }
+    return ir;
+}
+
+/** 누름틀 하나하나의 위치. 여러 문단에 걸치거나 안에 표·그림이 있으면 채울 수 없다고 적는다. */
+function scanFields(xml) {
+    const fields = [];
+    for (const m of xml.matchAll(/<hp:fieldBegin\s[^>]*\btype="CLICK_HERE"[^>]*>/g)) {
+        const id = attr(m[0], 'id');
+        const beginEnd = /\/>$/.test(m[0]) ? m.index + m[0].length : xml.indexOf('</hp:fieldBegin>', m.index) + '</hp:fieldBegin>'.length;
+        const start = xml.indexOf('</hp:ctrl>', beginEnd) + '</hp:ctrl>'.length;
+        const endTag = new RegExp(`<hp:ctrl>\\s*<hp:fieldEnd\\s[^>]*beginIDRef="${id}"`).exec(xml.slice(start));
+        const end = endTag ? start + endTag.index : -1;
+        const head = xml.slice(m.index, beginEnd);
+        const guide = decode((/<hp:stringParam name="Direction"[^>]*>([\s\S]*?)<\/hp:stringParam>/.exec(head)
+            || /Direction:wstring:\d+:([\s\S]*?) HelpState:/.exec(head) || [])[1] || '');
+        const inner = end < 0 ? '' : xml.slice(start, end);
+        const onlyText = end >= 0 && !/<(?!\/?hp:(?:run|t|lineBreak|tab|markpenBegin|markpenEnd|nbSpace|fwSpace)\b)/.test(inner);
+        const value = plainText(inner);
+        fields.push({
+            name: decode(attr(m[0], 'name') || '') || guide, guide, value: value === guide ? '' : value,
+            fillable: onlyText, begin: m.index, start, end,
+        });
+    }
+    return fields;
+}
+
+/** 양식의 누름틀 목록. 이름이 같은 누름틀은 하나로 묶고 개수를 센다. */
+export async function listFields(input) {
+    const { zip, sections } = await openPackage(input);
+    const out = new Map();
+    for (const name of sections) {
+        for (const field of scanFields(await readXml(zip, name))) {
+            const known = out.get(field.name);
+            if (known) { known.count++; known.fillable = known.fillable && field.fillable; }
+            else out.set(field.name, { name: field.name, guide: field.guide, value: field.value, count: 1, fillable: field.fillable });
+        }
+    }
+    return [...out.values()];
+}
+
+/**
+ * 줄 배치 기록을 지운다. 예전 글자 기준이라 겹쳐 보일 수 있고, 없으면 한글이 열 때 다시 계산한다.
+ * 구역 설정(secPr)이 있는 문단은 기록이 있어야 하므로 첫 줄 것만 남긴다.
+ */
+function dropLineLayout(xml) {
+    const stack = [];
+    return xml.replace(/<hp:p\s[^>]*?(\/?)>|<\/hp:p>|<hp:secPr\b|<hp:linesegarray>[\s\S]*?<\/hp:linesegarray>/g, (token, selfClosed) => {
+        if (token.startsWith('</hp:p')) stack.pop();
+        else if (token.startsWith('<hp:p ')) { if (!selfClosed) stack.push(false); }
+        else if (token.startsWith('<hp:secPr')) stack[stack.length - 1] = true;
+        else return stack[stack.length - 1] ? `<hp:linesegarray>${(/<hp:lineseg\b[^>]*\/>/.exec(token) || [''])[0]}</hp:linesegarray>` : '';
+        return token;
+    });
+}
+
+function fillSection(xml, values, filled, skipped) {
+    // 뒤에서부터 바꿔야 앞쪽 위치가 밀리지 않는다.
+    for (const field of scanFields(xml).reverse()) {
+        if (!Object.hasOwn(values, field.name)) continue;
+        if (!field.fillable) { skipped.add(field.name); continue; }
+        const runTag = xml.slice(xml.lastIndexOf('<hp:run ', field.begin), field.begin);
+        const charId = attr(/^<hp:run\s[^>]*>/.exec(runTag)?.[0], 'charPrIDRef') ?? '0';
+        // 안내문은 별도 글자 모양(빨간 기울임 등)을 쓰므로 누름틀이 놓인 자리의 글자 모양으로 되돌린다.
+        const text = `</hp:run><hp:run charPrIDRef="${charId}"><hp:t>${encode(values[field.name])}</hp:t></hp:run><hp:run charPrIDRef="${charId}">`;
+        const begin = xml.slice(field.begin, field.start).replace(/(<hp:fieldBegin\s[^>]*\bdirty=")0"/, '$11"');
+        xml = xml.slice(0, field.begin) + begin + text + xml.slice(field.end);
+        filled.set(field.name, (filled.get(field.name) || 0) + 1);
+    }
+    return xml;
+}
+
+/**
+ * 누름틀을 채운 새 HWPX를 만든다. 원본은 바꾸지 않는다.
+ * @param {Record<string,string|number>} values 누름틀 이름 → 넣을 글
+ * @returns {Promise<{bytes:Uint8Array, filled:string[], skipped:string[], missing:string[], empty:string[]}>}
+ *   skipped = 표·여러 문단이 들어 있어 건드리지 않은 누름틀, missing = 양식에 없는 이름, empty = 값을 주지 않은 누름틀
+ */
+export async function fillFields(input, values) {
+    const { zip, sections } = await openPackage(input);
+    const filled = new Map(), skipped = new Set(), names = new Set();
+    for (const name of sections) {
+        const xml = await readXml(zip, name);
+        for (const field of scanFields(xml)) names.add(field.name);
+        const next = fillSection(xml, values, filled, skipped);
+        if (next !== xml) zip.file(name, dropLineLayout(next));
+    }
+    const mimetype = await zip.file('mimetype')?.async('string');
+    if (mimetype) zip.file('mimetype', mimetype, { compression: 'STORE' });
+    return {
+        bytes: await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }),
+        filled: [...filled.keys()].reverse(),
+        skipped: [...skipped],
+        missing: Object.keys(values).filter(name => !names.has(name)),
+        empty: [...names].filter(name => !Object.hasOwn(values, name)),
+    };
+}

@@ -593,6 +593,17 @@ body:has(.consent-banner:not([hidden])) { padding-bottom: 120px; }
 .style-preset-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }
 .style-preset-row > span:first-child { color: var(--c-text-sub); font-size: 0.86rem; }
 .style-preset-row .seg-control { flex: 0 1 300px; }
+.template-import-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }
+.template-import-row .font-guide-btn { min-height: 34px; padding: 0 14px; }
+.template-import-row .style-preset-note { flex: 1 1 240px; }
+.doc-info-fields { margin: 12px 0; font-size: 0.88rem; }
+.doc-info-fields summary, .result-advice summary { min-height: 24px; cursor: pointer; }
+.doc-info-fields .form-hint { margin: 6px 0 0; }
+.doc-info-fields label { display: block; margin: 8px 0 4px; color: var(--c-text-sub); }
+.doc-info-fields textarea, .doc-info-fields input { width: 100%; padding: 8px 10px; border: 1px solid var(--c-border-strong); border-radius: 8px; background: var(--c-surface); color: var(--c-text); font: inherit; }
+.result-advice { margin-top: 10px; padding: 10px 14px; border: 1px solid var(--c-border); border-radius: 10px; font-size: 0.88rem; }
+.result-advice p { margin: 6px 0; color: var(--c-text-sub); }
+.result-advice ul { margin: 4px 0 0; padding-left: 18px; }
 .style-preset-note { color: var(--c-text-muted); font-size: 0.8rem; }
 .btn-preview-before { width: 100%; justify-content: center; margin-bottom: 10px; }
 .btn-preview-before[hidden] { display: none; }
@@ -4452,6 +4463,8 @@ body:has(.consent-banner:not([hidden])) { padding-bottom: 120px; }
     white-space: pre-wrap; margin: 0.6em 0;
 }
 .preview-ir pre.ir-code code { background: none; color: inherit; padding: 0; }
+/* 미리보기는 수식을 그리지 않고 원문을 보여 준다. HWPX에는 한글 수식으로 들어간다. */
+.ir-equation { font-family: 'Cambria Math', 'Times New Roman', serif; font-style: italic; background: #eef4f2; color: #111; padding: 0 4px; border-radius: 3px; }
 .preview-ir .ir-list { margin: 0.3em 0; }
 .preview-ir .ir-li { margin: 0.15em 0; }
 .preview-ir blockquote {

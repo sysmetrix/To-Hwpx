@@ -44,6 +44,28 @@ node tests/docx-real-convert.js "원본.docx" && node tests/docx-fidelity-score.
 
 검증: `npm run test:input`.
 
+## 수식 (v4.22.4)
+
+- 대상은 Markdown(`$…$`, `$$…$$`, `\\(…\\)`, `\\[…\\]`)과 IPYNB의 Markdown 셀이다. DOCX 수식(OMML)은 아직 옮기지 않는다.
+- run 계약: `{text: 'LaTeX 원문', equation: '한글 수식 스크립트'}`. 렌더러는 `equation`만 보고 수식 개체를 만들고, 원문은 개체 설명(`수식: …`)에 남겨 되읽을 때 복원한다.
+- `js/equation.js`는 모르는 명령이 하나라도 있으면 변환하지 않는다. 일부만 바뀐 수식은 틀린 수식이므로 원문 글자로 남기고 `EQUATION_KEPT_AS_TEXT`로 알린다.
+- `$5`, `$10` 같은 금액과 한글이 섞인 `$…$`는 수식으로 보지 않는다(`looksLikeInlineMath`).
+- 낱말을 추가하면 한글에서 그려지는지 확인한다. `forall`은 한글 2024에서 "for"와 "all"로 갈라져 `∀` 글자를 직접 쓴다.
+
+## 읽기 쉬운 문서 점검 (v4.22.4)
+
+- `js/doc-check.js`의 `checkDocument(ir)`가 합친 칸, 표 안의 표, 제목·머리행 없는 표, 설명 없는 그림, 건너뛴 제목 단계를 센다. 변환 손실(`ir.notices`)과 섞지 않는다. 이것은 원본 작성에 대한 조언이다.
+- 점수나 등급을 매기지 않는다. 고칠 것이 없으면 아무것도 보이지 않는다.
+- 문서 요지·키워드(`ir.summary`, `ir.keywords`)는 `content.hpf`의 `description`·`keyword`에만 쓴다. Markdown 머리 정보의 `summary`/`description`, `keywords`/`tags`도 같은 자리로 간다.
+
+## 기관 양식 (v4.22.4)
+
+- `readTemplateStyle()`은 표 밖에서 글자 수가 가장 많은 글자·문단 모양을 본문으로 본다. 스타일 이름은 실제 모양과 다른 경우가 많아 믿지 않는다. 읽지 못한 값은 null이며 화면에 "가져오지 못함"으로 적는다.
+- 옮기는 것은 글꼴, 크기, 줄 간격, 용지, 방향, 여백, 표 머리행 색뿐이다. 머리말·로고·표 테두리·문단 스타일은 옮기지 않는다.
+- `fillFields()`는 누름틀 안의 글자만 바꾼다. 표나 여러 문단이 든 누름틀은 건드리지 않고 이름을 알린다. 채운 구역은 `linesegarray`를 지워 한글이 줄을 다시 계산하게 한다. 단, `secPr` 문단은 첫 줄 기록을 남긴다.
+- 셀 필드(`hp:tc name`)는 다루지 않는다.
+- 검증: `npm run test:official`.
+
 ## 제목 정책
 
 관련 코드: `applyDocumentTitlePolicy()` in `js/app.js`
@@ -580,7 +602,7 @@ DrawOPS는 pdf.js가 내보내지 않으므로 숫자로 적을 수밖에 없다
 
 주의:
 
-- 차트 라이브러리의 인터랙티브·위젯 출력, LaTeX 수식, 실행 상태, metadata는 보존하지 않는다.
+- 차트 라이브러리의 인터랙티브·위젯 출력, 실행 상태, metadata는 보존하지 않는다. Markdown 셀의 LaTeX 수식은 `## 수식` 규칙을 따른다.
 - 첫 markdown 제목은 문서 제목 후보가 될 수 있다.
 - Markdown 파서 변경 시 IPYNB markdown cell도 함께 확인한다.
 - **binName 충돌 주의**: markdown cell 이미지는 `resolveMarkdownAssets()`가 `image1.png`부터 별도로 번호를 매긴다. 코드 출력 이미지가 같은 `image${n}` 접두사를 쓰면 같은 문서 안에서 binName(=BinData 파일명/manifest id)이 겹쳐 한쪽 그림이 조용히 사라진다. 그래서 코드 출력 이미지는 `ipynb-out${n}.ext` 접두사를 쓴다.

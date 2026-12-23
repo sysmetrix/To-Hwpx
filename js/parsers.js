@@ -19,6 +19,7 @@
  * ===================================================================*/
 
 import { auditAndNormalizeDocxXml } from './docx-audit.js';
+import { latexToHwpScript, looksLikeInlineMath } from './equation.js';
 
 'use strict';
 
@@ -106,7 +107,6 @@ function protectMdDateLines(text) {
  * 코드 블록과 인라인 코드 안의 [^id]는 건드리지 않는다.
  */
 function preProcessMdFootnotes(text) {
-    _mdFnMap.clear();
     const defs = {};
     let openId = null;
     const body = mapMdProseLines(text, line => {
@@ -123,15 +123,56 @@ function preProcessMdFootnotes(text) {
         openId = null;
         return line;
     });
-    let counter = 0;
     return mapMdProseLines(body, line => line.split(/(`+[^`]*`+)/).map((part, index) => index % 2 ? part
         : part.replace(/\[\^([^\]\n]+)\]/g, (whole, id) => {
             const fnText = defs[id.trim()];
             if (fnText === undefined) return whole;
-            const idx = counter++;
+            const idx = _mdFnMap.size;
             _mdFnMap.set(idx, plainMdText(marked.lexer(fnText)));
             return `￹${idx}￺`;
         })).join(''));
+}
+
+/**
+ * 수식($$…$$, $…$, \\[…\\], \\(…\\))을 각주와 같은 자리 표시로 바꾼다.
+ * Markdown 해석을 거치면 _·\\·* 가 사라지므로 먼저 떼어 둔다. 옮기지 못하는 수식은 원문 글자로 남긴다.
+ */
+let _mdKeptMath = 0;
+function preProcessMdMath(text) {
+    _mdFnMap.clear();
+    _mdKeptMath = 0;
+    if (!/\$|\\[([]/.test(text)) return text;
+    const store = (latex, raw) => {
+        const result = latexToHwpScript(latex);
+        if (!result.script) _mdKeptMath++;
+        const idx = _mdFnMap.size;
+        _mdFnMap.set(idx, result.script ? { text: latex.trim(), equation: result.script } : { text: raw });
+        return `\uFFF9${idx}\uFFFA`;
+    };
+    const DROP = '\u0000';
+    let open = null;
+    const out = mapMdProseLines(text, line => {
+        if (open) {
+            const end = line.indexOf(open.close);
+            if (end < 0) { open.lines.push(line); return DROP; }
+            open.lines.push(line.slice(0, end));
+            const latex = open.lines.join('\n');
+            const rest = line.slice(end + 2);
+            const lead = open.lead;
+            open = null;
+            return `${lead}${store(latex, `$$${latex}$$`)}${rest}`;
+        }
+        const whole = /^(\s*)(?:\$\$(.+?)\$\$|\\\[(.+?)\\\])\s*$/.exec(line);
+        if (whole) return `${whole[1]}${store(whole[2] ?? whole[3], line.trim())}`;
+        const start = /^(\s*)(\$\$|\\\[)(?!.*(?:\$\$|\\\]))(.*)$/.exec(line);
+        if (start) { open = { lead: start[1], close: start[2] === '$$' ? '$$' : '\\]', lines: [start[3]] }; return DROP; }
+        return line.split(/(`+[^`]*`+)/).map((part, index) => index % 2 ? part : part
+            .replace(/\\\((.+?)\\\)/g, (raw, latex) => store(latex, raw))
+            .replace(/(?<![\\$])\$([^$\n]+?)(?<!\\)\$(?!\$)/g, (raw, latex, at, full) =>
+                (looksLikeInlineMath(latex, full[at + raw.length]) ? store(latex, raw) : raw))).join('');
+    });
+    if (open) { _mdFnMap.clear(); _mdKeptMath = 0; return text; }   // 닫히지 않은 수식 — 원문을 그대로 둔다
+    return out.replace(/\u0000\n?/g, '');
 }
 
 /** "~"는 한국어에서 범위 기호(1~3월)다. 취소선은 물결표 두 개(~~)일 때만 인정한다. */
@@ -154,11 +195,17 @@ function splitWithFnRefs(text) {
     while ((m = re.exec(text)) !== null) {
         if (m.index > last) parts.push(...splitInlineEmphasis(text.slice(last, m.index)));
         const fnText = _mdFnMap.get(Number(m[1]));
-        if (fnText != null) parts.push({ text: '', footnote: fnText });
+        if (fnText && typeof fnText === 'object') parts.push({ ...fnText });
+        else if (fnText != null) parts.push({ text: '', footnote: fnText });
         last = re.lastIndex;
     }
     if (last < text.length) parts.push(...splitInlineEmphasis(text.slice(last)));
     return parts.length ? parts : splitInlineEmphasis(text);
+}
+
+/** 평문에 남은 자리 표시를 걷는다. 각주는 빼고, 수식은 LaTeX 원문을 남긴다. */
+function dropMdMarks(text) {
+    return text.replace(/\uFFF9(\d+)\uFFFA/g, (_, idx) => _mdFnMap.get(Number(idx))?.text || '');
 }
 
 /** WebP 매직 바이트 판별 (RIFF....WEBP) */
@@ -214,13 +261,14 @@ export function parseMd(text, docType = 'plain', { promoteTitle = true } = {}) {
     // YAML frontmatter 추출 → title/meta 분리
     const { meta: fmMeta, body: fmBody } = parseFrontmatter(text);
     // 날짜 줄 보호 → GFM 각주 전처리: [^id]: text 정의 추출 + [^id] 참조를 마커로 치환
-    const preprocessed = preProcessMdFootnotes(protectMdDateLines(fmBody));
+    const preprocessed = preProcessMdFootnotes(protectMdDateLines(preProcessMdMath(fmBody)));
     if (typeof marked.lexer === 'function') {
         try {
             const tokens = marked.lexer(preprocessed);
             const ir = emptyIR('제목 없음', docType);
             _mdSkippedImages = 0;
             extractMarkdownTokens(tokens, ir.blocks);
+            addNotice(ir, 'EQUATION_KEPT_AS_TEXT', '한글 수식으로 바꾸지 못한 수식은 원문 글자로 남겼습니다.', _mdKeptMath);
             addNotice(ir, 'HTML_IMAGE_SKIPPED', '표 안에 HTML로 넣은 그림은 옮기지 않습니다. 필요한 그림은 한글에서 직접 넣어 주세요.', _mdSkippedImages);
             const firstH1Idx = promoteTitle ? ir.blocks.findIndex(b => b.type === 'heading' && b.level === 1) : -1;
             if (firstH1Idx !== -1) {
@@ -229,6 +277,7 @@ export function parseMd(text, docType = 'plain', { promoteTitle = true } = {}) {
             } else if (fmMeta.title) {
                 ir.title = sanitize(fmMeta.title);
             }
+            applyFrontmatterInfo(ir, fmMeta);
             ir.codeAudit = collectCodeAudit(ir.blocks);
             return ir;
         } catch (e) {
@@ -242,7 +291,16 @@ export function parseMd(text, docType = 'plain', { promoteTitle = true } = {}) {
     html = html.replace(/(?<!\*)\*([^*\n]+)\*(?!\*)/g, '<em>$1</em>');
     const ir = parseHtml(html, docType);
     if (fmMeta.title && ir.title === '제목 없음') ir.title = sanitize(fmMeta.title);
+    applyFrontmatterInfo(ir, fmMeta);
     return ir;
+}
+
+/** 머리 정보의 요지·키워드 → 한글 문서 정보. */
+function applyFrontmatterInfo(ir, meta) {
+    const summary = sanitize(meta.summary || meta.description || '');
+    const keywords = sanitize(meta.keywords || meta.tags || '').replace(/^\[|\]$/g, '').replace(/["']/g, '').trim();
+    if (summary) ir.summary = summary;
+    if (keywords) ir.keywords = keywords;
 }
 
 /**
@@ -287,8 +345,7 @@ function plainMdText(token) {
     const tag = inlineHtmlTag(token);
     if (tag) return tag.name === 'br' ? '\n' : '';
     if (token.tokens) return plainMdText(token.tokens);
-    // 각주 자리 표시는 내부 표식이므로 평문에 남기지 않는다.
-    return sanitize(decodeMdEntities(token.text || token.raw || '')).replace(/\uFFF9\d+\uFFFA/g, '');
+    return dropMdMarks(sanitize(decodeMdEntities(token.text || token.raw || '')));
 }
 
 /**
@@ -390,7 +447,7 @@ function mergeSameRuns(runs) {
     const out = [];
     for (const run of runs) {
         const last = out[out.length - 1];
-        if (last && !run.footnote && !last.footnote && format(last) === format(run)) last.text += run.text;
+        if (last && !run.footnote && !last.footnote && !run.equation && !last.equation && format(last) === format(run)) last.text += run.text;
         else out.push({ ...run });
     }
     return out;
@@ -405,7 +462,7 @@ function markdownTableCell(cell) {
     const source = cell?.tokens || cell?.text || cell || '';
     const text = sanitize(plainMdText(source).trim());
     const runs = markdownInlineRuns(Array.isArray(source) ? source : [{ type: 'text', text: source }])
-        .map(({ text: runText, bold, italic, code, underline, strike, color, href, title, footnote }) => ({
+        .map(({ text: runText, bold, italic, code, underline, strike, color, href, title, footnote, equation }) => ({
             text: sanitize(runText ?? ''),
             ...(bold ? { bold: true } : {}),
             ...(italic ? { italic: true } : {}),
@@ -415,6 +472,7 @@ function markdownTableCell(cell) {
             ...(color ? { color } : {}),
             ...(href ? { href, ...(title ? { title } : {}) } : {}),
             ...(footnote ? { footnote } : {}),
+            ...(equation ? { equation } : {}),
         }))
         .filter(run => run.text || run.footnote);
     const hasFormatting = runs.some(run => Object.keys(run).length > 1);
@@ -464,7 +522,8 @@ function processMdInlineBlocks(tokens, blocks) {
         paraRuns.push(...markdownInlineRuns(pending));
         pending = [];
         const hasText = paraRuns.some(r => (r.text && r.text.trim()) || r.footnote);
-        if (hasText) blocks.push({ type: 'para', runs: paraRuns });
+        const onlyMath = paraRuns.some(r => r.equation) && paraRuns.every(r => r.equation || !(r.text || '').trim());
+        if (hasText) blocks.push({ type: 'para', runs: paraRuns, ...(onlyMath ? { align: 'center' } : {}) });
         paraRuns = [];
     }
     for (const token of source) {
@@ -520,7 +579,7 @@ function flattenMdList(listToken, level, out) {
         }
         const codeBlocks = ownBlocks.filter(b => b.type === 'code');
         const fallbackText = typeof item.text === 'string' ? decodeMdEntities(item.text) : '';
-        const text = sanitize(textParts.join(' ').trim() || fallbackText);
+        const text = dropMdMarks(sanitize(textParts.join(' ').trim() || fallbackText));
         if (text || codeBlocks.length) {
             out.push({
                 text, runs, codeBlocks, level, ordered,
@@ -570,7 +629,7 @@ function extractMarkdownTokens(tokens, blocks) {
             const runs = markdownInlineRuns(token.tokens || []);
             if (text) blocks.push({
                 type: 'heading', level: token.depth || 1, text,
-                ...(runs.some(run => run.footnote) ? { runs } : {}),
+                ...(runs.some(run => run.footnote || run.equation) ? { runs } : {}),
             });
         } else if (token.type === 'paragraph') {
             processMdInlineBlocks(token.tokens || [{ type: 'text', text: token.text || '' }], blocks);

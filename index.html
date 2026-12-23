@@ -188,7 +188,7 @@
                     </li>
                     <li>
                         <!-- [주의] id="open-changelog"는 app.js에서 관리자 모드일 때 업데이트 내역 모달을 여는 연결값 -->
-                        <button class="util-changelog-btn" id="open-changelog" aria-label="버전 정보">📋 v4.22.3</button>
+                        <button class="util-changelog-btn" id="open-changelog" aria-label="버전 정보">📋 v4.22.4</button>
                     </li>
                 </ul>
             </nav>
@@ -476,6 +476,14 @@
                             <p class="form-hint title-help">직접 입력한 제목은 단일 파일 변환에만 적용됩니다.</p>
                         </div>
                     </div>
+                    <details class="doc-info-fields">
+                        <summary>문서 정보 — 요지·키워드 (선택)</summary>
+                        <p class="form-hint">본문에는 나오지 않고 한글의 [문서 정보]에만 기록됩니다. 파일 하나를 변환할 때 적용됩니다.</p>
+                        <label for="doc-summary">문서 요지</label>
+                        <textarea id="doc-summary" rows="2" maxlength="500" placeholder="이 문서가 무엇을 알리는지 한두 문장으로"></textarea>
+                        <label for="doc-keywords">키워드</label>
+                        <input type="text" id="doc-keywords" maxlength="200" placeholder="예: 예산, 결산, 2026년">
+                    </details>
                     <!-- 포맷 힌트 — 파일 선택/포맷 카드 클릭 시 노출 -->
                     <div id="format-hint" role="status" aria-live="polite"></div>
                 </div>
@@ -496,6 +504,11 @@
                             <button type="button" class="seg-btn" data-style-preset="official" aria-pressed="false">공문</button>
                         </div>
                         <span id="style-preset-note" class="style-preset-note" aria-live="polite"></span>
+                    </div>
+                    <div class="template-import-row">
+                        <button type="button" id="template-import-btn" class="font-guide-btn">기관 양식에서 가져오기</button>
+                        <input type="file" id="template-file" accept=".hwpx" hidden aria-label="기관 양식 HWPX 파일">
+                        <span id="template-import-note" class="style-preset-note" role="status">HWPX 양식의 글꼴·크기·줄 간격·용지·여백·표 머리행 색을 그대로 씁니다. 파일은 서버로 보내지 않습니다.</span>
                     </div>
                     <div class="options-grid-4col document-shape-grid">
                         <div class="form-row">

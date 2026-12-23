@@ -37,30 +37,39 @@
     {
       "id": "phase-13",
       "name": "공문서에 강한 도구",
-      "status": "planned",
-      "versions": [],
-      "prs": [],
+      "status": "done",
+      "versions": [
+        "4.22.4"
+      ],
+      "prs": [
+        182
+      ],
       "goal": "한글의 실제 문서 구조를 쓰고, 기관이 요구하는 형식을 점검한다.",
       "items": [
         {
           "title": "개요 스타일",
-          "status": "planned",
-          "note": "제목을 한글 개요로 출력."
+          "status": "done",
+          "note": "제목을 한글 개요로 출력. 한글 2024에서 개요로 인식되는 것을 확인."
         },
         {
           "title": "AI 친화 점검",
-          "status": "planned",
-          "note": "병합 칸·표 안의 표·표 제목 누락 안내."
+          "status": "done",
+          "note": "합친 칸·표 안의 표·표 제목과 머리행·그림 설명·제목 단계를 세어 알린다. 요지·키워드는 문서 정보에 기록."
         },
         {
           "title": "수식",
-          "status": "planned",
-          "note": "LaTeX를 한글 수식으로."
+          "status": "done",
+          "note": "Markdown·IPYNB의 LaTeX를 한글 수식으로. 모르는 명령이 있으면 원문 유지. DOCX 수식은 미지원."
         },
         {
           "title": "표 안 링크",
-          "status": "planned",
-          "note": "공용 cell run 계약."
+          "status": "done",
+          "note": "v4.22.2에서 지원."
+        },
+        {
+          "title": "기관 양식 가져오기와 누름틀 채우기",
+          "status": "done",
+          "note": "본문 모양과 표 머리행 색만 옮긴다. 누름틀 채우기는 명령줄에서만 쓴다."
         }
       ]
     },
@@ -540,6 +549,12 @@
     }
   ],
   "gates": [
+    {
+      "script": "test:official",
+      "label": "공문서 도구",
+      "since": "4.22.4",
+      "checks": "수식 · 개요 · 문서 정보 · 읽기 쉬운 문서 점검 · 양식 읽기 · 누름틀 채우기"
+    },
     {
       "script": "test:preview",
       "label": "미리보기를 믿을 수 있는지",

@@ -27,6 +27,7 @@ export function fullFeatureIr() {
             { type: 'list', ordered: true, items: [{ text: '차례 하나', level: 0 }, { text: '차례 둘', level: 0 }] },
             { type: 'list', ordered: false, items: [{ text: `둘째줄확인시작 ${'가나다라마바사 '.repeat(4)}\n이어지는줄표식`, level: 0 }] },
             { type: 'para', text: '1. 첫째 항목\n가. 둘째 항목\n1) 셋째 항목' },
+            { type: 'para', align: 'center', runs: [{ text: '\\frac{QA}{QB}', equation: '{{QA} over {QB}}' }] },
             { type: 'quote', text: '인용문' },
             { type: 'code', text: 'const a = 1;\n\nconst b = 2;' },
             { type: 'hr' },
