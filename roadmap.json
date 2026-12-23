@@ -67,25 +67,34 @@
     {
       "id": "phase-12",
       "name": "쓰기 쉽고 빠르게",
-      "status": "planned",
-      "versions": [],
-      "prs": [],
+      "status": "done",
+      "versions": [
+        "4.22.3"
+      ],
+      "prs": [
+        181
+      ],
       "goal": "기다림과 헛걸음을 줄인다.",
       "items": [
         {
           "title": "변환 대기 시간 단축",
-          "status": "planned",
+          "status": "done",
           "note": "블록 수가 아니라 시간 기준으로 양보한다."
         },
         {
           "title": "미리보기 쪽수 일치",
-          "status": "planned",
+          "status": "done",
           "note": "기기 폭과 무관하게 같은 쪽수."
         },
         {
           "title": "첫 방문 캐시 축소",
-          "status": "planned",
+          "status": "done",
           "note": "무거운 엔진은 처음 쓸 때 받는다."
+        },
+        {
+          "title": "한 화면 설정과 변환 전 미리보기",
+          "status": "done",
+          "note": "빠른 설정 3종, 준비 단계 통합, 포커스·낭독·누름 영역."
         }
       ]
     },
@@ -531,6 +540,12 @@
     }
   ],
   "gates": [
+    {
+      "script": "test:preview",
+      "label": "미리보기를 믿을 수 있는지",
+      "since": "4.22.3",
+      "checks": "기기 간 쪽수 일치, 긴 표·목록·코드 잘림 없음, 빠른 설정과 초기화"
+    },
     {
       "script": "test:input",
       "label": "원본 내용이 바뀌지 않는지",

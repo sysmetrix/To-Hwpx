@@ -66,7 +66,7 @@
     /* 텍스트 (차콜 계열) */
     --c-text:           #0a0a0a;    /* 본문 — Survey 제품군 공통 뉴트럴 */
     --c-text-sub:       #3d444c;    /* 부제목·설명 */
-    --c-text-muted:     #63707d;    /* 비활성·보조 (WCAG AA) */
+    --c-text-muted:     #57636f;    /* 비활성·보조 (WCAG AA) */
 
     /* 테두리 (얇은 헤어라인) */
     --c-border:         #d9e2dd;
@@ -573,6 +573,29 @@ a:hover { text-decoration: underline; }
     margin-left: auto;
 }
 .app-toast-close:hover { color: #fff; }
+
+/* 손가락으로 누르는 최소 크기(24px). 보이는 크기는 그대로 두고 누르는 영역만 넓힌다. */
+.help-dot, .app-toast-close, .alert-close, .fq-remove { position: relative; }
+.help-dot::after, .app-toast-close::after, .alert-close::after, .fq-remove::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, 24px);
+    height: max(100%, 24px);
+    transform: translate(-50%, -50%);
+}
+/* 동의 안내가 떠 있는 동안 페이지 아래쪽 버튼을 가리지 않게 자리를 비운다. */
+body:has(.consent-banner:not([hidden])) { padding-bottom: 120px; }
+@media (max-width: 640px) { body:has(.consent-banner:not([hidden])) { padding-bottom: 220px; } }
+
+#converter:focus, #formats:focus, #workspace-history:focus, .hero:focus { outline: none; }
+.style-preset-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }
+.style-preset-row > span:first-child { color: var(--c-text-sub); font-size: 0.86rem; }
+.style-preset-row .seg-control { flex: 0 1 300px; }
+.style-preset-note { color: var(--c-text-muted); font-size: 0.8rem; }
+.btn-preview-before { width: 100%; justify-content: center; margin-bottom: 10px; }
+.btn-preview-before[hidden] { display: none; }
 
 /* 모바일 햄버거 버튼 */
 #menu-toggle {
@@ -4403,7 +4426,8 @@ a:hover { text-decoration: underline; }
     padding: 24px;
 }
 .preview-ir .ir-page {
-    width: min(100%, var(--preview-page-width, 720px));
+    width: var(--preview-page-width, 720px);
+    transform-origin: top left;
     aspect-ratio: var(--preview-page-ratio, 210 / 297);
     overflow: hidden;
     box-sizing: border-box;
@@ -4425,7 +4449,7 @@ a:hover { text-decoration: underline; }
 .preview-ir code { background: #f0f0f0; padding: 1px 5px; border-radius: 3px; font-size: 0.88em; }
 .preview-ir pre.ir-code {
     background: #000; color: #fff; padding: 12px 14px; border-radius: 4px;
-    overflow: auto; margin: 0.6em 0;
+    white-space: pre-wrap; margin: 0.6em 0;
 }
 .preview-ir pre.ir-code code { background: none; color: inherit; padding: 0; }
 .preview-ir .ir-list { margin: 0.3em 0; }
@@ -7067,7 +7091,7 @@ button.paste-diagnostic { cursor: pointer; }
     border-bottom: 1px solid var(--c-border);
     backdrop-filter: blur(12px);
 }
-.workspace-steps-inner { display: grid; grid-template-columns: repeat(4, 1fr); min-height: 58px; }
+.workspace-steps-inner { display: grid; grid-template-columns: repeat(3, 1fr); min-height: 58px; }
 .workspace-steps button {
     position: relative; display: flex; align-items: center; justify-content: center; gap: 8px;
     min-width: 0; border: 0; border-bottom: 3px solid transparent; background: transparent;
@@ -7136,16 +7160,10 @@ button.paste-diagnostic { cursor: pointer; }
 .sample-grid button:hover { border-color: var(--c-primary); }
 .sample-grid b { align-self: flex-start; padding: 2px 7px; border-radius: 4px; color: var(--c-primary); background: var(--c-primary-light); font-size: var(--fs-2xs); }
 .sample-grid span { color: var(--c-text-muted); font-size: var(--fs-2xs); }
-.history-card button, .prepare-continue {
+.history-card button {
     border: 1px solid var(--c-border); border-radius: var(--radius-sm); background: var(--c-surface);
     color: var(--c-primary); padding: 8px 11px; font: inherit; font-size: var(--fs-2xs); font-weight: 700; cursor: pointer;
 }
-.prepare-continue { width: 100%; margin-top: 12px; padding: 12px; background: var(--c-primary); color: #fff; border-color: var(--c-primary); }
-body[data-workspace-route="settings"] .prepare-continue,
-body[data-workspace-route="result"] .prepare-continue { display: none; }
-body[data-workspace-route="prepare"] .title-format-row,
-body[data-workspace-route="prepare"] .document-shape-panel,
-body[data-workspace-route="prepare"] .advanced-settings { display: none !important; }
 body[data-workspace-route="result"] .options-panel { display: none; }
 body[data-workspace-route="result"] .converter-layout { grid-template-columns: 1fr; }
 body[data-workspace-route="result"] .progress-panel { max-width: 1100px; margin-inline: auto; }
@@ -7490,7 +7508,6 @@ body.is-admin .util-changelog-btn { cursor: pointer; }
     .nav-shortcut-btn.has-nudge::after,
     .workspace-steps button.is-current span,
     .start-action--primary,
-    .prepare-continue,
     .history-new-button,
     .hero-flow .is-current span,
     .hero .drop-zone .drop-icon,

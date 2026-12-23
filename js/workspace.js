@@ -37,7 +37,8 @@ function formatBytes(bytes) {
 }
 
 function validRoute(route) {
-    if ((route === 'prepare' || route === 'settings') && !queueCount && !callbacks.hasInput?.()) return 'start';
+    if (route === 'prepare') route = 'settings';   // 예전 주소 호환 — 준비와 설정은 한 화면이다
+    if (route === 'settings' && !queueCount && !callbacks.hasInput?.()) return 'start';
     if (route === 'result' && !resultReady && !callbacks.isConverting?.()) return queueCount ? 'settings' : 'start';
     return route;
 }
@@ -75,14 +76,14 @@ function renderRoute() {
     const historyPage = document.getElementById('workspace-history');
     const steps = document.getElementById('workspace-steps');
     if (hero) hero.hidden = route !== 'start';
-    if (converter) converter.hidden = !['prepare', 'settings', 'result'].includes(route);
+    if (converter) converter.hidden = !['settings', 'result'].includes(route);
     if (formats) formats.hidden = route !== 'guide';
     if (historyPage) historyPage.hidden = route !== 'history';
     if (steps) steps.hidden = !queueCount || ['start', 'history', 'guide'].includes(route);
 
     document.querySelectorAll('[data-workspace-route]').forEach(button => {
         const target = button.dataset.workspaceRoute;
-        const unavailable = (['prepare', 'settings'].includes(target) && !queueCount)
+        const unavailable = (target === 'settings' && !queueCount)
             || (target === 'result' && !resultReady && !callbacks.isConverting?.());
         button.disabled = unavailable;
         button.classList.toggle('is-current', target === route);
@@ -91,7 +92,18 @@ function renderRoute() {
     });
     if (route === 'history') renderHistory();
     if (route === 'guide' && previousRoute !== 'guide') openGuideIntroduction();
-    requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    requestAnimationFrame(() => {
+        window.scrollTo({ top: 0, behavior: 'instant' });
+        // 단계가 바뀌면 포커스가 사라진 버튼에 남지 않게 새 화면의 시작점으로 옮긴다.
+        // 사용자가 이미 새 화면 안에 포커스를 두었으면(직접 입력칸 등) 그대로 둔다.
+        if (!previousRoute || previousRoute === route) return;
+        const active = document.activeElement;
+        if (active && active !== document.body && active.getClientRects().length) return;
+        const target = [hero, converter, formats, historyPage].find(node => node && !node.hidden);
+        if (!target) return;
+        target.tabIndex = -1;
+        target.focus({ preventScroll: true });
+    });
 }
 
 export function goWorkspace(route) {
@@ -223,7 +235,7 @@ export function initWorkspace(options = {}) {
 export function workspaceQueueChanged(count) {
     queueCount = Math.max(0, Number(count) || 0);
     resultReady = false;
-    if (queueCount) goWorkspace('prepare');
+    if (queueCount) goWorkspace('settings');
     else if (!callbacks.hasInput?.()) goWorkspace('start');
 }
 

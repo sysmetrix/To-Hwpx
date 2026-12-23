@@ -109,7 +109,7 @@ async function loadPdfjs() {
             mod = await import(/* webpackIgnore: true */ `${PDFJS_DIR}pdf.min.mjs`);
         } catch (err) {
             _pdfjsPromise = null;
-            throw new Error('PDF 읽기 엔진을 불러오지 못했습니다(네트워크 확인 후 다시 시도해 주세요).');
+            throw new Error('PDF 읽기 엔진을 불러오지 못했습니다(처음 한 번은 인터넷 연결이 필요합니다. 연결 후 다시 시도해 주세요).');
         }
         mod.GlobalWorkerOptions.workerSrc = `${PDFJS_DIR}pdf.worker.min.mjs`;
         return mod;
