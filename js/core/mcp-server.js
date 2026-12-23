@@ -55,6 +55,7 @@ const RENDER_OPTION_SCHEMA = {
     orientation: { type: 'string', enum: ['portrait', 'landscape'], description: '방향 (기본 portrait)' },
     lineSpacingPercent: { type: 'number', description: '줄 간격 % (기본 160, 범위 50~500)' },
     showHorizontalRules: { type: 'boolean', description: '가로 구분선을 선으로 출력 (기본 false)' },
+    pageNumber: { type: 'string', enum: ['none', 'center', 'right'], description: '아래쪽 쪽 번호 위치 (기본 none)' },
 };
 
 const TOOLS = [
@@ -267,7 +268,10 @@ function pickRenderOptions(args) {
     if (args.paperSize) o.paperSize = String(args.paperSize);
     if (args.orientation) o.orientation = String(args.orientation);
     if (Number.isFinite(args.lineSpacingPercent)) o.lineSpacingPercent = args.lineSpacingPercent;
-    o.options = { showHorizontalRules: args.showHorizontalRules === true };
+    o.options = {
+        showHorizontalRules: args.showHorizontalRules === true,
+        pageNumber: args.pageNumber || 'none',
+    };
     return o;
 }
 

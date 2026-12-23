@@ -12,7 +12,7 @@ OWPML은 요소마다 소속 네임스페이스가 정해져 있다. **prefix를
 | 네임스페이스 | URI | 대표 요소 |
 |---|---|---|
 | `hh` (head) | `http://www.hancom.co.kr/hwpml/2011/head` | `hh:head`, `hh:borderFill`, **테두리** `hh:leftBorder`/`rightBorder`/`topBorder`/`bottomBorder`/`diagonal`/`slash`, `hh:charPr`, `hh:paraPr`, `hh:fontfaces` |
-| `hc` (core) | `http://www.hancom.co.kr/hwpml/2011/core` | **채우기** `hc:fillBrush`, `hc:winBrush`, `hc:gradation`, `hc:imgBrush` (그리고 공통 color 등) |
+| `hc` (core) | `http://www.hancom.co.kr/hwpml/2011/core` | **채우기** `hc:fillBrush`, `hc:winBrush`, `hc:gradation`, `hc:imgBrush`, **문단 여백** `hh:margin` 안의 `hc:intent`/`left`/`right`/`prev`/`next` (그리고 공통 color 등) |
 | `hp` (paragraph) | `http://www.hancom.co.kr/hwpml/2011/paragraph` | `hp:p`, `hp:run`, `hp:t`, `hp:tbl`, `hp:tc`, `hp:secPr` |
 | `hs` (section) | `http://www.hancom.co.kr/hwpml/2011/section` | `hs:sec` |
 
@@ -66,13 +66,26 @@ OWPML은 요소마다 소속 네임스페이스가 정해져 있다. **prefix를
 - **주의:** 새 고정 borderFill을 추가하면 DOCX 셀 배경색 같은 동적 borderFill 시작 번호도 함께 밀어야 한다. 이번 인용구 추가 후 동적 borderFill은 20번부터 시작한다.
 - **검증:** `tests/fixtures/sample.md`에 인용구 fixture를 두고, `tests/golden.js`에서 `paraPrIDRef="19"` 존재와 `▶ Quoted Alpha line` 부재를 함께 확인한다.
 
+### 문단 간격·들여쓰기·각주·머리말이 한글에서만 사라지던 경우 — v4.22.1
+
+파일은 정상으로 열리고 구조 게이트도 통과했지만 한글 2024로 PDF를 만들어 보니 아래가 모두 빠져 있었다.
+
+| 증상 | 잘못된 구조 | 정답 구조 |
+|---|---|---|
+| 문단 앞뒤 간격·목록/공문서 들여쓰기 없음 | `hh:margin > hh:left` 등 | `hh:margin > hc:left` 등 |
+| 각주가 통째로 없음 | `hp:ctrl@type="FOOTNOTE" > hp:fnote` | `hp:run > hp:ctrl > hp:footNote > hp:subList > hp:p`, 문단 맨 앞에 `hp:autoNum@numType="FOOTNOTE"` |
+| 머리말·꼬리말 없음 | header.xml의 `hh:masterPages > hh:masterPage` | 구역 첫 문단의 `hp:run > hp:ctrl > hp:header`/`hp:footer > hp:subList` |
+| 쪽 번호 | (기능 없음) | `hp:run > hp:ctrl > hp:pageNum@pos="BOTTOM_CENTER"` |
+
+`npm run test:structure`가 부모>자식 요소 관계를 실제 한글 문서에서 뽑은 허용목록과 대조해 같은 종류의 실수를 잡는다. 최종 확인은 `npm run test:hancom`(한글이 설치된 Windows)으로 한다.
+
 ### 긴 표가 쪽 경계에서 잘리는 경우 — 여러 쪽 지원·개체 배치 값을 함께 본다
 
 - **증상:** 행이 많은 표가 다음 쪽으로 이어지지 않거나, 다음 쪽에서 제목 줄이 반복되지 않는다. 파일은 정상으로 열린다.
-- **원인:** 일반 표가 `pageBreak="ROW"`처럼 OWPML에 없는 값을 쓰거나 `treatAsChar="1"`로 글자처럼 취급되어, 한컴의 여러 쪽 표 동작이 적용되지 않는다.
-- **정답 구조:** 일반 데이터 표는 `pageBreak="TABLE"`(나눔), `repeatHeader="1"`, `hp:pos@treatAsChar="0"`, `flowWithText="1"`을 사용한다. 첫 행의 실제 `hp:tc`에는 모두 `header="1"`이 필요하다.
+- **원인:** 일반 표가 `pageBreak="ROW"`처럼 OWPML에 없는 값을 쓰거나, `pageBreak="TABLE"`(칸 안에서는 나누지 않음)이라 한 쪽보다 긴 칸의 뒷부분이 사라지거나, `treatAsChar="1"`로 글자처럼 취급되어, 한컴의 여러 쪽 표 동작이 적용되지 않는다.
+- **정답 구조:** 일반 데이터 표는 `pageBreak="CELL"`(나눔), `repeatHeader="1"`, `hp:pos@treatAsChar="0"`, `flowWithText="1"`을 사용한다. 첫 행의 실제 `hp:tc`에는 모두 `header="1"`이 필요하다.
 - **배치:** `horzRelTo="COLUMN"` + `horzAlign="RIGHT"`는 표의 가로 배치 기준만 정한다. 현재처럼 표 너비가 단 전체 폭이면 화면상 차이가 없으며 행 높이·열 너비·병합 계산에는 영향을 주지 않는다.
-- **블록 뒤 간격:** 일반 데이터 표와 코드 블록 표의 `hp:outMargin@bottom`은 `mmToHwp(3)`(850 HWPUNIT, 약 3mm)로 둔다. 인용구는 표가 아니므로 `paraPr id=19`의 `hh:next=850`으로 같은 간격을 둔다. 이는 개체/문단과 다음 본문 사이의 간격이며 셀 내부 `hp:cellMargin`이 아니다. 페이지 끝에서는 이 공간 때문에 다음 블록이 다음 쪽으로 이동할 수 있으며 정상이다.
+- **블록 뒤 간격:** 일반 데이터 표와 코드 블록 표의 `hp:outMargin@bottom`은 `mmToHwp(3)`(850 HWPUNIT, 약 3mm)로 둔다. 인용구는 표가 아니므로 `paraPr id=19`의 `hc:next=850`으로 같은 간격을 둔다. 이는 개체/문단과 다음 본문 사이의 간격이며 셀 내부 `hp:cellMargin`이 아니다. 페이지 끝에서는 이 공간 때문에 다음 블록이 다음 쪽으로 이동할 수 있으며 정상이다.
 - **구분선:** 구분선 표는 `hp:outMargin@top/bottom=850`으로 위아래 간격을 만들고, 앞뒤에 별도 `buildBlankPara()`를 붙이거나 IR의 인접 `blank`를 출력하지 않는다. 엔터로 간격을 흉내 내면 편집 시 빈 문단이 남는다.
 - **제외:** 표지처럼 별도 배치 의도가 있는 레이아웃 개체에는 일반 데이터 표 설정을 일괄 적용하지 않는다.
 - **검증:** `tests/fixtures/sample.csv`, `tests/fixtures/long-table.csv`, `tests/golden.js`로 아래쪽 바깥 여백과 여러 쪽 속성을 검사한다. 한컴에서 짧은 표 뒤 간격, 두 쪽 이상 나눔, 매 쪽 첫 줄의 제목 행 반복을 눈으로 확인한다.

@@ -275,10 +275,10 @@ function scoreCsv(src, x) {
             ((x.headerCells >= 4 ? 1 : 0) + (x.repeatHeader >= 1 ? 1 : 0)) / 2,
             `header="1" 셀 ${x.headerCells}/4, repeatHeader ${x.repeatHeader}`],
         ['표 속성(pageBreak/treatAsChar/outMargin)', 20,
-            ((/pageBreak="TABLE"/.test(x.section) ? 1 : 0)
+            ((/pageBreak="CELL"/.test(x.section) ? 1 : 0)
                 + (/treatAsChar="0"/.test(x.section) ? 1 : 0)
                 + (/<hp:outMargin[^>]*bottom="850"/.test(x.section) ? 1 : 0)) / 3,
-            `pageBreak ${/pageBreak="TABLE"/.test(x.section)}, treatAsChar0 ${/treatAsChar="0"/.test(x.section)}, outMargin850 ${/<hp:outMargin[^>]*bottom="850"/.test(x.section)}`],
+            `pageBreak ${/pageBreak="CELL"/.test(x.section)}, treatAsChar0 ${/treatAsChar="0"/.test(x.section)}, outMargin850 ${/<hp:outMargin[^>]*bottom="850"/.test(x.section)}`],
     ];
 }
 

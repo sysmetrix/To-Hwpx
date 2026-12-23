@@ -72,7 +72,7 @@ f'''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
     # Contents/header.xml — 글꼴·문단모양·글자모양 정의
     w(f"{base}/Contents/header.xml",
 f'''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<hh:head xmlns:hh="{NS_HH}" version="1.4" secCnt="1">
+<hh:head xmlns:hh="{NS_HH}" xmlns:hc="{NS_HH.replace('/head', '/core')}" version="1.4" secCnt="1">
   <hh:beginNum page="1" footnote="1" endnote="1" pic="1" tbl="1" equation="1"/>
   <hh:refList>
     <hh:fontfaces itemCnt="2">
@@ -109,7 +109,7 @@ f'''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
         <hh:align horizontal="JUSTIFY" vertical="BASELINE"/>
         <hh:heading type="NONE" idRef="0" level="0"/>
         <hh:breakSetting breakLatinWord="KEEP_WORD" breakNonLatinWord="KEEP_WORD" widowOrphan="0" keepWithNext="0" keepLines="0" pageBreakBefore="0" lineWrap="BREAK"/>
-        <hh:margin><hh:intent value="0" unit="HWPUNIT"/><hh:left value="0" unit="HWPUNIT"/><hh:right value="0" unit="HWPUNIT"/><hh:prev value="0" unit="HWPUNIT"/><hh:next value="0" unit="HWPUNIT"/></hh:margin>
+        <hh:margin><hc:intent value="0" unit="HWPUNIT"/><hc:left value="0" unit="HWPUNIT"/><hc:right value="0" unit="HWPUNIT"/><hc:prev value="0" unit="HWPUNIT"/><hc:next value="0" unit="HWPUNIT"/></hh:margin>
         <hh:lineSpacing type="PERCENT" value="160" unit="HWPUNIT"/>
         <hh:border borderFillIDRef="2" offsetLeft="0" offsetRight="0" offsetTop="0" offsetBottom="0" connect="0" ignoreMargin="0"/>
       </hh:paraPr>
@@ -141,9 +141,9 @@ f'''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
         <hh:topBorder type="SOLID" width="0.12 mm" color="#000000"/>
         <hh:bottomBorder type="SOLID" width="0.12 mm" color="#000000"/>
         <hh:diagonal type="SOLID" width="0.1 mm" color="#000000"/>
-        <hh:fillBrush>
-          <hh:winBrush faceColor="#E6E6E6" hatchColor="#000000" alpha="0"/>
-        </hh:fillBrush>
+        <hc:fillBrush>
+          <hc:winBrush faceColor="#E6E6E6" hatchColor="#000000" alpha="0"/>
+        </hc:fillBrush>
       </hh:borderFill>
     </hh:borderFills>
   </hh:refList>

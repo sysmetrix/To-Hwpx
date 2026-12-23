@@ -14,6 +14,12 @@ To HWPX 본체는 루트 `LICENSE`의 MIT License로 배포됩니다. 아래 구
 | @rhwp/core | 0.8.4 | MIT | `js/vendor/rhwp-core-0.8.4/`의 JS·WASM·LICENSE, HWP5 입력 때만 실행 |
 | rhwp viewer | 외부 서비스 | 원 프로젝트 고지 참조 | 사용자가 정밀 미리보기에 동의할 때만 iframe 로드 |
 
+## 개발용 참조 자료
+
+| 자료 | 라이선스 | 사용 방식 |
+|---|---|---|
+| hwpxlib (neolord0) · hwpx-owpml-model (hancom-io) | Apache-2.0 | 표본·형식 정의에서 요소 관계와 속성 이름만 뽑아 `qa/owpml-structure.json`에 기록. 코드와 문서 내용은 포함하지 않으며 운영 배포에도 들어가지 않음 |
+
 고정 브라우저 파일의 SHA-256은 `qa/vendor-integrity.json`에 기록하고 CI에서 검증합니다.
 
 ## 글꼴

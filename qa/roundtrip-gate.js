@@ -62,18 +62,11 @@ const FIXTURES = [
 // ─────────────────────────────────────────────────────────────────────────
 
 /**
- * 이모지 치환 — js/hwpx.js replaceEmoji()와 **같은 규칙**이어야 한다.
- *
- * 한/글이 지원하지 않는 이모지를 □로 바꾸는 것은 렌더러의 의도된 동작이다.
- * 왕복 비교에서 이걸 손실로 세면 게이트가 고칠 수 없는 실패를 계속 낸다.
- * 대신 원본 쪽에 같은 규칙을 적용해 "약속대로 치환됐는가"를 본다.
- * 렌더러의 규칙이 바뀌면 여기도 바꿔야 하고, 놓치면 이 게이트가 잡는다.
+ * 이모지는 글자를 그대로 보존하고, 한글이 별도 글자로 그리는 결합 기호만 떼어낸다
+ * (js/hwpx.js stripEmojiModifiers와 같은 규칙).
  */
 function applyEmojiPolicy(s) {
-    return String(s || '')
-        .replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, '□')
-        .replace(/[☀-⭕]/g, '□')
-        .replace(/[︀-️‍]/g, '');
+    return String(s || '').replace(/[\uFE00-\uFE0F\u200D]/g, '');
 }
 
 function normText(s) {

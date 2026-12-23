@@ -2,12 +2,12 @@
  * [hwpx.js]  HWPX 빌더 + 검증기  v3
  * ===================================================================
  * v3 변경사항:
- *   ① 기본 글꼴 → 휴먼명조 (familyType FCAT_MYEONGJO)
+ *   ① 기본 글꼴 → 휴먼명조 (familyType FCAT_MYUNGJO)
  *   ② HEADER_XML 정적 상수 → buildHeaderXml(fontName, basePt) 동적 생성
  *      → 글꼴 크기(기본 12pt) 기반 H1~H4·코드 자동 비례 조정
  *   ③ paraPr id=7 추가 (표 셀 가운데 정렬)
  *   ④ 표 셀 내용 paraPrIDRef="7" 적용 (수평 CENTER 정렬)
- *   ⑤ replaceEmoji() 추가 — HWP 미지원 이모지 → □ 치환
+ *   ⑤ 본문 글꼴에 없는 이모지는 이모지 글꼴 run으로 분리해 보존
  *   ⑥ secPr를 section 맨 앞으로 이동 (한컴 호환 방식)
  *   ⑦ secPr 단순화 — 호환성 최우선 구조
  *   ⑧ buildSection docType 분기 (titleblock=상단 제목 블록 / plain=없음)
@@ -158,24 +158,29 @@ const MANIFEST_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
   <odf:file-entry odf:full-path="Contents/header.xml" odf:media-type="application/xml"/>
   <odf:file-entry odf:full-path="Contents/section0.xml" odf:media-type="application/xml"/>
 </odf:manifest>`;
-const CONTENT_HPF = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<opf:package xmlns:opf="http://www.idpf.org/2007/opf/" version="" unique-identifier="" id="">
-  <opf:metadata><opf:title>HWPX Document</opf:title></opf:metadata>
-  <opf:manifest>
-    <opf:item id="header"   href="Contents/header.xml"   media-type="application/xml"/>
-    <opf:item id="section0" href="Contents/section0.xml" media-type="application/xml"/>
-  </opf:manifest>
-  <opf:spine><opf:itemref idref="section0" linear="yes"/></opf:spine>
-</opf:package>`;
-
 const MIN_PNG_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+/** 탐색기·메신저 미리보기용 텍스트. 제목과 본문 앞부분만 담는다. */
+function buildPreviewText(ir, limit = 1000) {
+    const lines = ir.title ? [String(ir.title)] : [];
+    let length = 0;
+    for (const block of (ir.blocks || [])) {
+        const text = block?.type === 'image' ? ''
+            : (blockPlainText(block) || (block?.runs || []).map(run => run.text || '').join('')).trim();
+        if (!text || text === ir.title) continue;
+        lines.push(text);
+        length += text.length;
+        if (length >= limit) break;
+    }
+    return lines.join('\r\n').slice(0, limit + 200) || 'To HWPX 변환 문서';
+}
 
 /**
  * content.hpf 동적 생성 — 이미지가 있으면 opf:manifest에 BinData를 선언한다.
  * 그림(hc:img@binaryItemIDRef)이 참조하는 id = 여기 opf:item@id (binName에서 확장자 제외).
  * (한컴 호환 라이브러리 hwpxlib SimplePicture.hwpx 기준)
  */
-function buildContentHpf(imageBlocks = []) {
+function buildContentHpf(imageBlocks = [], title = '') {
     const items = imageBlocks.map(img => {
         const id  = String(img.binName).replace(/\.[^.]+$/, '');
         const ext = String(img.binName).split('.').pop().toLowerCase();
@@ -184,7 +189,7 @@ function buildContentHpf(imageBlocks = []) {
     }).join('\n');
     return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <opf:package xmlns:opf="http://www.idpf.org/2007/opf/" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core" xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head" xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hpf="http://www.hancom.co.kr/schema/2011/hpf" version="" unique-identifier="" id="">
-  <opf:metadata><opf:title>HWPX Document</opf:title></opf:metadata>
+  <opf:metadata><opf:title>${xmlEsc(title)}</opf:title><opf:language>ko</opf:language></opf:metadata>
   <opf:manifest>
     <opf:item id="header" href="Contents/header.xml" media-type="application/xml"/>
 ${items ? items + '\n' : ''}    <opf:item id="section0" href="Contents/section0.xml" media-type="application/xml"/>
@@ -198,9 +203,16 @@ ${items ? items + '\n' : ''}    <opf:item id="section0" href="Contents/section0.
 // [XML 유틸리티]
 // ─────────────────────────────────────────────────────────────────────────
 
-/** XML 특수문자 이스케이프 */
+/**
+ * XML 1.0이 허용하지 않는 문자. 하나라도 남으면 한글이 파일 자체를 열지 못한다.
+ * 제어문자(탭·줄바꿈 제외), 짝이 없는 서로게이트, U+FFFE/U+FFFF.
+ */
+const XML_ILLEGAL_RE = /[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
+/** XML 특수문자 이스케이프. 파서를 거치지 않은 IR(MCP·JSON IR)도 여기서 안전해진다. */
 function xmlEsc(s) {
     return String(s == null ? '' : s)
+        .replace(XML_ILLEGAL_RE, '')
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
@@ -208,14 +220,12 @@ function xmlEsc(s) {
 }
 
 /**
- * HWP 미지원 이모지 → □(흰 사각형) 치환
- * - 보조 다국어 평면(U+10000+): surrogate pair 형태 — 거의 전부 미지원
- * - BMP 이모지 심볼 블록(U+2600-U+2B55): 기호·날씨·다이스 등
- * - Variation Selector(U+FE00-FE0F), ZWJ(U+200D): 수정자 문자 → 제거
+ * 본문 글꼴에 글리프가 없는 글자 구간. 이 구간만 이모지 글꼴을 참조하는 별도 run으로 떼어내
+ * 실제 글자를 보존한다. 예전에는 □로 바꿨는데 ★·☎처럼 공문서에 흔한 기호까지 훼손했다.
+ *   - 보조 평면 문자. 단, 한자 확장(U+20000~U+3FFFF)은 이모지 글꼴에 없으므로 본문 글꼴에 맡긴다.
+ *   - U+2600~U+2B55 기호 블록. 단, KS X 1001 기호(★☆☎ 등)는 한글 글꼴에 있으므로 제외한다.
  */
-// 이모지 구간(보조 평면 + BMP 기호 블록, 뒤따르는 Variation Selector/ZWJ 포함).
-// 이 구간만 이모지 폰트를 참조하는 별도 run으로 떼어내 실제 글자를 보존한다.
-const EMOJI_SEGMENT_RE = /(?:[\uD800-\uDBFF][\uDC00-\uDFFF]|[☀-⭕])[︀-️‍]*/g;
+const EMOJI_SEGMENT_RE = /(?:[\uD800-\uD83F\uD8C0-\uDBFF][\uDC00-\uDFFF]|(?![★☆☎☏☜☞♀♂♠♡♣♤♥♧♨♩♪♬♭])[☀-⭕])[\uFE00-\uFE0F\u200D]*/g;
 
 /** 이 문자열에 이모지 폰트로 돌려야 할 글자가 있는가 */
 function hasEmoji(text) {
@@ -223,14 +233,9 @@ function hasEmoji(text) {
     return EMOJI_SEGMENT_RE.test(String(text || ''));
 }
 
-function replaceEmoji(s) {
-    return String(s || '')
-        // 보조 평면 이모지 (surrogate pair)
-        .replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, '□')
-        // BMP 이모지 심볼 블록 U+2600 ~ U+2B55
-        .replace(/[☀-⭕]/g, '□')
-        // Variation Selector U+FE00-FE0F, ZWJ U+200D → 제거
-        .replace(/[︀-️‍]/g, '');
+/** Variation Selector와 ZWJ는 한글이 별도 글자로 그리므로 떼어낸다. */
+function stripEmojiModifiers(s) {
+    return String(s || '').replace(/[\uFE00-\uFE0F\u200D]/g, '');
 }
 
 
@@ -288,6 +293,7 @@ function buildImageRun(imgBlock, imgIndex, contentWidthHwp = 48000, options = {}
         `<hp:pos treatAsChar="1" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" ` +
         `vertRelTo="PARA" horzRelTo="COLUMN" vertAlign="TOP" horzAlign="${horzAlign}" vertOffset="0" horzOffset="0"/>` +
         `<hp:outMargin left="0" right="0" top="0" bottom="0"/>` +
+        (String(imgBlock.alt || '').trim() ? `<hp:shapeComment>${xmlEsc(String(imgBlock.alt).trim())}</hp:shapeComment>` : '') +
         `</hp:pic>` +
         `</hp:run>` +
         `</hp:p>`;
@@ -312,30 +318,30 @@ function collectImageBlocks(blocks, out = []) {
 
 
 // ─────────────────────────────────────────────────────────────────────────
-// [머리글/바닥글 masterPage 생성]
+// [머리말/꼬리말/쪽 번호]
 // ─────────────────────────────────────────────────────────────────────────
 
+const PAGE_NUMBER_POSITIONS = Object.freeze({
+    center: 'BOTTOM_CENTER',
+    right: 'BOTTOM_RIGHT',
+});
+
 /**
- * masterPage XML 생성 (머리글/바닥글 포함)
- * header.xml 내에 포함됨 — 단락 ID는 이 파일 내에서 0-based 독립 할당
+ * 머리말·꼬리말·쪽 번호 컨트롤. 구역 첫 문단의 run 안에 넣어야 한글이 표시한다.
+ * (예전에는 header.xml의 hh:masterPage에 넣어 어디에도 나오지 않았다.)
  */
-function buildMasterPage(header = '', footer = '') {
-    const NS_HP = 'http://www.hancom.co.kr/hwpml/2011/paragraph';
-    // masterPage 단락 ID는 header.xml 스코프에서 독립적으로 0부터 할당
-    let mpId = 0;
-    const headerXml = header
-        ? `<hh:header textDirection="HORIZONTAL" lineWrap="BREAK">` +
-          `<hp:p xmlns:hp="${NS_HP}" id="${mpId++}" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
-          `<hp:run charPrIDRef="0"><hp:t>${xmlEsc(replaceEmoji(header))}</hp:t></hp:run>` +
-          `</hp:p></hh:header>`
-        : '';
-    const footerXml = footer
-        ? `<hh:footer textDirection="HORIZONTAL" lineWrap="BREAK">` +
-          `<hp:p xmlns:hp="${NS_HP}" id="${mpId++}" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
-          `<hp:run charPrIDRef="0"><hp:t>${xmlEsc(replaceEmoji(footer))}</hp:t></hp:run>` +
-          `</hp:p></hh:footer>`
-        : '';
-    return `<hh:masterPage id="0" textDirection="HORIZONTAL" protect="0">${headerXml}${footerXml}</hh:masterPage>`;
+function buildPageFurniture({ header = '', footer = '', pageNumber = 'none' }, contentWidthHwp, marginsHwp, context) {
+    const area = (tag, id, text, height, vertAlign) => {
+        const pid = nextParaId(context);
+        const para = `<hp:p id="${pid}" paraPrIDRef="9" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">${textRuns(text, '0', context)}</hp:p>`;
+        return `<hp:ctrl><hp:${tag} id="${id}" applyPageType="BOTH">` +
+            buildSubList(para, { textWidth: contentWidthHwp, textHeight: height, vertAlign }) +
+            `</hp:${tag}></hp:ctrl>`;
+    };
+    const position = PAGE_NUMBER_POSITIONS[pageNumber];
+    return (header.trim() ? area('header', 1, header.trim(), marginsHwp.header, 'TOP') : '') +
+        (footer.trim() ? area('footer', 2, footer.trim(), marginsHwp.footer, 'BOTTOM') : '') +
+        (position ? `<hp:ctrl><hp:pageNum pos="${position}" formatType="DIGIT" sideChar="-"/></hp:ctrl>` : '');
 }
 
 
@@ -346,14 +352,14 @@ function buildMasterPage(header = '', footer = '') {
 
 /**
  * 글꼴 패밀리 타입 감지
- * 명조 계열(바탕·명조): FCAT_MYEONGJO / 고딕 계열: FCAT_GOTHIC
+ * 명조 계열(바탕·명조): FCAT_MYUNGJO / 고딕 계열: FCAT_GOTHIC
  */
 function getFontMeta(name) {
     const myeongjo = /명조|바탕|궁서|Times|Batang|Gungsuh/i.test(name);
     // 한글 기본 폰트들은 HWP에서 주로 HFT 타입으로 인식함
     const isHft = /^(바탕|돋움|굴림|궁서|바탕체|돋움체|굴림체|궁서체)$/.test(name);
     return {
-        familyType: myeongjo ? 'FCAT_MYEONGJO' : 'FCAT_GOTHIC',
+        familyType: myeongjo ? 'FCAT_MYUNGJO' : 'FCAT_GOTHIC',
         weight: myeongjo ? 5 : 6,
         type: isHft ? 'HFT' : 'TTF'
     };
@@ -375,7 +381,6 @@ function getBoldFontName(name) {
  * @param {number}   basePt           기본 본문 글꼴 크기 pt (기본: 12)
  * @param {Map}      customBfMap      표 셀 배경색 → borderFill id 맵
  * @param {Array}    imageBlocks      IR image 블록 배열
- * @param {object}   docHeaderFooter  {header?, footer?} 머리글/바닥글 텍스트
  * @param {number}   lineSpacingPercent 본문 줄 간격 퍼센트
  *
  * [charPr ID]  0=본문, 1=H1, 2=H2, 3=H3, 4=H4, 5=표머리, 6=코드, 7=본문bold, 8=본문italic
@@ -383,7 +388,7 @@ function getBoldFontName(name) {
  * [borderFill] 1=테두리없음, 2=실선(표셀), 3=실선+회색음영(표머리)
  *              4~9=표 좌/우 바깥 테두리 제거 변형
  */
-function buildHeaderXml(fontName, basePt, customBfMap = new Map(), imageBlocks = [], docHeaderFooter = {}, customCharMap = new Map(), lineSpacingPercent = 160, options = {}, customQuoteMap = new Map(), govParaMap = new Map()) {
+function buildHeaderXml(fontName, basePt, customBfMap = new Map(), imageBlocks = [], customCharMap = new Map(), lineSpacingPercent = 160, options = {}, customQuoteMap = new Map(), govParaMap = new Map()) {
     const resolvedFontName = fontName || '휴먼명조';
     const fn = xmlEsc(resolvedFontName);
     const bp = Math.max(6, Math.min(36, parseInt(basePt, 10) || 12));
@@ -447,12 +452,16 @@ function buildHeaderXml(fontName, basePt, customBfMap = new Map(), imageBlocks =
       </hh:charPr>`;
     };
 
+    // 글머리(·, 1. 등)와 뒤 공백이 글자 1.5개 폭이다. 그만큼 내어써야 둘째 줄이 내용 첫 글자에 맞는다.
+    const listHanging = Math.round(basePt * 150);
+    // 내어쓰기(음수 intent)일 때 left는 첫 줄 위치이고, 둘째 줄부터 |intent|만큼 안쪽에서 시작한다(한글 2024 실측).
+    // 여백 값 요소(intent·left·right·prev·next)는 hc:다. hh:로 쓰면 한글이 오류 없이 무시한다.
     const paraBase = (id, align, spacing, prev, next, indentLeft = 0, borderRef = '1', intent = 0) =>
         `      <hh:paraPr id="${id}" tabPrIDRef="0" condense="0" fontLineHeight="0" snapToGrid="1" suppressLineNumbers="0" checked="0">
         <hh:align horizontal="${align}" vertical="BASELINE"/>
         <hh:heading type="NONE" idRef="0" level="0"/>
         <hh:breakSetting breakLatinWord="KEEP_WORD" breakNonLatinWord="KEEP_WORD" widowOrphan="0" keepWithNext="0" keepLines="0" pageBreakBefore="0" lineWrap="BREAK"/>
-        <hh:margin><hh:intent value="${intent}" unit="HWPUNIT"/><hh:left value="${indentLeft}" unit="HWPUNIT"/><hh:right value="0" unit="HWPUNIT"/><hh:prev value="${prev}" unit="HWPUNIT"/><hh:next value="${next}" unit="HWPUNIT"/></hh:margin>
+        <hh:margin><hc:intent value="${intent}" unit="HWPUNIT"/><hc:left value="${indentLeft}" unit="HWPUNIT"/><hc:right value="0" unit="HWPUNIT"/><hc:prev value="${prev}" unit="HWPUNIT"/><hc:next value="${next}" unit="HWPUNIT"/></hh:margin>
         <hh:lineSpacing type="PERCENT" value="${spacing}" unit="HWPUNIT"/>
         <hh:border borderFillIDRef="${borderRef}" offsetLeft="0" offsetRight="0" offsetTop="0" offsetBottom="0" connect="0" ignoreMargin="0"/>
       </hh:paraPr>`;
@@ -500,7 +509,7 @@ ${paraBase(1, 'LEFT',    h1LineSpacing, paragraphSpacing.headingPrev, paragraphS
 ${paraBase(2, 'LEFT',    h2LineSpacing, Math.max(0, paragraphSpacing.headingPrev - 150), Math.max(0, paragraphSpacing.headingNext - 142),    0)}
 ${paraBase(3, 'LEFT',    bodyLineSpacing, Math.max(0, paragraphSpacing.headingPrev - 283), Math.max(0, paragraphSpacing.headingNext - 284),    0)}
 ${paraBase(4, 'LEFT',    bodyLineSpacing, Math.max(0, paragraphSpacing.headingPrev - 425), Math.max(0, paragraphSpacing.headingNext - 367),    0)}
-${paraBase(5, 'LEFT',    bodyLineSpacing,   0,  paragraphSpacing.listNext,  600, '1', -600)}
+${paraBase(5, 'LEFT',    bodyLineSpacing,   0,  paragraphSpacing.listNext,  600, '1', -listHanging)}
 ${paraBase(6, 'LEFT',    140, 200,  200,  400)}
       <!-- id=7  표 셀 가운데 정렬 -->
 ${paraBase(7, 'CENTER',  tableLineSpacing,   0,    0,    0)}
@@ -520,8 +529,8 @@ ${paraBase(14, 'LEFT',   120,   0,    0,    0)}
 ${paraBase(15, 'LEFT',   bodyLineSpacing, Math.max(0, paragraphSpacing.headingPrev - 550), Math.max(0, paragraphSpacing.headingNext - 417),    0)}
 ${paraBase(16, 'LEFT',   bodyLineSpacing, Math.max(0, paragraphSpacing.headingPrev - 650), Math.max(0, paragraphSpacing.headingNext - 467),    0)}
       <!-- id=17/18  중첩 목록 들여쓰기 (레벨1/레벨2). 레벨0은 id=5 사용 -->
-${paraBase(17, 'LEFT',   bodyLineSpacing,   0,  paragraphSpacing.listNext, 1200, '1', -600)}
-${paraBase(18, 'LEFT',   bodyLineSpacing,   0,  paragraphSpacing.listNext, 1800, '1', -600)}
+${paraBase(17, 'LEFT',   bodyLineSpacing,   0,  paragraphSpacing.listNext, 1200, '1', -listHanging)}
+${paraBase(18, 'LEFT',   bodyLineSpacing,   0,  paragraphSpacing.listNext, 1800, '1', -listHanging)}
       <!-- id=19  인용구: 왼쪽 선+옅은 배경, 본문보다 조금 들여쓰기, 아래 3mm -->
 ${paraBase(19, 'LEFT',   bodyLineSpacing, 300,  850,  900, '19')}
 ${[...customQuoteMap.entries()].map(([bg, { paraId, bfId }]) =>
@@ -749,9 +758,6 @@ ${(() => {
 })()}
     </hh:borderFills>
   </hh:refList>
-${(docHeaderFooter.header || docHeaderFooter.footer)
-    ? `  <hh:masterPages itemCnt="1">${buildMasterPage(docHeaderFooter.header || '', docHeaderFooter.footer || '')}</hh:masterPages>`
-    : `  <hh:masterPages itemCnt="0"/>`}
 </hh:head>`;
 }
 
@@ -787,14 +793,14 @@ function headingOverride(block, context) {
 
 /**
  * 단락(hp:p) XML 생성
- * replaceEmoji → xmlEsc 순서로 처리하여 이모지 □ 치환 후 XML 안전 처리
+ * 이모지는 이모지 글꼴 run으로 나누고, 나머지는 XML 안전 처리한다.
  */
 function textToHwpContent(value) {
     const text = String(value ?? '').replace(/\r\n?/g, '\n');
     return text.split(/([\n\t])/).map((part) => {
         if (part === '\n') return '<hp:lineBreak/>';
         if (part === '\t') return '<hp:tab width="8000" leader="0" type="LEFT"/>';
-        return xmlEsc(replaceEmoji(part));
+        return xmlEsc(stripEmojiModifiers(part));
     }).join('');
 }
 
@@ -807,7 +813,7 @@ function splitEmojiRuns(value, charId, emojiId) {
     while ((m = EMOJI_SEGMENT_RE.exec(text)) !== null) {
         if (m.index > last) parts.push([charId, text.slice(last, m.index)]);
         // Variation Selector/ZWJ는 한컴이 별도 글자로 그리므로 떼어낸다.
-        parts.push([emojiId, m[0].replace(/[︀-️‍]/g, '')]);
+        parts.push([emojiId, stripEmojiModifiers(m[0])]);
         last = m.index + m[0].length;
     }
     if (last < text.length) parts.push([charId, text.slice(last)]);
@@ -817,11 +823,17 @@ function splitEmojiRuns(value, charId, emojiId) {
         .join('');
 }
 
+/** 글자 모양 하나로 된 문자열 → run 나열. 이모지가 있으면 그 구간만 이모지 글꼴로 나눈다. */
+function textRuns(text, charId, context) {
+    return hasEmoji(text)
+        ? splitEmojiRuns(text, charId, context.emojiCharId(charId))
+        : `<hp:run charPrIDRef="${charId}"><hp:t>${textToHwpContent(text)}</hp:t></hp:run>`;
+}
+
 function buildPara(text, charId = '0', paraId = '0', context) {
-    const safe = textToHwpContent(text);
     const pid  = nextParaId(context);
     return `<hp:p id="${pid}" paraPrIDRef="${paraId}" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
-        `<hp:run charPrIDRef="${charId}"><hp:t>${safe}</hp:t></hp:run></hp:p>`;
+        `${textRuns(text, charId, context)}</hp:p>`;
 }
 
 /**
@@ -897,17 +909,17 @@ function buildHyperlinkEnd(ids) {
  * parsers.js extractInlineRuns()가 생성한 runs 배열을 처리한다.
  * charPr ID: 0=본문, 6=코드, 7=본문bold, 8=본문italic, 9=본문bold+italic,
  *            10~ = 동적 확장(밑줄/취소선/글자색) — customCharMap 조회.
- * run.footnote 가 있는 경우 각주 컨트롤(hp:ctrl) 을 삽입한다.
+ * run.footnote 가 있으면 그 자리에 각주 컨트롤 run을 넣는다.
  */
 function buildParaRuns(runs, paraId = '0', customCharMap = new Map(), options = {}) {
     const context = options.renderContext;
     const pid = nextParaId(context);
     const linkStyle = normalizeLinkStyle(options.linkStyle);
     let runsXml = '';
-    let ctrlsXml = '';   // 각주 컨트롤은 run 뒤에 배치
     for (const run of (runs || [])) {
         if (run.footnote) {
-            ctrlsXml += buildFootnoteCtrl(run.footnote, context);
+            // 각주 번호는 원문에서 표시가 있던 자리에 온다.
+            runsXml += buildFootnoteRun(run.footnote, context);
             continue;
         }
         if (!run.text) continue;
@@ -915,7 +927,6 @@ function buildParaRuns(runs, paraId = '0', customCharMap = new Map(), options = 
         const visibleText = href && linkStyle === 'url' && !String(run.text).includes(href)
             ? `${run.text} (${href})`
             : run.text;
-        const safe = textToHwpContent(visibleText);
         let cId = '0';
         if (run.code) {
             cId = '6';
@@ -933,13 +944,7 @@ function buildParaRuns(runs, paraId = '0', customCharMap = new Map(), options = 
         } else if (run.italic) {
             cId = '8';
         }
-        // 이모지는 본문 글꼴에 글리프가 없어 두부가 된다. 같은 서식의 이모지 전용
-        // charPr(이모지 폰트 참조)이 등록돼 있으면 그 구간만 별도 run으로 떼어낸다.
-        const emojiKey = extCharKey({ ...run, emoji: true }, context);
-        const emojiId = customCharMap.has(emojiKey) ? String(customCharMap.get(emojiKey)) : null;
-        const body = emojiId && hasEmoji(visibleText)
-            ? splitEmojiRuns(visibleText, cId, emojiId)
-            : `<hp:run charPrIDRef="${cId}"><hp:t>${safe}</hp:t></hp:run>`;
+        const body = textRuns(visibleText, cId, context);
         if (href) {
             const ids = nextHyperlinkIds(context);
             runsXml += buildHyperlinkBegin(href, ids);
@@ -949,8 +954,8 @@ function buildParaRuns(runs, paraId = '0', customCharMap = new Map(), options = 
             runsXml += body;
         }
     }
-    if (!runsXml && !ctrlsXml) return buildBlankPara('0', context);
-    return `<hp:p id="${pid}" paraPrIDRef="${paraId}" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">${runsXml}${ctrlsXml}</hp:p>`;
+    if (!runsXml) return buildBlankPara('0', context);
+    return `<hp:p id="${pid}" paraPrIDRef="${paraId}" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">${runsXml}</hp:p>`;
 }
 
 /**
@@ -1045,7 +1050,7 @@ function buildHrPara(contentWidthHwp = 48000, context) {
     const cellPara = buildBlankPara('0', context);
     return `<hp:p id="${pid}" paraPrIDRef="9" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0">` +
         `<hp:tbl id="0" zOrder="0" numberingType="TABLE" textWrap="TOP_AND_BOTTOM" ` +
-        `textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" pageBreak="ROW" ` +
+        `textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" pageBreak="NONE" ` +
         `repeatHeader="0" rowCnt="1" colCnt="1" cellSpacing="0" borderFillIDRef="1">` +
         `<hp:sz width="${Math.max(12000, contentWidthHwp)}" widthRelTo="ABSOLUTE" height="0" heightRelTo="ABSOLUTE" protect="0"/>` +
         `<hp:pos treatAsChar="1" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" ` +
@@ -1131,7 +1136,7 @@ function buildCoverTable(style, titleText, contentWidthHwp = 48000, context) {
     const totalH = hThin + hMid + hThin + hName;
     return `<hp:p id="${pid}" paraPrIDRef="9" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0">` +
         `<hp:tbl id="0" zOrder="0" numberingType="TABLE" textWrap="TOP_AND_BOTTOM" ` +
-        `textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" pageBreak="ROW" ` +
+        `textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" pageBreak="NONE" ` +
         `repeatHeader="0" rowCnt="4" colCnt="${colCnt}" cellSpacing="0" borderFillIDRef="1">` +
         `<hp:sz width="${W}" widthRelTo="ABSOLUTE" height="${totalH}" heightRelTo="ABSOLUTE" protect="0"/>` +
         `<hp:pos treatAsChar="1" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" ` +
@@ -1141,20 +1146,27 @@ function buildCoverTable(style, titleText, contentWidthHwp = 48000, context) {
         `</hp:tbl><hp:t></hp:t></hp:run></hp:p>`;
 }
 
+/** 머리말·꼬리말·각주가 함께 쓰는 문단 목록 껍데기 */
+function buildSubList(parasXml, { textWidth = 0, textHeight = 0, vertAlign = 'TOP' } = {}) {
+    return `<hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="${vertAlign}" ` +
+        `linkListIDRef="0" linkListNextIDRef="0" textWidth="${textWidth}" textHeight="${textHeight}" hasTextRef="0" hasNumRef="0">` +
+        `${parasXml}</hp:subList>`;
+}
+
 /**
- * 각주(footnote) 컨트롤 XML 생성
- * HWPX의 hp:ctrl type="FOOTNOTE" 구조를 사용한다.
+ * 각주 run 생성. 구조는 hp:run > hp:ctrl > hp:footNote > hp:subList > hp:p 이고,
+ * 각주 문단 맨 앞의 hp:autoNum이 있어야 쪽 아래 각주에 번호가 보인다.
+ * (예전의 hp:ctrl@type="FOOTNOTE" > hp:fnote는 OWPML에 없는 구조라 한글이 통째로 무시했다.)
  */
-function buildFootnoteCtrl(footnoteText, context) {
-    const fnId = nextFootnoteId(context);
-    const pid  = nextParaId(context);
-    return `<hp:ctrl ctrlID="${fnId}" type="FOOTNOTE">` +
-        `<hp:fnote id="${fnId}" autoNum="1">` +
-        `<hp:p id="${pid}" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
-        `<hp:run charPrIDRef="0"><hp:t>${textToHwpContent(footnoteText)}</hp:t></hp:run>` +
-        `</hp:p>` +
-        `</hp:fnote>` +
-        `</hp:ctrl>`;
+function buildFootnoteRun(footnoteText, context) {
+    const num = nextFootnoteId(context);
+    const pid = nextParaId(context);
+    const para = `<hp:p id="${pid}" paraPrIDRef="9" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
+        `<hp:run charPrIDRef="0"><hp:ctrl><hp:autoNum num="${num}" numType="FOOTNOTE">` +
+        `<hp:autoNumFormat type="DIGIT" userChar="" prefixChar="" suffixChar=")" supscript="0"/>` +
+        `</hp:autoNum></hp:ctrl><hp:t> </hp:t></hp:run>${textRuns(footnoteText, '0', context)}</hp:p>`;
+    return `<hp:run charPrIDRef="0"><hp:ctrl><hp:footNote number="${num}" suffixChar="41" instId="${1650000000 + num}">` +
+        `${buildSubList(para)}</hp:footNote></hp:ctrl></hp:run>`;
 }
 
 /** heading level → charId / paraId 매핑 (1~4→charPr/paraPr 1~4, 5→10/15, 6→11/16) */
@@ -1516,12 +1528,13 @@ function buildTable(header, rows, contentWidthHwp = 48000, customBfMap = new Map
     }
 
     // 일반 데이터 표는 글자처럼 취급하지 않는 본문 개체로 배치한다.
-    // pageBreak="TABLE" → 여러 쪽 지원 '나눔', repeatHeader="1" + 첫 행 header="1" → 제목 줄 자동 반복.
+    // pageBreak="CELL" → 여러 쪽 지원 '나눔'(칸 안에서도 나눔). TABLE은 줄 단위로만 넘겨 긴 칸의 뒷부분이 잘린다.
+    // repeatHeader="1" + 첫 행 header="1" → 제목 줄 자동 반복.
     // 오른쪽 정렬은 단 전체 폭 표에서는 위치 변화가 없고, 표 폭이 작아질 경우 단 오른쪽을 기준으로 배치한다.
     // height="0" → HWP이 셀 내용 기준으로 자동 계산 (고정값 제거)
     return `<hp:p id="${pid}" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0">` +
         `<hp:tbl id="0" zOrder="0" numberingType="TABLE" textWrap="TOP_AND_BOTTOM" ` +
-        `textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" pageBreak="TABLE" ` +
+        `textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" pageBreak="CELL" ` +
         `repeatHeader="${repeatHeader ? '1' : '0'}" rowCnt="${nRows}" colCnt="${nCols}" cellSpacing="0" borderFillIDRef="1">` +
         `<hp:sz width="${tableWidth}" widthRelTo="ABSOLUTE" height="0" heightRelTo="ABSOLUTE" protect="0"/>` +
         `<hp:pos treatAsChar="0" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" ` +
@@ -1536,7 +1549,7 @@ function buildTable(header, rows, contentWidthHwp = 48000, customBfMap = new Map
  * 페이지 설정(secPr) XML
  * HWPX 스키마 기준 secPr는 paragraph 네임스페이스이며 hp:run 내부에 위치한다.
  */
-function buildSecPr(marginsHwp, paperKey, landscape = false, hasMasterPage = false, pageSetup = null) {
+function buildSecPr(marginsHwp, paperKey, landscape = false, pageSetup = null) {
     const paperBase = resolvePaperSize(paperKey, pageSetup);
     // HWPX는 기본 용지 폭/높이를 유지하고 landscape enum으로 회전한다.
     // 가로에서 폭/높이까지 교환하면 한컴에서 이중 회전되어 페이지는 세로, 콘텐츠만 가로 폭이 된다.
@@ -1544,7 +1557,7 @@ function buildSecPr(marginsHwp, paperKey, landscape = false, hasMasterPage = fal
     const m = Object.assign({}, DEFAULT_MARGINS_HWP, marginsHwp || {});
     return `<hp:secPr id="" textDirection="HORIZONTAL" spaceColumns="1134" tabStop="8000" ` +
         `tabStopVal="4000" tabStopUnit="HWPUNIT" outlineShapeIDRef="0" memoShapeIDRef="0" ` +
-        `textVerticalWidthHead="0" masterPageCnt="${hasMasterPage ? 1 : 0}">` +
+        `textVerticalWidthHead="0" masterPageCnt="0">` +
         `<hp:grid lineGrid="0" charGrid="0" wonggojiFormat="0"/>` +
         `<hp:startNum pageStartsOn="BOTH" page="0" pic="0" tbl="0" equation="0"/>` +
         `<hp:visibility hideFirstHeader="0" hideFirstFooter="0" hideFirstMasterPage="0" ` +
@@ -1570,11 +1583,11 @@ function buildSecPr(marginsHwp, paperKey, landscape = false, hasMasterPage = fal
         `</hp:secPr>`;
 }
 
-function buildSectionBootstrap(secPrXml, contentWidthHwp, context) {
+function buildSectionBootstrap(secPrXml, contentWidthHwp, context, pageFurnitureXml = '') {
     const pid = nextParaId(context);
     return `<hp:p id="${pid}" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
         `<hp:run charPrIDRef="0">${secPrXml}` +
-        `<hp:ctrl><hp:colPr id="" type="NEWSPAPER" layout="LEFT" colCount="1" sameSz="1" sameGap="0"/></hp:ctrl>` +
+        `<hp:ctrl><hp:colPr id="" type="NEWSPAPER" layout="LEFT" colCount="1" sameSz="1" sameGap="0"/></hp:ctrl>${pageFurnitureXml}` +
         `</hp:run><hp:run charPrIDRef="0"><hp:t></hp:t></hp:run>` +
         `<hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="1000" textheight="1000" ` +
         `baseline="850" spacing="600" horzpos="0" horzsize="${contentWidthHwp}" flags="393216"/></hp:linesegarray></hp:p>`;
@@ -1605,12 +1618,14 @@ async function buildSection(ir, marginsHwp, paperKey, landscape = false, customB
 
     // 이미지 블록 목록 (빈 배열이면 이미지 없음)
     const imageBlocks = collectImageBlocks(ir.blocks || []);
-    const hasMasterPage = !!(ir.header || ir.footer);
 
     const pageSetup = options.preserveSourcePageSetup ? ir.pageSetup : null;
     const contentWidthHwp = getContentWidthHwp(marginsHwp, paperKey, landscape, pageSetup);
     const parts = [];
-    parts.push(buildSectionBootstrap(buildSecPr(marginsHwp, paperKey, landscape, hasMasterPage, pageSetup), contentWidthHwp, context));
+    const pageFurniture = buildPageFurniture({
+        header: String(ir.header || ''), footer: String(ir.footer || ''), pageNumber: options.pageNumber,
+    }, contentWidthHwp, Object.assign({}, DEFAULT_MARGINS_HWP, marginsHwp || {}), context);
+    parts.push(buildSectionBootstrap(buildSecPr(marginsHwp, paperKey, landscape, pageSetup), contentWidthHwp, context, pageFurniture));
 
     // ── 상단 제목 블록 / 표지 / 문서 제목 ─────────────────────────────────
     //   basic/unit/annual 은 모두 한 표(buildCoverTable)로: 상단 띠 / 제목 흰칸 /
@@ -1745,8 +1760,8 @@ async function buildSection(ir, marginsHwp, paperKey, landscape = false, customB
                 const ordered = item.ordered != null ? item.ordered : blockOrdered;
                 const bullets = ['· ', '◦ ', '▪ '];
                 let marker;
-                // 체크박스: ☑/☐(U+2600~ 블록)은 replaceEmoji가 □로 치환하므로
-                // 그 범위 밖 기하 도형으로 체크(▣)/미체크(□)를 구분 표기
+                // 체크박스: ☑/☐는 본문 글꼴에 없는 경우가 많아
+                // 한글 글꼴에 있는 기하 도형으로 체크(▣)/미체크(□)를 구분 표기
                 if (item.task) marker = item.checked ? '▣ ' : '□ ';
                 else if (ordered) marker = `${item.marker != null ? item.marker : (++autoNum)}. `;
                 else marker = bullets[level];
@@ -1821,6 +1836,7 @@ export async function buildHwpx(ir, fontName = '휴먼명조', fontSize = 12, ma
         preserveSourcePageSetup: false,
         preserveSourceTypography: false,
         renderDocumentTitle: true,
+        pageNumber: 'none',
     }, options || {});
     const sourceFontSize = Number(ir.typography?.baseFontSizePt);
     const effectiveFontSize = buildOptions.preserveSourceTypography
@@ -1890,17 +1906,15 @@ export async function buildHwpx(ir, fontName = '휴먼명조', fontSize = 12, ma
             if (block.type === 'para' && Number.isInteger(block.indentLevel) && block.govMarker) {
                 const key = `${block.indentLevel}|${block.govMarker}`;
                 if (!govParaMap.has(key)) {
-                    // HWPX에서 문단 왼쪽(left)은 **둘째 줄부터**의 시작 위치이고,
-                    // 첫 줄은 intent(음수)만큼 되돌아가 기호를 놓는다. 따라서
-                    //   기호 위치 = left - hanging
-                    // 규정은 "기호 위치 = 단계 × 2타"(0단계는 기본선)이므로
-                    //   left = 단계 × 2타 + hanging
-                    // 이어야 한다. left를 (단계+1) × 2타로 두면 기호가 규정보다
-                    // 앞으로 밀린다(가., 가), (1) 등 기호 폭이 다른 단계에서 어긋남).
+                    // 한글에서 내어쓰기 문단의 left는 **첫 줄(기호)** 위치이고
+                    // 둘째 줄부터 |intent|만큼 안쪽에서 시작한다. 그래서
+                    //   left = 단계 × 2타, intent = -(기호 폭 + 1타)
+                    // 이다(0단계는 기본선). left에 내어쓰기를 더하면 기호 폭이
+                    // 다른 단계마다 간격이 들쭉날쭉해진다(한글 2024 PDF로 확인).
                     const hangingHwp = govHangingIndentHwp(block.govMarker, effectiveFontSize);
                     govParaMap.set(key, {
                         paraId: String(nextQuoteParaId++),
-                        leftHwp: govIndentStepHwp(effectiveFontSize) * block.indentLevel + hangingHwp,
+                        leftHwp: govIndentStepHwp(effectiveFontSize) * block.indentLevel,
                         hangingHwp,
                     });
                 }
@@ -1915,8 +1929,6 @@ export async function buildHwpx(ir, fontName = '휴먼명조', fontSize = 12, ma
     const customCharMap = new Map();
     let nextCharId = 13;   // 0~11 기본 + 12(1pt) 이후부터 동적 확장
     const addExtChar = (run) => {
-        // 같은 서식의 이모지 전용 charPr을 함께 등록해 둔다(본문 글꼴엔 이모지 글리프가 없음).
-        if (!run.emoji && run.text && hasEmoji(run.text)) addExtChar({ ...run, emoji: true });
         if (!runNeedsExtChar(run, renderContext)) return null;
         const key = extCharKey(run, renderContext);
         if (!customCharMap.has(key)) customCharMap.set(key, nextCharId++);
@@ -1997,10 +2009,26 @@ export async function buildHwpx(ir, fontName = '휴먼명조', fontSize = 12, ma
 
     // 이미지 블록 수집
     const imageBlocks = collectImageBlocks(ir.blocks || []);
-    const docHeaderFooter = { header: ir.header || '', footer: ir.footer || '' };
 
-    const headerXml   = buildHeaderXml(fontName, effectiveFontSize, customBfMap, imageBlocks, docHeaderFooter, customCharMap, effectiveLineSpacing, buildOptions, customQuoteMap, govParaMap);
+    // 본문을 조립하다 이모지를 만나면 "같은 서식 + 이모지 글꼴" charPr을 그때 등록한다.
+    // 그래서 본문을 먼저 만들고, 글자 모양 목록이 확정된 뒤 header.xml을 만든다.
+    const fixedCharKeys = {
+        0: '0000|#000000||', 1: `1000|#000000|${_headingSizes.h1}|`, 2: `1000|#000000|${_headingSizes.h2}|`,
+        3: `1000|#000000|${_headingSizes.h3}|`, 4: `1000|#000000|${_headingSizes.h4}|`, 5: '1000|#000000||',
+        6: `0000|#FFFFFF|${_headingSizes.code}|`, 7: '1000|#000000||', 8: '0100|#000000||', 9: '1100|#000000||',
+        10: `1000|#000000|${_headingSizes.h5}|`, 11: `1000|#000000|${_headingSizes.h6}|`,
+    };
+    renderContext.emojiCharId = (charId) => {
+        const base = fixedCharKeys[charId]
+            || [...customCharMap].find(([, id]) => String(id) === String(charId))?.[0]
+            || fixedCharKeys[0];
+        const key = `${base.split('|').slice(0, 4).join('|')}|E`;
+        if (!customCharMap.has(key)) customCharMap.set(key, nextCharId++);
+        return String(customCharMap.get(key));
+    };
+
     const section0Xml = await buildSection(ir, marginsHwp, paperSize, landscape, customBfMap, customCharMap, buildOptions, customQuoteMap, govParaMap);
+    const headerXml   = buildHeaderXml(fontName, effectiveFontSize, customBfMap, imageBlocks, customCharMap, effectiveLineSpacing, buildOptions, customQuoteMap, govParaMap);
 
     // 이미지가 있을 때 manifest를 동적으로 생성하여 BinData 파일 선언
     const manifestXml = imageBlocks.length
@@ -2022,8 +2050,8 @@ ${imageBlocks.map(img => `  <odf:file-entry odf:full-path="BinData/${img.binName
     zip.file('META-INF/manifest.xml',  manifestXml);
     zip.file('Contents/header.xml',    headerXml);
     zip.file('Contents/section0.xml',  section0Xml);
-    zip.file('Contents/content.hpf',   imageBlocks.length ? buildContentHpf(imageBlocks) : CONTENT_HPF);
-    zip.file('Preview/PrvText.txt',    ir.title || 'To HWPX 변환 문서');
+    zip.file('Contents/content.hpf',   buildContentHpf(imageBlocks, ir.title));
+    zip.file('Preview/PrvText.txt',    buildPreviewText(ir));
     zip.file('Preview/PrvImage.png',   MIN_PNG_B64, { base64: true });
 
     // 이미지 바이너리를 BinData/ 폴더에 추가
