@@ -26,6 +26,28 @@ function runText(x) {
     return x?.text ?? '';
 }
 
+/**
+ * 각주에 문서 순서대로 번호를 붙인 IR 사본을 만든다. 원본 IR은 바꾸지 않는다.
+ * @returns {{ir:object, notes:string[]}}
+ */
+function numberFootnotes(ir) {
+    const notes = [];
+    const visit = value => {
+        if (Array.isArray(value)) return value.map(visit);
+        if (!value || typeof value !== 'object' || ArrayBuffer.isView(value)) return value;
+        if (value.footnote) {
+            notes.push(String(value.footnote));
+            return { ...value, noteNumber: notes.length };
+        }
+        const copy = { ...value };
+        for (const key of ['blocks', 'runs', 'items', 'header', 'rows']) {
+            if (Array.isArray(copy[key])) copy[key] = visit(copy[key]);
+        }
+        return copy;
+    };
+    return { ir: visit(ir), notes };
+}
+
 function cellOf(c) {
     if (typeof c === 'string') return { text: c, runs: null };
     return { text: c?.text ?? '', runs: Array.isArray(c?.runs) ? c.runs : null };
@@ -42,6 +64,7 @@ function mdEscape(s) {
 
 /** run 하나를 Markdown 인라인으로. 중첩 순서는 링크 > 굵게 > 기울임 > 코드. */
 function runToMd(run) {
+    if (run.noteNumber) return `[^${run.noteNumber}]`;
     let t = run.code ? String(run.text || '') : mdEscape(run.text);
     if (run.code) t = `\`${t}\``;
     if (run.bold) t = `**${t}**`;
@@ -81,7 +104,8 @@ function mdTableCell(c) {
  * @param {object} ir  {title, blocks}
  * @param {{includeTitle?:boolean}} [options]
  */
-export function irToMarkdown(ir, options = {}) {
+export function irToMarkdown(sourceIr, options = {}) {
+    const { ir, notes } = numberFootnotes(sourceIr);
     const includeTitle = options.includeTitle !== false;
     const out = [];
 
@@ -174,6 +198,8 @@ export function irToMarkdown(ir, options = {}) {
         }
     }
 
+    notes.forEach((note, i) => out.push(`[^${i + 1}]: ${mdEscape(note).replace(/\n+/g, ' ')}`, ''));
+
     // 연속 빈 줄을 하나로 정리하고 끝에 개행 하나만 남긴다.
     return out.join('\n').replace(/\n{3,}/g, '\n\n').replace(/\s+$/, '') + '\n';
 }
@@ -199,6 +225,7 @@ function safeHref(raw) {
 }
 
 function runToHtml(run) {
+    if (run.noteNumber) return `<sup><a href="#fn${run.noteNumber}">${run.noteNumber}</a></sup>`;
     let t = htmlEscape(run.text);
     if (run.code) t = `<code>${t}</code>`;
     if (run.bold) t = `<strong>${t}</strong>`;
@@ -231,7 +258,8 @@ function htmlCell(c, tag) {
  * @param {{fragment?:boolean, includeTitle?:boolean}} [options]
  *   fragment=true면 <html> 껍데기 없이 본문만 반환한다.
  */
-export function irToHtml(ir, options = {}) {
+export function irToHtml(sourceIr, options = {}) {
+    const { ir, notes } = numberFootnotes(sourceIr);
     const includeTitle = options.includeTitle !== false;
     const out = [];
 
@@ -304,6 +332,11 @@ export function irToHtml(ir, options = {}) {
             default:
                 if (b.text) out.push(`<p>${runsToHtml(b.runs, b.text)}</p>`);
         }
+    }
+
+    if (notes.length) {
+        out.push('<hr>', '<ol>' + notes.map((note, i) =>
+            `<li id="fn${i + 1}">${htmlEscape(note).replace(/\n/g, '<br>')}</li>`).join('') + '</ol>');
     }
 
     const body = out.join('\n');

@@ -90,7 +90,9 @@ function startServer() {
     await page.waitForFunction(() => window.__appReady);
     await page.locator('[data-workspace-route="guide"]').first().click();
     await page.waitForFunction(() => location.hash === '#/guide');
-    if (!(await page.locator('#panel-dev-story').isVisible())) throw new Error('guide did not open with development background');
+    // 주소가 먼저 바뀌고 패널은 그다음 프레임에 열린다. 한 번만 보면 느린 CI에서 실패한다.
+    await page.locator('#panel-dev-story').waitFor({ state: 'visible', timeout: 5000 })
+      .catch(() => { throw new Error('guide did not open with development background'); });
     await page.locator('.site-logo').click();
     await page.waitForFunction(() => location.hash === '#/start');
     await page.setInputFiles('#file-input', path.join(__dirname, 'fixtures', 'sample.md'));

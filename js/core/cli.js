@@ -82,6 +82,7 @@ const HELP = `tohwpx ${VERSION} — 문서를 HWPX(한글)로 변환합니다
       --title <제목>       문서 제목 (기본: 첫 제목/문장)
       --doc-type <plain|titleblock>  표지 처리 (기본: plain)
       --hr                 가로 구분선을 선으로 출력
+      --page-number <none|center|right>  아래쪽 쪽 번호 (기본: none)
       --json-ir            입력 .json을 IR로 그대로 사용
   -q, --quiet              진행 출력을 줄입니다
   -h, --help               이 도움말
@@ -111,7 +112,7 @@ function parseArgs(argv) {
         inputs: [], out: null, outDir: null,
         fontName: '휴먼명조', fontSize: 12, paperSize: 'A4',
         orientation: 'portrait', lineSpacingPercent: 160,
-        title: null, docType: 'plain', showHorizontalRules: false,
+        title: null, docType: 'plain', showHorizontalRules: false, pageNumber: 'none',
         jsonIr: false, quiet: false, help: false, version: false,
         to: null, diff: null, changedOnly: false,
     };
@@ -132,6 +133,7 @@ function parseArgs(argv) {
             case '--line-spacing': opts.lineSpacingPercent = Number(next()); break;
             case '--title': opts.title = next(); break;
             case '--doc-type': opts.docType = next(); break;
+            case '--page-number': opts.pageNumber = next(); break;
             case '--hr': opts.showHorizontalRules = true; break;
             case '--json-ir': opts.jsonIr = true; break;
             case '--to': opts.to = String(next()).toLowerCase(); break;
@@ -155,6 +157,9 @@ function validateOptions(o) {
     }
     if (!['portrait', 'landscape'].includes(o.orientation)) {
         errors.push(`--orientation 값이 잘못됐습니다: ${o.orientation} (portrait|landscape)`);
+    }
+    if (!['none', 'center', 'right'].includes(o.pageNumber)) {
+        errors.push(`--page-number 값이 잘못됐습니다: ${o.pageNumber} (none|center|right)`);
     }
     if (!['plain', 'titleblock'].includes(o.docType)) {
         errors.push(`--doc-type 값이 잘못됐습니다: ${o.docType} (plain|titleblock)`);

@@ -112,29 +112,33 @@
     {
       "id": "phase-10",
       "name": "한글에서 실제로 보이게",
-      "status": "planned",
-      "versions": [],
-      "prs": [],
+      "status": "done",
+      "versions": [
+        "4.22.1"
+      ],
+      "prs": [
+        179
+      ],
       "goal": "안내한 기능이 한글 2024에서 실제로 렌더되는지 한글로 확인한다.",
       "items": [
         {
           "title": "문단 여백·들여쓰기",
-          "status": "planned",
+          "status": "done",
           "note": "hh: → hc: 네임스페이스. Phase 4의 들여쓰기는 이 결함 때문에 한글에서 적용되지 않았다."
         },
         {
           "title": "긴 표 칸 잘림",
-          "status": "planned",
+          "status": "done",
           "note": "pageBreak TABLE → CELL."
         },
         {
           "title": "각주·머리말·꼬리말",
-          "status": "planned",
+          "status": "done",
           "note": "한컴 표준 구조로 교체."
         },
         {
           "title": "렌더 게이트",
-          "status": "planned",
+          "status": "done",
           "note": "요소 경로 허용목록과 한글 자동 열기 검사."
         }
       ]
@@ -142,24 +146,28 @@
     {
       "id": "phase-9",
       "name": "안전장치 복구",
-      "status": "in-progress",
-      "versions": [],
-      "prs": [],
+      "status": "done",
+      "versions": [
+        "4.22.0"
+      ],
+      "prs": [
+        178
+      ],
       "goal": "검사가 배포를 막고, 멈추면 알 수 있고, 안내와 실제 전송이 같게 한다.",
       "items": [
         {
           "title": "PR 게이트",
-          "status": "planned",
+          "status": "done",
           "note": "배포 전에 전체 게이트를 돌린다."
         },
         {
           "title": "전송 최소화",
-          "status": "planned",
+          "status": "done",
           "note": "통계 자동 속성과 외부 뷰어 파일명 제거."
         },
         {
           "title": "직전판 단일 출처",
-          "status": "planned",
+          "status": "done",
           "note": "release.json."
         }
       ]
@@ -515,6 +523,12 @@
   ],
   "gates": [
     {
+      "script": "test:structure",
+      "label": "한글이 아는 구조인지",
+      "since": "4.22.1",
+      "checks": "요소 관계·속성·열거값을 실제 한글 문서 허용목록과 대조, 각주·머리말·쪽 번호·기호 보존, 되읽기"
+    },
+    {
       "script": "test:workspace",
       "label": "작업 공간 라우트·반응형·로컬 기록",
       "since": "4.20.0",
@@ -594,6 +608,11 @@
     }
   ],
   "manualVerification": [
+    {
+      "title": "한글 렌더 검사",
+      "why": "CI에는 한글이 없다. 렌더러를 바꾸면 한글이 설치된 Windows에서 직접 돌려야 한다.",
+      "where": "qa/hancom-render-gate.mjs (npm run test:hancom)"
+    },
     {
       "title": "HWP 내보내기 산출물",
       "why": "구버전 한/글에서 실제로 열리는지. 표·그림이 제자리인지.",

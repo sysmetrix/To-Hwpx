@@ -10,7 +10,7 @@ const MAX_PRESETS = 20;
 const OPTION_KEYS = new Set([
     'docType', 'titleSource', 'docFont', 'fontSize', 'paperSize', 'orientation',
     'lineSpacing', 'showHorizontalRules', 'govDocIndent', 'paragraphSpacing',
-    'headingStyle', 'tableStyle', 'linkStyle', 'imageMaxWidth', 'imageAlign',
+    'headingStyle', 'tableStyle', 'linkStyle', 'imageMaxWidth', 'imageAlign', 'pageNumber',
     'titleBodyPolicy', 'stylePolicy', 'pageMargins', 'autoDownload',
 ]);
 

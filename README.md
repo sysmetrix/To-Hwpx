@@ -6,7 +6,7 @@ AX Challenger 2026 프로젝트로 제작된 브라우저에서 바로 실행되
 
 **재해복구 미러:** https://sysmetrix.github.io/To-Hwpx/
 
-**직전 화면(v4.21.7):** https://sysmetrix.github.io/To-Hwpx/legacy/v4.21.7/
+**직전 화면(v4.22.0):** https://sysmetrix.github.io/To-Hwpx/legacy/v4.22.0/
 
 ---
 

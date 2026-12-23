@@ -334,14 +334,14 @@ function classifyLine(block, rawText, depthOf, state, report) {
 /**
  * 들여쓰기 한 단계의 폭(HWPUNIT).
  *
- * 규정은 "2타"라고 정한다. 한 타는 글자 하나 폭이므로 글자 크기에 비례한다.
+ * 규정은 "2타"라고 정한다. 편람의 정의로 2타는 한글 1자(영문·숫자 2자, 스페이스 2번)다.
  * HWPUNIT는 1pt = 100이다.
  *
  * @param {number} fontSizePt 본문 글자 크기(pt)
  */
 export function indentStepHwp(fontSizePt) {
     const pt = Number.isFinite(fontSizePt) && fontSizePt > 0 ? fontSizePt : 12;
-    return Math.round(pt * 100 * 2);      // 2타
+    return Math.round(pt * 100);          // 2타 = 한글 1자
 }
 
 /**
@@ -356,15 +356,15 @@ export function indentStepHwp(fontSizePt) {
  */
 export function hangingIndentHwp(markerName, fontSizePt) {
     const pt = Number.isFinite(fontSizePt) && fontSizePt > 0 ? fontSizePt : 12;
-    const unit = pt * 100;                       // 1타 = 글자 한 칸
+    const unit = pt * 100;                       // 한글 1자 = 2타
 
-    // 영숫자·괄호는 대략 반칸, 한글·원문자는 한 칸으로 센다.
+    // 한글·원문자 1자, 숫자 0.5자, 마침표·괄호 0.3자(한글 2024 PDF에서 잰 폭).
     let width = 0;
     for (const ch of String(markerName || '')) {
-        width += /[가-힣①-⑳㉮-㉿]/.test(ch) ? 1 : 0.5;
+        width += /[가-힣①-⑳㉮-㉿]/.test(ch) ? 1 : /[.()]/.test(ch) ? 0.3 : 0.5;
     }
     // 기호 폭 + 기호와 내용 사이 1타
-    return Math.round((width + 1) * unit);
+    return Math.round((width + 0.5) * unit);
 }
 
 /** 지원하는 항목 기호 목록 — UI 안내와 테스트가 같은 출처를 쓰게 한다. */

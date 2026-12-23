@@ -517,7 +517,7 @@ async function validateHwpxPackage(page, zip, testCase) {
   }
   const dataTables = [...sectionXml.matchAll(/<hp:tbl\b[\s\S]*?<\/hp:tbl>/g)]
     .map(match => match[0])
-    .filter(table => /<hp:tbl\b[^>]*\bpageBreak="TABLE"/.test(table));
+    .filter(table => /<hp:tbl\b[^>]*\bborderFillIDRef="1"/.test(table));
   if (testCase.minTables > 0) {
     assert(dataTables.length >= 1, `${testCase.name}: 일반 데이터 표를 찾지 못함`);
   }
@@ -527,7 +527,7 @@ async function validateHwpxPackage(page, zip, testCase) {
     const outMarginOpen = (/<hp:outMargin\b[^>]*\/>/.exec(table) || [])[0] || '';
     const firstRow = (/<hp:tr>[\s\S]*?<\/hp:tr>/.exec(table) || [])[0] || '';
     const headerFlags = [...firstRow.matchAll(/<hp:tc\b[^>]*\bheader="([^"]+)"/g)].map(match => match[1]);
-    assert(/\bpageBreak="TABLE"/.test(tableOpen), `${testCase.name}: 일반 표 여러 쪽 지원이 '나눔(TABLE)'이 아님`);
+    assert(/\bpageBreak="CELL"/.test(tableOpen), `${testCase.name}: 일반 표 여러 쪽 지원이 '나눔(CELL)'이 아님`);
     assert(/\brepeatHeader="[01]"/.test(tableOpen), `${testCase.name}: 일반 표 제목 줄 반복 값이 유효하지 않음`);
     assert(/\btreatAsChar="0"/.test(posOpen), `${testCase.name}: 일반 표가 글자처럼 취급됨`);
     assert(/\bflowWithText="1"/.test(posOpen), `${testCase.name}: 일반 표가 본문 흐름을 따르지 않음`);
@@ -554,7 +554,7 @@ async function validateHwpxPackage(page, zip, testCase) {
     assert(headerXml.includes('<hh:borderFill id="19"'), `${testCase.name}: 인용구 borderFill id=19 누락`);
     assert(sectionXml.includes('paraPrIDRef="19"'), `${testCase.name}: 인용구 문단 paraPrIDRef=19 누락`);
     const quoteParaPr = (/<hh:paraPr\b[^>]*\bid="19"[\s\S]*?<\/hh:paraPr>/.exec(headerXml) || [])[0] || '';
-    assert(/<hh:next value="850" unit="HWPUNIT"\/>/.test(quoteParaPr),
+    assert(/<hc:next value="850" unit="HWPUNIT"\/>/.test(quoteParaPr),
       `${testCase.name}: 인용구 아래 간격이 3mm가 아님`);
   }
 }
@@ -2038,7 +2038,7 @@ async function validateDetailSettingsUx(page) {
     && defaults.detailOptionLabels.titleBody.includes('본문 첫 제목 제거')
     && defaults.detailOptionLabels.stylePolicy.includes('원본 우선'),
     'detail settings: 세부 옵션명이 변환 결과 중심 문구로 표시되지 않음');
-  for (const id of ['style-policy', 'paragraph-spacing', 'heading-style', 'table-style', 'link-style', 'image-max-width', 'image-align', 'title-body-policy']) {
+  for (const id of ['style-policy', 'paragraph-spacing', 'heading-style', 'table-style', 'link-style', 'image-max-width', 'image-align', 'page-number', 'title-body-policy']) {
     assert(await page.locator(`#${id}`).count() === 1, `detail settings: #${id} 컨트롤 누락`);
   }
 
@@ -2106,8 +2106,8 @@ async function validateDetailSettingsUx(page) {
   const listPara = (/<hh:paraPr\b[^>]*\bid="5"[\s\S]*?<\/hh:paraPr>/.exec(detailOutput.header) || [])[0] || '';
   const h1Char = (/<hh:charPr\b[^>]*\bid="1"[^>]*>/.exec(detailOutput.header) || [])[0] || '';
   const imageWidth = Number(((/<hp:curSz\b[^>]*\bwidth="(\d+)"/.exec(detailOutput.section) || [])[1]) || 0);
-  assert(bodyPara.includes('<hh:next value="1134"'), 'detail settings: 문단 넓게 프리셋이 HWPX paraPr에 반영되지 않음');
-  assert(listPara.includes('<hh:intent value="-600"') && listPara.includes('<hh:left value="600"'),
+  assert(bodyPara.includes('<hc:next value="1134"'), 'detail settings: 문단 넓게 프리셋이 HWPX paraPr에 반영되지 않음');
+  assert(listPara.includes('<hc:intent value="-1800"') && listPara.includes('<hc:left value="600"'),
     'detail settings: 글머리 hanging indent가 첫 글자 기준으로 설정되지 않음');
   assert(h1Char.includes('height="2000"'), 'detail settings: 제목 강조 프리셋이 H1 크기에 반영되지 않음');
   assert(detailOutput.header.includes('faceColor="#EAF2FF"'), 'detail settings: 보고서형 표 머리행 색상이 생성되지 않음');

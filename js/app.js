@@ -87,6 +87,7 @@ const state = {
     linkStyle: 'blue',                 // 링크 표시 방식
     imageMaxWidth: 100,                // 이미지 최대 폭(%)
     imageAlign: 'center',              // 이미지 정렬 (기본 가운데; 원본에 정렬이 있으면 원본 우선)
+    pageNumber: 'none',                // 쪽 번호: none | center | right
     titleBodyPolicy: 'remove',         // 문서 첫 제목 본문 유지/제거
     stylePolicy: 'balanced',           // 원본 서식 처리: source|balanced|app
     pageMargins:  { top: 10, bottom: 10, left: 20, right: 20, header: 10, footer: 10 },  // 단위: mm
@@ -2175,6 +2176,7 @@ function initOptions() {
         { id: 'link-style', key: 'linkStyle', store: 'tohwpx_linkStyle', allowed: ['blue', 'plain', 'url'] },
         { id: 'image-max-width', key: 'imageMaxWidth', store: 'tohwpx_imageMaxWidth', allowed: ['50', '75', '100'], parse: v => parseInt(v, 10) },
         { id: 'image-align', key: 'imageAlign', store: 'tohwpx_imageAlign', allowed: ['left', 'center', 'right'] },
+        { id: 'page-number', key: 'pageNumber', store: 'tohwpx_pageNumber', allowed: ['none', 'center', 'right'] },
         { id: 'title-body-policy', key: 'titleBodyPolicy', store: 'tohwpx_titleBodyPolicy', allowed: ['remove', 'keep'] },
     ];
     detailSelects.forEach(cfg => {
@@ -3521,6 +3523,7 @@ function collectWorkspaceOptions() {
         linkStyle: state.linkStyle,
         imageMaxWidth: state.imageMaxWidth,
         imageAlign: state.imageAlign,
+        pageNumber: state.pageNumber,
         titleBodyPolicy: state.titleBodyPolicy,
         stylePolicy: state.stylePolicy,
         pageMargins: { ...state.pageMargins },
@@ -3547,6 +3550,7 @@ function applyWorkspaceOptions(options = {}) {
     setSelect('link-style', options.linkStyle);
     setSelect('image-max-width', options.imageMaxWidth);
     setSelect('image-align', options.imageAlign);
+    setSelect('page-number', options.pageNumber);
     setSelect('title-body-policy', options.titleBodyPolicy);
 
     if (['portrait', 'landscape'].includes(options.orientation)) {
@@ -4626,6 +4630,7 @@ function effectiveBuildOptionsForFile(file) {
             linkStyle: state.linkStyle,
             imageMaxWidth: state.imageMaxWidth,
             imageAlign: state.imageAlign,
+            pageNumber: state.pageNumber,
             ...docxFidelityOptions,
         };
     }
@@ -4638,6 +4643,7 @@ function effectiveBuildOptionsForFile(file) {
             linkStyle: state.linkStyle,
             imageMaxWidth: state.imageMaxWidth,
             imageAlign: state.imageAlign,
+            pageNumber: state.pageNumber,
             ...docxFidelityOptions,
         };
     }
@@ -4650,6 +4656,7 @@ function effectiveBuildOptionsForFile(file) {
         tableStyle: 'standard',
         linkStyle: 'blue',
         imageMaxWidth: 100,
+        pageNumber: state.pageNumber,
         ...docxFidelityOptions,
     };
 }
@@ -5568,6 +5575,7 @@ function resetConverterState() {
     state.linkStyle = 'blue';
     state.imageMaxWidth = 100;
     state.imageAlign = 'center';
+    state.pageNumber = 'none';
     state.titleBodyPolicy = 'remove';
     state.stylePolicy = 'balanced';
     state.pageMargins = { top: 10, bottom: 10, left: 20, right: 20, header: 10, footer: 10 };
@@ -5578,7 +5586,7 @@ function resetConverterState() {
         'tohwpx_orientation', 'tohwpx_lineSpacing', 'tohwpx_showHorizontalRules',
         'tohwpx_paragraphSpacing', 'tohwpx_headingStyle', 'tohwpx_tableStyle',
         'tohwpx_linkStyle', 'tohwpx_imageMaxWidth', 'tohwpx_imageAlign', 'tohwpx_titleBodyPolicy',
-        'tohwpx_stylePolicy'
+        'tohwpx_stylePolicy', 'tohwpx_pageNumber'
     ]) {
         localStorage.removeItem(key);
     }
@@ -5594,6 +5602,7 @@ function resetConverterState() {
     const linkStyle = document.getElementById('link-style');
     const imageMaxWidth = document.getElementById('image-max-width');
     const imageAlign = document.getElementById('image-align');
+    const pageNumber = document.getElementById('page-number');
     const titleBodyPolicy = document.getElementById('title-body-policy');
     const autoDownload = document.getElementById('auto-download');
     const plainRadio = document.querySelector('input[name="doc-type"][value="plain"]');
@@ -5610,6 +5619,7 @@ function resetConverterState() {
     if (linkStyle) linkStyle.value = 'blue';
     if (imageMaxWidth) imageMaxWidth.value = '100';
     if (imageAlign) imageAlign.value = 'center';
+    if (pageNumber) pageNumber.value = 'none';
     if (titleBodyPolicy) titleBodyPolicy.value = 'remove';
     if (autoDownload) autoDownload.checked = true;
     syncAutoDownloadUi();

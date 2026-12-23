@@ -141,6 +141,13 @@ function readCharProperties(headerDoc) {
     return map;
 }
 
+/** 각주·머리말·꼬리말 안의 문단들을 평문으로 읽는다. */
+function readNoteText(noteEl) {
+    return childElements(childElements(noteEl, 'subList')[0], 'p')
+        .map(p => childElements(p, 'run').flatMap(run => childElements(run, 't')).map(readTextNode).join(''))
+        .join('\n').trim();
+}
+
 /** 문단 안의 run들을 {text, bold, ...} 배열로 되돌린다. 하이퍼링크 구간도 복원한다. */
 function readRuns(paraEl, charMap, boldFaceIds) {
     const runs = [];
@@ -174,9 +181,8 @@ function readRuns(paraEl, charMap, boldFaceIds) {
         const charId = String(child.getAttribute('charPrIDRef') ?? '0');
         const fmt = charMap.get(charId) || {};
         let text = '';
-        for (const t of childElements(child, 't')) text += readTextNode(t);
-
-        if (text) {
+        const flushText = () => {
+            if (!text) return;
             const run = { text };
             if (fmt.bold || (fmt.fontFace && boldFaceIds.has(String(fmt.fontFace)))) run.bold = true;
             if (fmt.italic) run.italic = true;
@@ -185,7 +191,19 @@ function readRuns(paraEl, charMap, boldFaceIds) {
             if (fmt.color) run.color = fmt.color;
             if (activeHref) run.href = activeHref;
             runs.push(run);
+            text = '';
+        };
+        // 한 run 안에 글자와 각주가 섞일 수 있으므로 순서대로 읽는다.
+        for (const part of childElements(child)) {
+            if (localName(part) === 't') text += readTextNode(part);
+            else if (localName(part) === 'ctrl') {
+                for (const note of childElements(part, 'footNote')) {
+                    flushText();
+                    runs.push({ text: '', footnote: readNoteText(note) });
+                }
+            }
         }
+        flushText();
 
         if (descendants(child, 'fieldEnd').length) activeHref = null;
     }
@@ -356,7 +374,7 @@ function readImage(picEl) {
         binName: img.getAttribute('binaryItemIDRef') || null,
         widthHwp: Number(sz?.getAttribute('width')) || null,
         heightHwp: Number(sz?.getAttribute('height')) || null,
-        alt: img.getAttribute('alt') || '',
+        alt: (childElements(picEl, 'shapeComment')[0]?.textContent || '').trim(),
     };
 }
 
@@ -390,8 +408,12 @@ export async function hwpxToIr(input, options = {}) {
     // 굵게를 별도 Bold 폰트 face로 표현하는 경로 — face id 1이 그 자리다.
     const boldFaceIds = new Set(['1']);
 
+    // 제목은 문서 정보(content.hpf)에 있다. 미리보기 텍스트에는 본문도 들어가므로 첫 줄만 쓴다.
+    const packageFile = zip.file('Contents/content.hpf');
+    const packageDoc = packageFile ? parseXml(await packageFile.async('string')) : null;
     const previewFile = zip.file('Preview/PrvText.txt');
-    const title = previewFile ? (await previewFile.async('string')).trim() : '';
+    const title = (packageDoc && descendants(packageDoc, 'title')[0]?.textContent.trim())
+        || (previewFile ? (await previewFile.async('string')).trim().split(/\r?\n/)[0] : '');
 
     const secEl = descendants(sectionDoc, 'sec')[0] || sectionDoc.documentElement;
     const blocks = [];
@@ -426,7 +448,7 @@ export async function hwpxToIr(input, options = {}) {
         stats.links += runs.filter(r => r.href).length;
         stats.lineBreaks += (text.match(/\n/g) || []).length;
 
-        if (!text.trim()) {
+        if (!text.trim() && !runs.some(r => r.footnote)) {
             blocks.push({ type: 'blank' });
             continue;
         }
@@ -462,8 +484,16 @@ export async function hwpxToIr(input, options = {}) {
         }
     }
 
+    // 머리말·꼬리말은 구역 문단 안의 컨트롤이다. 첫 번째 것만 문서 전체 값으로 쓴다.
+    const furniture = {};
+    for (const area of ['header', 'footer']) {
+        const el = descendants(sectionDoc, area)[0];
+        const text = el ? readNoteText(el) : '';
+        if (text) furniture[area] = text;
+    }
+
     return {
-        ir: { title, doc_type: 'plain', blocks },
+        ir: { title, doc_type: 'plain', ...furniture, blocks },
         stats,
     };
 }

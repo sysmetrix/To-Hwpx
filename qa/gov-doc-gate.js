@@ -31,9 +31,9 @@ const path = require('node:path');
 
 const ROOT = path.resolve(__dirname, '..');
 
-/** 규정이 정한 한 단계 = 2타. 12pt 기준 2400 HWPUNIT. */
+/** 규정이 정한 한 단계 = 2타 = 한글 1자. 12pt 기준 1200 HWPUNIT. */
 const PT = 12;
-const STEP = PT * 100 * 2;
+const STEP = PT * 100;
 
 const failures = [];
 function check(ok, label, detail = '') {
@@ -46,13 +46,13 @@ function govParaGeometry(headerXml) {
     const out = [];
     for (const m of headerXml.matchAll(/공문서 항목 (\d+)\|(\S+) [^>]*-->\s*\n\s*<hh:paraPr id="(\d+)"/g)) {
         const seg = headerXml.slice(headerXml.indexOf(`id="${m[3]}"`));
-        const left = Number(/<hh:left value="(\d+)"/.exec(seg)[1]);
-        const intent = Number(/<hh:intent value="(-?\d+)"/.exec(seg)[1]);
+        const left = Number(/<hc:left value="(\d+)"/.exec(seg)[1]);
+        const intent = Number(/<hc:intent value="(-?\d+)"/.exec(seg)[1]);
         out.push({
             level: Number(m[1]),
             marker: m[2],
             paraId: m[3],
-            markerPos: left + intent,   // 첫 줄(기호)이 놓이는 위치
+            markerPos: left,            // 한글에서 내어쓰기 문단의 left는 첫 줄(기호) 위치다
             hanging: -intent,           // 둘째 줄이 기호보다 오른쪽으로 밀리는 폭
         });
     }
@@ -125,11 +125,11 @@ function govParaGeometry(headerXml) {
             ? wrongPos.map(g => `${g.marker} ${g.markerPos}≠${STEP * g.level}`).join(', ')
             : geo.map(g => g.markerPos).join(', '));
 
-    // ⑤ 내어쓰기 — 기호 폭 + 1타. 한글·원문자는 한 칸, 영숫자·괄호는 반 칸으로 센다.
+    // ⑤ 내어쓰기 — 기호 폭 + 1타. 한글·원문자 1자, 숫자 0.5자, 마침표·괄호 0.3자로 센다.
     const expectHanging = (marker) => {
         let w = 0;
-        for (const ch of marker) w += /[가-힣①-⑳㉮-㉿]/.test(ch) ? 1 : 0.5;
-        return Math.round((w + 1) * PT * 100);
+        for (const ch of marker) w += /[가-힣①-⑳㉮-㉿]/.test(ch) ? 1 : /[.()]/.test(ch) ? 0.3 : 0.5;
+        return Math.round((w + 0.5) * PT * 100);
     };
     const wrongHang = geo.filter(g => g.hanging !== expectHanging(g.marker));
     check(wrongHang.length === 0, '⑤ 내어쓰기 = 기호 폭 + 1타',

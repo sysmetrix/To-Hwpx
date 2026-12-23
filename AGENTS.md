@@ -25,7 +25,7 @@
 
 세 가지만 외우면 대부분 막는다:
 
-1. **네임스페이스**: 테두리·borderFill·charPr·paraPr·fontfaces = `hh:`(head). **채우기**(fillBrush/winBrush/gradation/imgBrush)·그림(`hc:img`)·공통 좌표(`hc:pt0`) = `hc:`(core). `hc:`를 쓰면 그 **루트(header·section0)에 `xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core"` 선언 필수.** (`alpha="0"`이 불투명=정상값.)
+1. **네임스페이스**: 테두리·borderFill·charPr·paraPr·fontfaces = `hh:`(head). **채우기**(fillBrush/winBrush/gradation/imgBrush)·그림(`hc:img`)·공통 좌표(`hc:pt0`)·**문단 여백 값**(`hh:margin` 안의 `hc:intent/left/right/prev/next`) = `hc:`(core). `hc:`를 쓰면 그 **루트(header·section0)에 `xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core"` 선언 필수.** (`alpha="0"`이 불투명=정상값.)
 2. **글꼴 이름 = 한컴이 매칭하는 패밀리명**: 폰트 select의 `value`가 HWPX 글꼴면 이름으로 기록된다. 가변폰트의 무게까지 붙은 풀네임(예: `Pretendard GOV Variable Medium`)은 매칭 실패한다. Pretendard GOV는 UI에 `Pretendard GOV Variable` 하나만 노출하되, 변환 직전 `queryLocalFonts()`의 정확한 family/fullName/PostScript 이름으로 실제 등록명을 판별한다. Variable 설치 PC는 주 이름 `Pretendard GOV Variable`, GOV 설치 PC는 주 이름 `Pretendard GOV`를 기록하고 반대 이름을 `<hh:substFont .../>`로 `hh:typeInfo`보다 먼저 둔다. 감지 불가 시 배포 TTF 내부 이름인 Variable을 기본값으로 쓴다. 대체 글꼴만으로 렌더링하면 글꼴은 적용돼도 한컴 글꼴란이 빈칸이 될 수 있다. (v4.4.10, v4.5.10~11에서 확인.)
 3. **그림**: `hc:img@binaryItemIDRef`(문자열 id)는 header가 아니라 **`content.hpf`의 `opf:item id`** 와 매칭. `hp:pic` 구조는 hwpxlib `testFile/reader_writer/SimplePicture.hwpx`를 정답으로 대조.
 4. **하이퍼링크**: `hp:fieldBegin type="HYPERLINK"` → 표시 문자열 run → 같은 `id/fieldid`의 `hp:fieldEnd` 순서를 유지한다. URL은 `hp:parameters`의 `Command`와 `Path`에 기록하며 `http:`, `https:`, `mailto:`만 활성화한다. 링크 XML은 hwpxlib와 실제 한컴 생성 HWPX를 대조한다.
@@ -38,7 +38,7 @@
 - **자동은 well‑formed/구조만 본다. 렌더링은 못 본다.** 비주얼(색·음영·그림·표지)은 **반드시 한컴에서 눈으로** 확인 → 사용자에게 "캐시 비우고 `📋 vX.Y.Z` 버전 확인 후 보이나요?"로 요청.
 - 회귀 입력·체크리스트: [qa/fixtures/README.md](qa/fixtures/README.md), [qa/release-qa.md](qa/release-qa.md).
 - 포맷 파서·HWPX 생성·포맷 안내 문구를 새로 작업할 때는 먼저 [format_conversion_playbook.md](hwpx-public-doc/references/format_conversion_playbook.md)의 해당 포맷 섹션을 읽고, 보존/손실 안내와 테스트를 함께 갱신한다.
-- 일반 데이터 표와 코드 블록 표는 다음 본문과 붙지 않도록 `hp:outMargin@bottom="${mmToHwp(3)}"`(실제 XML 값 850, 약 3mm)를 유지한다. 인용구는 표가 아니라 `paraPr id=19`의 `hh:next=850`으로 같은 아래 간격을 적용한다. Markdown/HTML 구분선(`hr`)은 가로 구분선 옵션이 숨김이면 `paraPr id=9` 빈 줄, 표시이면 `buildHrPara()`의 구분선 표로 출력한다. 표지처럼 다른 레이아웃 개체에는 표 여백 값을 일괄 적용하지 않는다.
+- 일반 데이터 표와 코드 블록 표는 다음 본문과 붙지 않도록 `hp:outMargin@bottom="${mmToHwp(3)}"`(실제 XML 값 850, 약 3mm)를 유지한다. 인용구는 표가 아니라 `paraPr id=19`의 `hc:next=850`으로 같은 아래 간격을 적용한다. Markdown/HTML 구분선(`hr`)은 가로 구분선 옵션이 숨김이면 `paraPr id=9` 빈 줄, 표시이면 `buildHrPara()`의 구분선 표로 출력한다. 표지처럼 다른 레이아웃 개체에는 표 여백 값을 일괄 적용하지 않는다.
 
 ### 포맷 분리와 공통 IR 계약
 

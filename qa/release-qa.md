@@ -286,8 +286,8 @@ v4.12.1 출시 승인 판정:
 - `charPrIDRef`, `paraPrIDRef`, `borderFillIDRef` 참조 무결성 확인
 - `hc:img@binaryItemIDRef`가 `content.hpf` item, `BinData`, package manifest와 연결되는지 확인
 - `hp:fieldBegin type="HYPERLINK"`와 `hp:fieldEnd`의 `id/fieldid` 쌍, 안전한 `Path` 프로토콜, URL XML escape 확인
-- 일반 데이터 표가 `pageBreak="TABLE"`, `repeatHeader="1"`, `treatAsChar="0"`, `hp:outMargin@bottom="850"`이고 첫 행 셀이 `header="1"`인지 확인
-- 코드 블록 표의 `hp:outMargin@bottom="850"`, 인용구 `paraPr id=19`의 `hh:next value="850"` 및 코드 글자 모양이 사용자가 선택한 글꼴 id를 참조하는지 확인
+- 일반 데이터 표가 `pageBreak="CELL"`, `repeatHeader="1"`, `treatAsChar="0"`, `hp:outMargin@bottom="850"`이고 첫 행 셀이 `header="1"`인지 확인
+- 코드 블록 표의 `hp:outMargin@bottom="850"`, 인용구 `paraPr id=19`의 `hc:next value="850"` 및 코드 글자 모양이 사용자가 선택한 글꼴 id를 참조하는지 확인
 - 가로 구분선 옵션 기본값이 숨김이고, 숨김일 때 `hr`이 `paraPrIDRef="9"` 빈 줄로 대체되는지 확인
 - 다운로드 링크의 파일명과 `type="application/hwp+zip"` 확인
 
@@ -457,7 +457,7 @@ v4.12.1 출시 승인 판정:
 ## 16. v4.5.13 인용구·코드문 간격과 코드 글꼴
 
 - [x] 코드 블록 표 `hp:outMargin@bottom="850"`(약 3mm) 자동 검사
-- [x] 인용구 `paraPr id=19`의 `hh:next value="850"` 자동 검사
+- [x] 인용구 `paraPr id=19`의 `hc:next value="850"` 자동 검사
 - [x] 코드 글자 모양 `charPr id=6`이 선택한 문서 글꼴 id=0을 참조하고 `D2Coding` 고정 fontface가 없는지 자동 검사
 - [x] `npm run test:golden` PASS
 - [x] `node qa/gate.js qa/fixtures/md_hwpx_test.md` PASS

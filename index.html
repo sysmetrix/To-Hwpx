@@ -188,7 +188,7 @@
                     </li>
                     <li>
                         <!-- [주의] id="open-changelog"는 app.js에서 관리자 모드일 때 업데이트 내역 모달을 여는 연결값 -->
-                        <button class="util-changelog-btn" id="open-changelog" aria-label="버전 정보">📋 v4.22.0</button>
+                        <button class="util-changelog-btn" id="open-changelog" aria-label="버전 정보">📋 v4.22.1</button>
                     </li>
                 </ul>
             </nav>
@@ -769,6 +769,19 @@
                                         </select>
                                     </div>
                                     <div class="detail-field">
+                                        <span class="detail-field-label">쪽 번호<span class="detail-hint">종이 아래쪽 - 1 -</span></span>
+                                        <div class="seg-control seg-control--sm" role="group" aria-label="쪽 번호">
+                                            <button type="button" class="seg-btn is-active" data-seg-for="page-number" data-seg-value="none" title="쪽 번호 넣지 않음">없음</button>
+                                            <button type="button" class="seg-btn" data-seg-for="page-number" data-seg-value="center" title="아래 가운데">가운데</button>
+                                            <button type="button" class="seg-btn" data-seg-for="page-number" data-seg-value="right" title="아래 오른쪽">오른쪽</button>
+                                        </div>
+                                        <select id="page-number" name="page-number" class="sr-only" aria-hidden="true" tabindex="-1">
+                                            <option value="none" selected>없음</option>
+                                            <option value="center">아래 가운데</option>
+                                            <option value="right">아래 오른쪽</option>
+                                        </select>
+                                    </div>
+                                    <div class="detail-field">
                                         <span class="detail-field-label">첫 제목 본문 처리<span class="detail-hint">제거 = 중복 제목 방지</span></span>
                                         <div class="seg-control seg-control--sm" role="group" aria-label="첫 제목 본문 처리">
                                             <button type="button" class="seg-btn is-active" data-seg-for="title-body-policy" data-seg-value="remove" title="본문 첫 제목 제거">제거</button>
@@ -1286,7 +1299,7 @@
                 <p>여러 문서를 브라우저 안에서 한글(HWPX)로 변환합니다.</p>
             </div>
             <nav class="footer-nav" aria-label="하단 메뉴">
-                <a href="https://sysmetrix.github.io/To-Hwpx/legacy/v4.21.7/" target="_blank" rel="noopener">이전 버전 v4.21.7</a>
+                <a href="https://sysmetrix.github.io/To-Hwpx/legacy/v4.22.0/" target="_blank" rel="noopener">이전 버전 v4.22.0</a>
                 <!-- 헤더를 단순화하고 필요 시 찾는 지원·설치 정보는 하단에서 제공한다. -->
                 <button type="button" id="open-env-guide">지원 환경·설치</button>
                 <a href="https://md-to-hwpx.vercel.app/" target="_blank" rel="noopener">MD→HWPX</a>
