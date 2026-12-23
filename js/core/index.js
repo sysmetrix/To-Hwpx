@@ -18,6 +18,7 @@
 
 import { createRequire } from 'node:module';
 import { configureRuntime } from './runtime.js';
+import { parseXml } from './xml-lite.js';
 import { buildHwpx, validateHwpx } from '../hwpx.js';
 
 const require = createRequire(import.meta.url);
@@ -26,29 +27,12 @@ let _configured = false;
 
 /**
  * Node 호스트 기능을 렌더러에 주입한다(중복 호출 안전).
- * XML well-formed 검사는 파서가 있을 때만 켠다 — 없으면 그 검사를 건너뛰고,
- * 없다는 이유로 "통과"라고 말하지 않는다.
+ * ZIP은 vendor 파일, XML은 xml-lite.js를 쓰므로 설치할 패키지가 없다.
  */
 export function ensureNodeRuntime() {
     if (_configured) return;
-    const JSZip = require('jszip');
-
-    let parseXml = null;
-    try {
-        // 선택 의존성. 있으면 XML well-formed 검사까지 Node에서 수행한다.
-        const { DOMParser } = require('@xmldom/xmldom');
-        parseXml = (xml) => {
-            const errors = [];
-            const doc = new DOMParser({
-                onError: (level, msg) => { if (level === 'error' || level === 'fatalError') errors.push(msg); },
-            }).parseFromString(xml, 'text/xml');
-            if (errors.length) throw new Error(errors[0]);
-            return doc;
-        };
-    } catch {
-        parseXml = null;   // 검사를 건너뛴다(통과로 처리하지 않는다)
-    }
-
+    // 웹앱과 같은 vendor 파일을 쓴다. npm 설치 없이 저장소나 스킬 폴더만으로 돌아간다.
+    const JSZip = require('../vendor/jszip-3.10.1.min.js');
     configureRuntime({ JSZip, outputType: 'uint8array', parseXml });
     _configured = true;
 }
@@ -98,4 +82,4 @@ export async function verifyHwpx(bytes, expectedMarginsMm = null) {
     return await validateHwpx(bytes, expectedMarginsMm);
 }
 
-export { buildHwpx, validateHwpx, configureRuntime };
+export { buildHwpx, validateHwpx, configureRuntime, parseXml };

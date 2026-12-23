@@ -29,7 +29,8 @@ if (typeof globalThis.marked === 'undefined') {
     globalThis.marked = require('../vendor/marked-18.0.11.min.js');
 }
 
-const { irToHwpx, ensureNodeRuntime } = await import('./index.js');
+const { irToHwpx, ensureNodeRuntime, verifyHwpx, parseXml } = await import('./index.js');
+const { prepareIr, readInputFile, writeOutput, LIMITS } = await import('./prepare-ir.js');
 const { parseMd, parseCsv, parseJson, parseTxt } = await import('../parsers.js');
 const { hwpxToIr, coalesceBlocks } = await import('./hwpx-to-ir.js');
 const { parsePdf } = await import('../pdf-parser.js');
@@ -91,6 +92,8 @@ const HELP = `tohwpx ${VERSION} — 문서를 HWPX(한글)로 변환합니다
                           (직접 적은 옵션이 있으면 그 값이 우선)
       --check              합친 칸·제목 없는 표처럼 읽기 어려운 구조를 알려 줍니다
       --json-ir            입력 .json을 IR로 그대로 사용
+  -f, --force              이미 있는 결과 파일을 덮어씁니다 (기본: 거절)
+      --verify             .hwpx 파일의 구조를 검사합니다 (변환하지 않음)
   -q, --quiet              진행 출력을 줄입니다
   -h, --help               이 도움말
   -v, --version            버전
@@ -129,7 +132,7 @@ function parseArgs(argv) {
         title: null, docType: 'plain', showHorizontalRules: false, pageNumber: 'none',
         jsonIr: false, quiet: false, help: false, version: false,
         to: null, diff: null, changedOnly: false,
-        summary: null, keywords: null, template: null, check: false, fields: false, fill: null,
+        summary: null, keywords: null, template: null, check: false, fields: false, fill: null, verify: false, force: false,
         marginsMm: null, tableHeaderBg: null, given: new Set(),
     };
     for (let i = 0; i < argv.length; i++) {
@@ -154,6 +157,8 @@ function parseArgs(argv) {
             case '--keywords': opts.keywords = next(); break;
             case '--template': opts.template = next(); break;
             case '--check': opts.check = true; break;
+            case '--verify': opts.verify = true; break;
+            case '-f': case '--force': opts.force = true; break;
             case '--fields': opts.fields = true; break;
             case '--fill': opts.fill = next(); break;
             case '--hr': opts.showHorizontalRules = true; break;
@@ -219,15 +224,11 @@ async function fileToIr(file, o) {
     // PDF는 레이아웃 형식이라 구조를 추론한다. 엔진이 크므로 여기서만 쓴다.
     const asyncParser = ASYNC_PARSERS[ext];
     if (asyncParser) {
-        return await asyncParser(new Uint8Array(fs.readFileSync(file)), o.docType);
+        return await asyncParser(new Uint8Array(readInputFile(file)), o.docType);
     }
 
     if (o.jsonIr && ext === '.json') {
-        const ir = JSON.parse(fs.readFileSync(file, 'utf8'));
-        if (!ir || !Array.isArray(ir.blocks)) {
-            throw new Error('IR JSON에 blocks 배열이 없습니다.');
-        }
-        return ir;
+        return JSON.parse(readInputFile(file, LIMITS.textBytes * 2).toString('utf8').replace(/^\uFEFF/, ''));
     }
 
     const parser = PARSERS[ext];
@@ -241,7 +242,7 @@ async function fileToIr(file, o) {
     }
 
     // BOM을 남기면 첫 제목이 깨진다.
-    const text = fs.readFileSync(file, 'utf8').replace(/^﻿/, '');
+    const text = readInputFile(file, LIMITS.textBytes).toString('utf8').replace(/^﻿/, '');
     return parser(text, o.docType);
 }
 
@@ -253,26 +254,18 @@ async function fileToIr(file, o) {
  */
 async function hwpxToText(input, o) {
     ensureNodeRuntime();
-    let parseXml;
-    try {
-        const { DOMParser } = require('@xmldom/xmldom');
-        parseXml = (xml) => new DOMParser().parseFromString(xml, 'text/xml');
-    } catch {
-        throw new Error('XML 파서가 없습니다. `npm i -D @xmldom/xmldom`을 실행하세요.');
-    }
-
-    const { ir, stats } = await hwpxToIr(fs.readFileSync(input), { parseXml });
+    const { ir, stats, notices } = await hwpxToIr(readInputFile(input), { parseXml });
     ir.blocks = coalesceBlocks(ir.blocks);
     if (o.title) ir.title = o.title;
 
     // 제목 문단은 이미 blocks 안에 있다. 앞에 title을 또 붙이면 두 번 나온다.
     const text = TEXT_EXPORTERS[o.to].serialize(ir, { includeTitle: false });
-    return { text, stats };
+    return { text, stats, notices };
 }
 
 /** 양식에서 읽은 모양을 옵션에 채운다. 명령줄에 직접 적은 값이 우선이다. */
 async function applyTemplate(o, log) {
-    const style = await readTemplateStyle(fs.readFileSync(o.template));
+    const style = await readTemplateStyle(readInputFile(o.template));
     const map = { fontName: style.fontName, fontSize: style.fontSize, paperSize: style.paperSize,
         orientation: style.orientation, lineSpacingPercent: style.lineSpacing };
     for (const [key, value] of Object.entries(map)) if (value != null && !o.given.has(key)) o[key] = value;
@@ -285,7 +278,7 @@ async function applyTemplate(o, log) {
 
 /** 누름틀 목록 보기·채우기. */
 async function runFields(o, log) {
-    const bytes = fs.readFileSync(o.inputs[0]);
+    const bytes = readInputFile(o.inputs[0]);
     if (o.fields) {
         const fields = await listFields(bytes);
         if (!fields.length) { console.log('누름틀이 없습니다.'); return 0; }
@@ -300,8 +293,7 @@ async function runFields(o, log) {
     const result = await fillFields(bytes, values);
     if (!result.filled.length && result.skipped.length) throw new Error(`표나 여러 문단이 들어 있어 채울 수 없는 누름틀입니다: ${result.skipped.join(', ')}`);
     if (!result.filled.length) throw new Error(`채운 누름틀이 없습니다. 양식의 이름: ${result.empty.join(', ') || '(없음)'}`);
-    fs.mkdirSync(path.dirname(path.resolve(o.out)), { recursive: true });
-    fs.writeFileSync(o.out, result.bytes);
+    writeOutput(o.out, result.bytes, o.force);
     log(`✓ ${o.out} — ${result.filled.length}개 채움: ${result.filled.join(', ')}`);
     if (result.empty.length) console.error(`  ! 값을 주지 않은 누름틀: ${result.empty.join(', ')}`);
     if (result.missing.length) console.error(`  ! 양식에 없는 이름: ${result.missing.join(', ')}`);
@@ -315,6 +307,25 @@ function outputPathFor(input, o) {
     const base = path.basename(input, path.extname(input)) + ext;
     const dir = o.outDir ? path.resolve(o.outDir) : path.dirname(path.resolve(input));
     return path.join(dir, base);
+}
+
+function printNotices(notices) {
+    for (const notice of notices || []) console.error(`  ! ${notice.message}${notice.count > 1 ? ` (${notice.count}건)` : ''}`);
+}
+
+/** 만들어진 HWPX의 구조를 검사한다. 하나라도 문제가 있으면 1. */
+async function runVerify(files) {
+    let bad = 0;
+    for (const file of files) {
+        try {
+            const { pass, issues, metrics: m = {} } = await verifyHwpx(readInputFile(file));
+            console.log(`${pass ? '통과' : '문제'}  ${file} — 문단 ${m.paragraphs ?? 0} · 표 ${m.tables ?? 0}`);
+            for (const issue of issues) console.log(`    - ${issue}`);
+            if (!pass) bad++;
+        } catch (error) { console.error(`✗ ${file}: ${error.message}`); bad++; }
+    }
+    console.log('구조 검사는 한글에서 보이는 모양까지 보증하지 않습니다.');
+    return bad ? 1 : 0;
 }
 
 async function main() {
@@ -340,6 +351,7 @@ async function main() {
     let failed = 0;
 
     ensureNodeRuntime();
+    if (o.verify) process.exit(await runVerify(o.inputs));
     if (o.fields || o.fill) process.exit(await runFields(o, log));
     if (o.template) await applyTemplate(o, log);
 
@@ -366,6 +378,8 @@ async function main() {
         const rel = path.relative(process.cwd(), input) || input;
         try {
             if (!fs.existsSync(input)) throw new Error('파일이 없습니다.');
+            const planned = outputPathFor(input, o);
+            if (!o.force && fs.existsSync(planned)) throw new Error(`이미 있는 파일이라 변환하지 않았습니다: ${planned} (덮어쓰려면 --force)`);
 
             // ── 신구조문대비표: 현행 vs 개정안 ──
             if (o.diff) {
@@ -382,8 +396,7 @@ async function main() {
                     options: { showHorizontalRules: o.showHorizontalRules },
                 });
                 const outPath = outputPathFor(input, o);
-                fs.mkdirSync(path.dirname(outPath), { recursive: true });
-                fs.writeFileSync(outPath, bytes);
+                writeOutput(outPath, bytes, o.force);
                 const outRel = path.relative(process.cwd(), outPath) || outPath;
                 log(`✓ ${path.relative(process.cwd(), o.diff)} ↔ ${rel} → ${outRel}`);
                 log(`  유지 ${report.same} · 개정 ${report.changed} · 신설 ${report.added} · 삭제 ${report.removed}`);
@@ -404,20 +417,22 @@ async function main() {
                     throw new Error(`--to는 .hwpx 입력에만 씁니다: ${path.extname(input) || '(확장자 없음)'}`);
                 }
                 const outPath = outputPathFor(input, o);
-                const { text, stats } = await hwpxToText(input, o);
-                fs.mkdirSync(path.dirname(outPath), { recursive: true });
-                fs.writeFileSync(outPath, text, 'utf8');
+                const { text, stats, notices } = await hwpxToText(input, o);
+                writeOutput(outPath, text, o.force);
                 const outRel = path.relative(process.cwd(), outPath) || outPath;
                 log(`✓ ${rel} → ${outRel}`);
                 log(`  ${Buffer.byteLength(text).toLocaleString()}B · 문단 ${stats.paragraphs} · 표 ${stats.tables} · 링크 ${stats.links} · 그림 ${stats.images}`);
                 if (stats.images > 0) {
                     log(`  ! 그림 ${stats.images}개는 파일명만 참조합니다(바이트는 내보내지 않음).`);
                 }
+                printNotices(notices);
                 continue;
             }
 
-            const ir = await fileToIr(input, o);
-            if (o.title) ir.title = o.title;
+            const ir = await prepareIr(await fileToIr(input, o), {
+                baseDir: path.dirname(path.resolve(input)), title: o.title || '',
+                fallbackTitle: path.basename(input, path.extname(input)),
+            });
             if (o.summary) ir.summary = o.summary;
             if (o.keywords) ir.keywords = o.keywords;
             applyTableHeaderBg(ir, o.tableHeaderBg);
@@ -433,8 +448,7 @@ async function main() {
             });
 
             const outPath = outputPathFor(input, o);
-            fs.mkdirSync(path.dirname(outPath), { recursive: true });
-            fs.writeFileSync(outPath, bytes);
+            writeOutput(outPath, bytes, o.force);
 
             const m = validation.metrics || {};
             const outRel = path.relative(process.cwd(), outPath) || outPath;
@@ -442,9 +456,7 @@ async function main() {
             log(`  ${bytes.length.toLocaleString()}B · 문단 ${m.paragraphs ?? '?'} · 표 ${m.tables ?? 0}`);
 
             // 빠지거나 바뀐 내용은 -q에서도 보이도록 표준 오류로 알린다(실패는 아니다).
-            for (const notice of ir.notices || []) {
-                console.error(`  ! ${notice.message}${notice.count > 1 ? ` (${notice.count}건)` : ''}`);
-            }
+            printNotices(ir.notices);
 
             if (o.check) {
                 const advice = checkDocument(ir);

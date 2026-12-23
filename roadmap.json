@@ -12,25 +12,34 @@
     {
       "id": "phase-14",
       "name": "스킬·MCP 정리",
-      "status": "planned",
-      "versions": [],
-      "prs": [],
+      "status": "done",
+      "versions": [
+        "4.22.5"
+      ],
+      "prs": [
+        183
+      ],
       "goal": "에이전트가 쓰는 경로도 웹앱과 같은 엔진·같은 정직함을 갖게 한다.",
       "items": [
         {
           "title": "Python 스킬을 JS 코어 호출로 통합",
-          "status": "planned",
-          "note": "자체 생성기는 목록·그림을 망가뜨리고도 통과를 냈다."
+          "status": "done",
+          "note": "Python 생성기를 지우고 같은 엔진을 부른다. 묶음은 node_modules 없는 폴더에서 검사한다."
         },
         {
           "title": "CLI·MCP 안전장치",
-          "status": "planned",
-          "note": "덮어쓰기 거절, 의존성 없이 실행, 누락 경고."
+          "status": "done",
+          "note": "덮어쓰기 거절, 설치 없이 실행, 그림 누락 알림, IR 오류 위치 안내."
         },
         {
           "title": "MCP 최신 규격 대응",
-          "status": "planned",
-          "note": "2026-07-28 규격과 기존 규격 동시 지원."
+          "status": "done",
+          "note": "2026-07-28 규격과 이전 규격을 함께 지원. 실제 에이전트 앱에서의 확인은 남아 있다."
+        },
+        {
+          "title": "플러그인 묶음",
+          "status": "done",
+          "note": "npm run build:plugin으로 만든다. 마켓플레이스 게시는 하지 않았다."
         }
       ]
     },
@@ -549,6 +558,12 @@
     }
   ],
   "gates": [
+    {
+      "script": "test:agents",
+      "label": "에이전트 경로",
+      "since": "4.22.5",
+      "checks": "묶음 단독 실행 · 그림 누락 알림 · 덮어쓰기 거절 · MCP 신·구 규격 · 누름틀 채우기"
+    },
     {
       "script": "test:official",
       "label": "공문서 도구",

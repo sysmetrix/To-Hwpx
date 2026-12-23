@@ -3147,7 +3147,7 @@ function decodeDataImageUrl(src) {
     return { bytes, mimeType };
 }
 
-function sniffRasterImage(bytes, declaredMime = '') {
+export function sniffRasterImage(bytes, declaredMime = '') {
     const b = bytes || new Uint8Array();
     if (b.length >= 24 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4E && b[3] === 0x47) {
         const view = new DataView(b.buffer, b.byteOffset, b.byteLength);
@@ -3186,7 +3186,7 @@ function sniffRasterImage(bytes, declaredMime = '') {
     throw new Error(`지원하지 않는 이미지 형식입니다${declaredMime ? ` (${declaredMime})` : ''}.`);
 }
 
-function imageSizeHwp(meta) {
+export function imageSizeHwp(meta) {
     const pxToHwp = 75; // 96dpi 기준: 7200 HWPUNIT / 96px
     const width = Math.max(1, Number(meta.width) || 0);
     const height = Math.max(1, Number(meta.height) || 0);
@@ -3280,7 +3280,11 @@ async function fetchMarkdownImage(src) {
     }
 }
 
-async function resolveMarkdownAssets(ir, sourceFormat = 'md') {
+/**
+ * 그림 주소를 실제 그림으로 바꾼다. 실패하면 설명 글과 assetWarnings를 남긴다.
+ * CLI·MCP는 allowRemote=false로 인터넷 접속을 막고 readLocal로 문서 폴더의 파일을 읽는다.
+ */
+export async function resolveMarkdownAssets(ir, sourceFormat = 'md', { allowRemote = true, readLocal = null } = {}) {
     let imageCounter = 1;
     let totalBytes = 0;
     const warnings = [];
@@ -3299,13 +3303,17 @@ async function resolveMarkdownAssets(ir, sourceFormat = 'md') {
             const src = normalizeMarkdownImageSource(block.src);
             let loaded;
             if (/^data:/i.test(src)) loaded = decodeDataImageUrl(src);
-            else if (/^https?:/i.test(src)) loaded = await fetchMarkdownImage(src);
+            else if (/^https?:/i.test(src)) {
+                if (!allowRemote) throw new Error('인터넷 그림은 내려받지 않습니다. 파일로 저장해 문서 옆에 두세요.');
+                loaded = await fetchMarkdownImage(src);
+            } else if (readLocal) loaded = readLocal(src);
             else throw new Error('상대경로 이미지는 이미지 파일을 함께 선택하는 방식이 아직 필요합니다.');
             if (loaded.bytes.byteLength > MARKDOWN_IMAGE_MAX_BYTES) throw new Error('이미지 용량이 8MB를 초과합니다.');
 
             let imageBytes = loaded.bytes;
             let imageMeta;
             if (isWebP(imageBytes)) {
+                if (typeof Image === 'undefined') throw new Error('WebP 그림은 명령줄에서 변환하지 못합니다. PNG로 저장해 주세요.');
                 const conv = await convertWebpToPng(imageBytes);
                 imageBytes = conv.bytes;
                 imageMeta = { ext: 'png', mimeType: 'image/png', width: conv.width, height: conv.height };

@@ -30,7 +30,7 @@ document.hwpx (ZIP)
 - **압축하지 않음**(ZIP_STORED). DEFLATE로 저장하면 한글이 손상 파일로 인식.
 - 내용은 정확히 `application/hwp+zip`.
 
-`build_hwpx.py`의 `package_hwpx()`가 이 규칙을 강제함. 패키징 로직을 바꿀 때 이 세 조건을 깨지 않아야 함.
+`js/hwpx.js`가 이 규칙대로 묶고 `npm run test:package`가 확인함. 패키징 로직을 바꿀 때 이 세 조건을 깨지 않아야 함.
 
 ## 2. OWPML 네임스페이스
 
@@ -54,13 +54,9 @@ section0.xml은 직접 서식값을 갖지 않고 header.xml에 정의된 ID를 
 - `borderFill id="N"` ← 표 셀의 `borderFillIDRef="N"` (테두리·음영)
 - `fontface ... font id="N"` ← charPr의 `fontRef hangul="N"`
 
-**참조 무결성**: section이 쓰는 모든 ID가 header에 정의돼 있어야 함. `validate_hwpx.py`의 4번 검사가 이를 자동 대조함. 새 글자모양(예: 빨강·밑줄)을 쓰려면 먼저 header.xml에 charPr를 추가하고 그 id를 section에서 참조해야 함.
+**참조 무결성**: section이 쓰는 모든 ID가 header에 정의돼 있어야 함. `validateHwpx()`(명령줄은 `--verify`)가 이를 자동 대조함. 새 글자모양(예: 빨강·밑줄)을 쓰려면 먼저 header.xml에 charPr를 추가하고 그 id를 section에서 참조해야 함.
 
-현재 베이스 템플릿 정의:
-- charPr id=0: 본문 10pt
-- charPr id=1: 제목 14pt 굵게
-- paraPr id=0: 양끝정렬·줄간격 160%
-- borderFill id=1: 테두리 없음 / id=2: 실선 / id=3: 실선+음영(표 헤더)
+실제 정의와 번호는 `js/hwpx.js`가 만든다. 문서마다 필요한 글자 모양이 뒤에 더해진다.
 
 ## 4. 표(table) 구조
 
@@ -68,12 +64,12 @@ section0.xml은 직접 서식값을 갖지 않고 header.xml에 정의된 ID를 
 
 - `rowCnt`·`colCnt`가 실제 행·열 수와 일치해야 함.
 - 각 셀의 `cellAddr colAddr/rowAddr`이 0-based로 정확해야 함.
-- 셀 병합은 `cellSpan colSpan/rowSpan`으로 표현(현재 생성기는 1×1만).
+- 셀 병합은 `cellSpan colSpan/rowSpan`으로 표현.
 
 ## 5. 확장 시 체크포인트
 
 새 기능 추가 시 반드시 확인:
 1. 새 서식 → header.xml에 정의 추가 → section에서 ID 참조
 2. 패키징 변경 → mimetype 3조건 유지
-3. 변경 후 → `validate_hwpx.py`로 4영역 전부 PASS 확인
-4. 베이스 템플릿의 기존 ID는 삭제·재번호하지 않음(기존 문서 호환 깨짐)
+3. 변경 후 → `npm run test:package`와 `npm run test:structure` 통과 확인
+4. 기존 ID는 삭제·재번호하지 않음(기존 문서 호환 깨짐)

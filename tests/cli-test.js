@@ -175,6 +175,19 @@ function run(args) {
     const r16 = run([newPath, '--diff', oldPath, '--to', 'md', '--out-dir', TMP]);
     note(r16.code === 2, '⑧ --diff와 --to 동시 사용 거절', `code=${r16.code}`);
 
+    // ⑧-d 이미 있는 파일은 지키고, --force일 때만 바꾼다
+    const before = fs.readFileSync(out1);
+    const r17 = run(['qa/fixtures/sample.csv', '-o', out1, '-q']);
+    note(r17.code === 1 && /--force/.test(r17.err) && before.equals(fs.readFileSync(out1)), '⑧ 이미 있는 파일은 덮어쓰지 않음', `code=${r17.code}`);
+    const r18 = run(['qa/fixtures/sample.csv', '-o', out1, '-q', '--force']);
+    note(r18.code === 0 && !before.equals(fs.readFileSync(out1)), '⑧ --force면 덮어씀', `code=${r18.code}`);
+
+    // ⑧-e --verify
+    const broken = path.join(TMP, 'broken.hwpx');
+    fs.writeFileSync(broken, before.subarray(0, 2000));
+    note(run([out1, '--verify']).code === 0, '⑧ --verify 정상 문서 통과');
+    note(run([broken, '--verify']).code === 1, '⑧ --verify 깨진 문서는 종료 코드 1');
+
     // ⑨ --help / --version
     const r9 = run(['--help']);
     note(r9.code === 0 && /사용법/.test(r9.out), '⑨ --help', `code=${r9.code}`);

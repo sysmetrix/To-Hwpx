@@ -1,106 +1,60 @@
-# IR (구조화 단락) 스키마
+# IR(중간 표현) 스키마
 
-입력을 HWPX 생성기가 처리할 수 있는 중간표현으로 정규화한 형식임. 모든 입력 포맷(Markdown·TXT·표)은 이 IR로 먼저 변환된 뒤 생성됨.
+모든 입력은 이 모양으로 바뀐 뒤 HWPX가 된다. 보통은 Markdown으로 충분하다. 합친 칸, 글자색, 한글 수식처럼 Markdown으로 적을 수 없는 것이 있을 때만 직접 쓴다.
 
-## 최상위 구조
+```bash
+node scripts/tohwpx.mjs 문서.json --json-ir -o 문서.hwpx
+```
+
+모르는 `type`이나 잘못된 모양은 `blocks[3].rows[1][0]`처럼 위치를 적은 오류로 거절한다.
+
+## 최상위
+
+| 이름 | 뜻 |
+|---|---|
+| `title` | 문서 맨 앞에 찍는 제목. 없거나 비우면 찍지 않는다 |
+| `doc_type` | `plain`(기본) 또는 `titleblock`(제목 표지) |
+| `summary`, `keywords` | 한글 문서 정보에만 기록하는 글. 본문에는 나오지 않는다 |
+| `blocks` | 본문 블록 배열. 필수 |
+
+문장을 고치거나 말투를 바꾸는 기능은 없다. 쓴 글이 그대로 들어간다.
+
+## 블록
+
+| `type` | 내용 |
+|---|---|
+| `heading` | `level` 1~6, `text` 또는 `runs`. 한글의 개요로 들어간다 |
+| `para` | `text` 또는 `runs` |
+| `list` | `items`: 글자 또는 `{text, runs, level(0부터), ordered, marker, task, checked}` |
+| `table` | `header`(선택), `rows`. 칸은 글자 또는 `{text, runs, colSpan, rowSpan, blocks}` |
+| `quote` | `text`·`runs` 또는 `blocks` |
+| `code` | `text`, `lang`(선택) |
+| `image` | `data`(base64 PNG·JPG·GIF·BMP), `alt`. `binName`·`mimeType`·`widthHwp`·`heightHwp`는 생략하면 채운다 |
+| `hr`, `blank` | 구분선, 빈 줄 |
+
+합친 칸에 가려지는 자리는 행에서 뺀다. 칸 안에 문단·목록·표를 넣으려면 `blocks`를 쓴다.
+
+## 글자 조각(run)
+
+`{text, bold, italic, underline, strike, code, color, href, title, footnote, equation}`
+
+- `color`는 `#RRGGBB`.
+- `href`는 `http:`, `https:`, `mailto:`만 링크가 된다. 그 밖의 주소는 글만 남는다.
+- `footnote`는 각주에 들어갈 글이다.
+- `equation`은 한글 수식 스크립트이고 `text`에는 원문(LaTeX)을 둔다. Markdown의 `$…$`는 자동으로 바뀐다.
+
+## 예
 
 ```json
 {
-  "title": "문서 제목 (선택)",
-  "doc_type": "official | report | plain",
-  "blocks": [ ... ]
-}
-```
-
-- `title`: 있으면 14pt 굵게로 문서 맨 앞에 배치됨. 없으면 생략.
-- `doc_type`: 서식 스타일 결정.
-  - `official` / `report`: 명사형 종결(~임. ~함. ~됨.)·가운뎃점(·) 적용
-  - `plain`: 입력 그대로
-- `blocks`: 본문 블록 배열. 순서대로 렌더됨.
-
-## 블록 타입
-
-### heading (소제목)
-```json
-{"type": "heading", "level": 1, "text": "1. 추진 배경"}
-```
-- `level` 1~2는 14pt 굵게, 3 이상은 본문 크기.
-
-### para (본문 단락)
-```json
-{"type": "para", "text": "본문 내용임."}
-```
-
-인라인 서식이나 링크가 있으면 `runs`를 사용함.
-
-```json
-{
-  "type": "para",
-  "runs": [
-    {"text": "공식 사이트", "bold": false, "italic": false,
-     "underline": false, "strike": false, "code": false,
-     "color": null, "href": "https://example.com/", "title": ""}
-  ]
-}
-```
-
-- `href`는 `http:`, `https:`, `mailto:`만 클릭 가능한 HWPX 필드로 출력함.
-- 안전하지 않거나 잘못된 URL은 표시 텍스트만 보존함.
-
-### list (목록)
-```json
-{"type": "list", "items": ["항목 하나", "항목 둘"]}
-```
-- 각 항목 앞에 가운뎃점(·)이 자동 부여됨.
-- Markdown 목록 항목은 링크·인라인 서식 보존을 위해 `{text, runs, level, ordered, marker, task, checked}` 객체를 사용할 수 있음.
-
-### table (표)
-```json
-{"type": "table",
- "header": ["구분", "내용"],
- "rows": [["가", "나"], ["다", "라"]]}
-```
-- `header`는 선택. 있으면 첫 행이 음영(borderFill id=3)·굵게 처리됨.
-- `rows`의 각 행은 셀 문자열 리스트. 열 수가 다르면 빈 셀로 보정됨.
-
-### image (해결 완료 그림)
-
-```js
-{
-  type: "image",
-  binName: "image1.png",
-  mimeType: "image/png",
-  data: Uint8Array,
-  widthHwp: 24000,
-  heightHwp: 16000,
-  alt: "설명",
-  title: "",
-  sourceFormat: "md"
-}
-```
-
-- Renderer에 도착하기 전에 바이너리, MIME, 크기 검증이 끝나야 함.
-- `binName`은 문서 안에서 고유해야 하며 `hc:img`, `content.hpf`, `BinData`, package manifest가 같은 이름으로 연결됨.
-- `image-source`는 포맷 Resolver 내부 임시 타입이며 최종 Renderer에 전달하지 않음.
-
-## 변환 시 주의
-
-- 입력이 Markdown이면 `#`→heading, `-`/`*`→list, `|...|`→table, 그 외 문단→para로 매핑함.
-- 표의 셀에 줄바꿈이 필요하면 현재 버전은 단일 단락으로 처리함(셀 내 다단락 미지원).
-- 목록 항목은 `runs`로 링크와 인라인 서식을 보존함. 표 셀은 현재 문자열 중심이므로 내부 링크·이미지는 표시 텍스트 중심으로 단순화됨.
-
-## 예시 (완성형)
-
-```json
-{
-  "title": "2026년 사업 운영계획 알림",
-  "doc_type": "official",
+  "title": "2026년 사업 운영계획",
   "blocks": [
     {"type": "heading", "level": 1, "text": "1. 목적"},
-    {"type": "para", "text": "사업의 효율적 추진을 위함."},
-    {"type": "list", "items": ["기간: 3월~11월", "대상: 15명"]},
-    {"type": "table", "header": ["부서", "인원"], "rows": [["기획팀", "3명"]]},
-    {"type": "para", "text": "붙임. 세부계획서 1부.  끝."}
+    {"type": "para", "runs": [{"text": "사업을 "}, {"text": "효율적으로", "bold": true}, {"text": " 추진하고자 함."}]},
+    {"type": "list", "items": ["기간: 3월~11월", {"text": "장소: 본관", "level": 1}]},
+    {"type": "table", "header": ["부서", "인원"], "rows": [[{"text": "합계 15명", "colSpan": 2}], ["기획팀", "3명"]]}
   ]
 }
 ```
+
+렌더러 내부의 `image-source`(아직 읽지 않은 그림)는 입력 처리 단계에서만 쓰며 렌더러에 넘기지 않는다.

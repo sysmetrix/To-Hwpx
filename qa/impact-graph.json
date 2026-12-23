@@ -76,6 +76,7 @@
       "id": "core-runtime",
       "paths": [
         "js/core/runtime.js",
+        "js/core/xml-lite.js",
         "js/core/index.js"
       ]
     },
@@ -83,7 +84,11 @@
       "id": "core-surfaces",
       "paths": [
         "js/core/cli.js",
-        "js/core/mcp-server.js"
+        "js/core/mcp-server.js",
+        "js/core/prepare-ir.js",
+        "scripts/build-plugin.mjs",
+        "hwpx-public-doc/SKILL.md",
+        "hwpx-public-doc/scripts/tohwpx.mjs"
       ]
     },
     {
@@ -91,7 +96,8 @@
       "paths": [
         "qa/core-parity-gate.js",
         "tests/cli-test.js",
-        "tests/mcp-server-test.js"
+        "tests/mcp-server-test.js",
+        "tests/agents-test.mjs"
       ]
     },
     {
@@ -350,14 +356,18 @@
     {
       "whenChanged": [
         "js/core/cli.js",
-        "js/core/mcp-server.js"
+        "js/core/mcp-server.js",
+        "js/core/prepare-ir.js",
+        "js/core/xml-lite.js",
+        "hwpx-public-doc/SKILL.md"
       ],
       "requiresChanged": [
         "README.md"
       ],
       "tests": [
         "npm run test:cli",
-        "npm run test:mcp"
+        "npm run test:mcp",
+        "npm run test:agents"
       ]
     },
     {

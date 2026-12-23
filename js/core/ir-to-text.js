@@ -70,9 +70,15 @@ function runToMd(run) {
         ? `\`${run.text}\`` : `$${run.text.replace(/\s*\n\s*/g, ' ')}$`;
     let t = run.code ? String(run.text || '') : mdEscape(run.text);
     if (run.code) t = `\`${t}\``;
-    if (run.bold) t = `**${t}**`;
-    if (run.italic) t = `*${t}*`;
-    if (run.strike) t = `~~${t}~~`;
+    // 강조 기호 바로 안쪽에 공백이 있으면 Markdown이 강조로 읽지 않는다. 공백은 밖으로 뺀다.
+    const [, before, inner, after] = /^(\s*)([\s\S]*?)(\s*)$/.exec(t);
+    if (inner) {
+        t = inner;
+        if (run.bold) t = `**${t}**`;
+        if (run.italic) t = `*${t}*`;
+        if (run.strike) t = `~~${t}~~`;
+        t = `${before}${t}${after}`;
+    }
     if (run.href) t = `[${t}](${run.href})`;
     return t;
 }
@@ -138,20 +144,21 @@ export function irToMarkdown(sourceIr, options = {}) {
                 break;
 
             case 'list': {
-                const ordered = b.ordered === true;
-                let n = 0;
+                // 하위 항목은 윗 항목의 글이 시작하는 칸까지 들여 써야 같은 목록으로 읽힌다.
+                const widths = [];
+                const counts = [];
                 for (const item of b.items || []) {
-                    const level = typeof item === 'object' ? (item.level || 0) : 0;
-                    const indent = '  '.repeat(level);
-                    const body = typeof item === 'string'
-                        ? mdEscape(item)
-                        : runsToMd(item.runs, item.text);
+                    const it = typeof item === 'object' ? item : { text: item };
+                    const level = Math.min(it.level || 0, widths.length);
+                    widths.length = level;
+                    counts.length = Math.min(counts.length, level + 1);
+                    counts[level] = it.marker ?? (counts[level] || 0) + 1;
+                    const marker = (it.ordered ?? b.ordered) ? `${counts[level]}. ` : '- ';
+                    const indent = ' '.repeat(widths.reduce((sum, width) => sum + width, 0));
+                    widths.push(marker.length);
                     // 태스크 상태는 IR에 있으면 그대로 표기한다.
-                    const task = typeof item === 'object' && item.task
-                        ? (item.checked ? '[x] ' : '[ ] ')
-                        : '';
-                    const marker = ordered && level === 0 ? `${++n}. ` : '- ';
-                    out.push(`${indent}${marker}${task}${body}`);
+                    const task = it.task ? (it.checked ? '[x] ' : '[ ] ') : '';
+                    out.push(`${indent}${marker}${task}${runsToMd(it.runs, it.text)}`);
                 }
                 out.push('');
                 break;
@@ -291,21 +298,25 @@ export function irToHtml(sourceIr, options = {}) {
                 out.push(`<pre><code>${htmlEscape(b.text)}</code></pre>`);
                 break;
             case 'list': {
-                const tag = b.ordered ? 'ol' : 'ul';
-                // 중첩은 레벨 변화에 따라 여닫는다.
-                const parts = [`<${tag}>`];
-                let cur = 0;
+                // 하위 목록은 윗 항목(li) 안에 넣는다.
+                const parts = [];
+                const open = [];
+                const close = () => parts.push(`</li></${open.pop()}>`);
                 for (const item of b.items || []) {
-                    const level = typeof item === 'object' ? (item.level || 0) : 0;
-                    while (cur < level) { parts.push(`<${tag}>`); cur++; }
-                    while (cur > level) { parts.push(`</${tag}>`); cur--; }
-                    const body = typeof item === 'string'
-                        ? htmlEscape(item)
-                        : runsToHtml(item.runs, item.text);
-                    parts.push(`<li>${body}</li>`);
+                    const it = typeof item === 'object' ? item : { text: item };
+                    const tag = (it.ordered ?? b.ordered) ? 'ol' : 'ul';
+                    const level = Math.min(it.level || 0, open.length);
+                    while (open.length > level + 1) close();
+                    if (open.length === level + 1 && open[level] !== tag) close();
+                    if (open.length === level + 1) parts.push('</li>');
+                    else {
+                        parts.push(tag === 'ol' && it.marker > 1 ? `<ol start="${Number(it.marker)}">` : `<${tag}>`);
+                        open.push(tag);
+                    }
+                    const task = it.task ? (it.checked ? '☑ ' : '☐ ') : '';
+                    parts.push(`<li>${task}${runsToHtml(it.runs, it.text)}`);
                 }
-                while (cur > 0) { parts.push(`</${tag}>`); cur--; }
-                parts.push(`</${tag}>`);
+                while (open.length) close();
                 out.push(parts.join(''));
                 break;
             }

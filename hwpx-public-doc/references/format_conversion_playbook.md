@@ -850,7 +850,19 @@ HWP 내보내기(구버전 한/글 수신자용, rhwp 기반)와 **다른 계통
 
 - 서식·여백·글꼴은 포함되지 않는다.
 - 그림은 파일 이름(`BinData/xxx.png`)만 참조하며 바이트는 내보내지 않는다. CLI와 MCP 모두 결과에 그 사실을 적는다.
-- 표 안의 링크처럼 IR이 담지 않는 것은 만들어내지 않는다.
+- 표 칸의 링크·굵게·수식은 칸의 `runs`로 돌려준다. 표 안의 표는 글자로 풀고, 표 안의 그림은 개수만 알린다.
+- 빠지거나 바뀐 것은 `hwpxToIr()`의 `notices[]`로 돌려주고 CLI와 MCP가 그대로 보여 준다.
+
+### 한글이 저장한 문서 (v4.22.5)
+
+- 우리 파일인지는 `version.xml`로 가른다. 우리 파일은 고정된 문단 번호 규약으로, 한글이 저장한 파일은 `header.xml`의 정의(개요·글머리·정렬)로 읽는다. 추측으로 제목을 만들지 않는다.
+- 모든 구역을 읽고, 글과 표가 한 문단에 있으면 글을 먼저 읽는다. 글상자의 글은 본문 문단으로 옮긴다.
+- 취소선 `shape="3D"`와 밑줄 `type="NONE"`은 "쓰지 않음"이다.
+
+### 제목과 번호
+
+- 렌더러가 찍은 문서 제목(첫 문단, 가운데, 굵게, `title`과 같은 글)은 1단계 제목으로 되돌린다. `prepareIr()`는 `title`과 같은 첫 제목 블록을 빼서 되쓸 때 두 번 찍히지 않게 한다.
+- 하위 항목은 종류가 달라도 윗목록에 속한다. 나누면 뒤 항목의 번호가 1로 돌아간다.
 
 ### 마커가 담는 정보를 버리지 않는다
 
@@ -885,9 +897,9 @@ CLI·MCP를 만들 때 가장 쉬운 실수는 렌더러를 복제하는 것이�
 
 | 갈아 끼우는 것 | 브라우저 | Node |
 |---|---|---|
-| ZIP 구현 | 전역 `JSZip` | `require('jszip')` |
+| ZIP 구현 | 전역 `JSZip` | `js/vendor/`의 같은 JSZip |
 | 출력 컨테이너 | `Blob` | `Uint8Array` |
-| XML well-formed 검사 | `DOMParser` | `@xmldom/xmldom` (없으면 **건너뛴다**) |
+| XML well-formed 검사 | `DOMParser` | `js/core/xml-lite.js` (설치할 패키지 없음) |
 
 `runtime.js`에는 포맷 지식을 넣지 않는다. 여기에 변환 규칙이 들어가기 시작하면 어댑터가 아니라 두 번째 렌더러가 된다.
 
@@ -909,9 +921,19 @@ IR의 `image.data`는 `Uint8Array`다. 게이트가 브라우저에서 IR을 꺼
 
 ### CLI·MCP 범위
 
-DOM 없이 파싱 가능한 포맷만 지원한다 — MD·CSV/TSV·TXT·JSON. HTML·DOCX·PPTX·XLSX·IPYNB는 각각 DOMParser·JSZip·SheetJS가 더 필요하다.
+DOM 없이 파싱 가능한 포맷만 지원한다 — MD·CSV/TSV·TXT·JSON·PDF. HTML·DOCX·PPTX·XLSX·IPYNB는 각각 DOMParser·JSZip·SheetJS가 더 필요하다.
 
 **반쯤 지원해서 조용히 다른 결과를 내는 것보다 안 된다고 말하는 편이 낫다.** CLI는 미지원 확장자에 이유와 대안(웹앱)을 함께 말하며 종료 코드 1로 끝낸다.
+
+`js/core/prepare-ir.js`가 두 경로의 공통 준비를 맡는다(v4.22.5).
+
+- IR을 먼저 검사하고 위치를 적어 거절한다. 렌더러는 모르는 블록을 조용히 건너뛰므로 여기서 막아야 한다.
+- 그림은 data URL과 문서 폴더 안의 파일만 읽는다. 폴더 밖, 절대 경로, 인터넷 주소는 읽지 않고 `IMAGE_NOT_EMBEDDED`로 알린다.
+- 결과 파일은 `wx`로 연다. 덮어쓰기는 `--force`/`overwrite: true`일 때만 한다.
+
+MCP는 `_meta`의 버전 표시로 규격을 가른다. 2026-07-28 요청은 상태 없이 처리하고 `server/discover`와 `resultType`을 쓰며, `initialize`로 시작하는 이전 규격도 그대로 받는다. 모르는 도구는 프로토콜 오류(-32602), 도구 안의 실패는 `isError` 결과다.
+
+스킬(`hwpx-public-doc/`)은 자체 생성기를 두지 않고 CLI를 부른다. 예전 Python 생성기는 목록과 그림을 잃고도 통과를 냈다. `scripts/build-plugin.mjs`가 import를 따라가 필요한 파일만 묶고, `npm run test:agents`가 `node_modules`가 없는 폴더에서 그 묶음을 실제로 돌린다.
 
 일괄 변환에서 `notes.csv`와 `notes.json`은 둘 다 `notes.hwpx`가 된다. 막지 않으면 뒤 파일이 앞 파일을 조용히 덮어쓰므로, 변환 시작 **전에** 충돌을 검사해 종료 코드 2로 거절한다(`tests/cli-test.js` ⑦).
 

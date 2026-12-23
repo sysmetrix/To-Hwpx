@@ -1,6 +1,22 @@
 {
-  "current": "4.22.4",
+  "current": "4.22.5",
   "versions": [
+    {
+      "version": "4.22.5",
+      "date": "2026-12-24",
+      "user": [
+        "한글에서 저장한 HWPX를 Markdown·HTML로 꺼낼 때 본문이 취소선으로 나오던 문제를 고쳤습니다(명령줄·AI 에이전트).",
+        "꺼낸 글에서 하위 항목 뒤의 번호가 1로 돌아가거나 제목이 굵은 글로 바뀌던 문제를 고쳤습니다.",
+        "명령줄과 AI 에이전트 도구는 이미 있는 파일을 덮어쓰지 않고, 넣지 못한 그림을 알려 줍니다."
+      ],
+      "dev": [
+        "Python 스킬 생성기·검사기·템플릿을 지우고 스킬이 JS 코어(CLI)를 부르게 통합.",
+        "js/core/xml-lite.js·prepare-ir.js 추가. CLI·MCP가 npm 설치 없이 실행됨. --force, --verify.",
+        "MCP 2026-07-28과 이전 규격 동시 지원, 인자 검사, structuredContent, list_form_fields·fill_form 추가.",
+        "scripts/build-plugin.mjs로 플러그인·스킬 묶음 생성(게시는 하지 않음).",
+        "npm run test:agents 추가 및 test:release 편입."
+      ]
+    },
     {
       "version": "4.22.4",
       "date": "2026-12-24",
