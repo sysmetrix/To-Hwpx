@@ -271,7 +271,7 @@ function startServer() {
         note(unknown.error?.code === -32601, '⑧ 알 수 없는 메서드는 -32601', `code=${unknown.error?.code}`);
 
         const unknownTool = await s.request('tools/call', { name: 'nope', arguments: {} });
-        note(unknownTool.result?.isError === true, '⑧ 알 수 없는 도구는 isError 결과');
+        note(unknownTool.error?.code === -32602, '⑧ 알 수 없는 도구는 -32602 (규격의 프로토콜 오류)', `code=${unknownTool.error?.code}`);
 
         // ⑨ stdio 위생 — stdout은 JSON-RPC 전용이다. 로그가 섞이면 클라이언트가 깨진다.
         note(s.stderr.join('').length === 0, '⑨ stderr 오염 없음', s.stderr.join('').slice(0, 100) || '없음');

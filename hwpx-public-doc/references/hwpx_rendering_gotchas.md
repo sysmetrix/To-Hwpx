@@ -224,3 +224,8 @@ HWPX 출처 문서에는 `[HML_SOURCE_REQUIRED]`로 거부된다. UI에 형식 �
 - 수식은 `hp:run` 안의 `hp:equation`이며 `hp:script`에 한글 수식 스크립트를 넣는다. 구조는 hwpxlib `SimpleEquation.hwpx`를 따른다. LaTeX를 그대로 넣으면 오류 없이 틀린 글자가 그려진다.
 - 한글이 PDF로 내보낸 수식 글자는 사용자 영역 코드(U+E000대)라 글자 검색으로 찾을 수 없다.
 - 문서 정보의 요지는 `opf:meta name="description"`, 키워드는 `name="keyword"`다. 값은 요소의 내용으로 넣고 `content="text"`는 형식 표시다.
+
+## 7. 한글이 저장한 문서를 읽을 때 (v4.22.5)
+
+- 한글은 쓰지 않는 서식도 요소로 적는다. `<hh:strikeout shape="3D"/>`와 `<hh:underline type="NONE"/>`은 서식이 없다는 뜻이다. 요소가 있는지만 보면 본문 전체가 취소선으로 읽힌다.
+- 문단·글자 모양의 번호는 파일마다 다르다. 우리 렌더러의 번호 규약을 남의 파일에 적용하면 엉뚱한 제목과 목록이 생긴다.

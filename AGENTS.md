@@ -132,7 +132,7 @@ DOCX 변환을 변경할 때는 [ARCHITECTURE.md](ARCHITECTURE.md)의 IR v2 경�
 
 ## 다른 환경(claude.ai 등)용 포터블 스킬
 
-[hwpx-public-doc/SKILL.md](hwpx-public-doc/SKILL.md) — Python 기반 별도 스킬(베이스 템플릿 + section0.xml만 동적 생성). 이 JS 앱과 별개로 자립 동작. 참조 스키마: [references/ir_schema.md](hwpx-public-doc/references/ir_schema.md), [references/hwpx_structure.md](hwpx-public-doc/references/hwpx_structure.md).
+[hwpx-public-doc/SKILL.md](hwpx-public-doc/SKILL.md) — 이 앱과 **같은 엔진**(`js/core/cli.js`)을 부르는 스킬이다. 자체 생성기를 다시 만들지 않는다. 배포 묶음은 `npm run build:plugin`(dist/, 커밋하지 않음)으로 만들고 `npm run test:agents`로 검사한다. 게시는 사용자가 한다. 참조: [references/ir_schema.md](hwpx-public-doc/references/ir_schema.md), [references/hwpx_structure.md](hwpx-public-doc/references/hwpx_structure.md).
 
 ## 톤·작업 방식
 

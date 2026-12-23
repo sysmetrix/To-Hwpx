@@ -23,7 +23,7 @@
  *   ⑦ 코드 블록 개수와 코드 본문이 같다
  *
  * 의도된 변형 (실패가 아니며, 여기에 명시된 것만 허용한다)
- *   - 첫 H1은 ir.title로 승격되어 본문 제목 문단으로 렌더된다.
+ *   - 첫 H1은 ir.title로 승격되어 본문 제목 문단으로 렌더되고, 되읽으면 1단계 제목이 된다.
  *   - 빈 줄(blank)은 간격 표현이라 개수를 보지 않는다.
  *   - 코드 블록은 표로 렌더된 뒤 코드로 되돌아온다(paraPr 14로 판별).
  *
@@ -191,7 +191,7 @@ function fingerprint(ir, blocks, titleIsRendered = true) {
 
     return {
         text: normText([titleIsRendered ? (ir.title || '') : '', ...bs.map(blockText)].join('\n')),
-        headingLevels: headings.map(h => h.level).sort((a, b2) => a - b2),
+        headingLevels: [...(titleIsRendered && ir.title ? [1] : []), ...headings.map(h => h.level)].sort((a, b2) => a - b2),
         listItemCount: listItems.length,
         listLevels: listItems.map(i => (typeof i === 'object' ? (i.level || 0) : 0)).sort((a, b2) => a - b2),
         // 순서 목록 여부와 태스크 상태는 마커가 담는 정보다. 마커를 떼면서

@@ -9,12 +9,10 @@
  * XML을 다시 직렬화하면 한글이 쓴 속성 순서·공백이 바뀌므로 문자열로 다룬다.
  * ===================================================================*/
 
-import { requireZip, toZipInput } from './core/runtime.js';
+import { requireZip, toZipInput, readZipText } from './core/runtime.js';
 
 const HWP_PER_MM = 283.465;
 const PAPERS = { A4: [59528, 84188], A3: [84189, 119055], B5: [51430, 72817], Letter: [61200, 79200] };
-/** 압축을 푼 XML 크기 한도. 작은 파일이 거대한 XML로 풀려 화면이 멈추는 것을 막는다. */
-const MAX_XML_CHARS = 40 * 1024 * 1024;
 
 const attr = (tag, name) => (new RegExp(`\\s${name}="([^"]*)"`).exec(tag || '') || [])[1];
 const decode = text => text.replace(/&(lt|gt|quot|apos|amp|#\d+|#x[\da-f]+);/gi, (_, e) => {
@@ -37,12 +35,6 @@ async function openPackage(input) {
         .sort((a, b) => parseInt(a.replace(/\D/g, ''), 10) - parseInt(b.replace(/\D/g, ''), 10));
     if (!sections.length) throw new Error('HWPX 본문(section0.xml)이 없습니다. HWP 파일이라면 한글에서 HWPX로 다시 저장해 주세요.');
     return { zip, sections };
-}
-
-async function readXml(zip, name) {
-    const xml = await zip.file(name)?.async('string') || '';
-    if (xml.length > MAX_XML_CHARS) throw new Error('양식 파일이 너무 큽니다.');
-    return xml;
 }
 
 /** 가장 바깥 표를 걷어 낸다. 표가 본문보다 많은 양식에서도 본문 모양을 고르기 위해서다. */
@@ -79,8 +71,8 @@ function dominantStyle(xml) {
  */
 export async function readTemplateStyle(input) {
     const { zip, sections } = await openPackage(input);
-    const header = await readXml(zip, 'Contents/header.xml');
-    const section = await readXml(zip, sections[0]);
+    const header = await readZipText(zip, 'Contents/header.xml');
+    const section = await readZipText(zip, sections[0]);
 
     const body = dominantStyle(withoutTables(section));
     const style = body.size >= 20 ? body : dominantStyle(section);
@@ -160,7 +152,7 @@ export async function listFields(input) {
     const { zip, sections } = await openPackage(input);
     const out = new Map();
     for (const name of sections) {
-        for (const field of scanFields(await readXml(zip, name))) {
+        for (const field of scanFields(await readZipText(zip, name))) {
             const known = out.get(field.name);
             if (known) { known.count++; known.fillable = known.fillable && field.fillable; }
             else out.set(field.name, { name: field.name, guide: field.guide, value: field.value, count: 1, fillable: field.fillable });
@@ -210,7 +202,7 @@ export async function fillFields(input, values) {
     const { zip, sections } = await openPackage(input);
     const filled = new Map(), skipped = new Set(), names = new Set();
     for (const name of sections) {
-        const xml = await readXml(zip, name);
+        const xml = await readZipText(zip, name);
         for (const field of scanFields(xml)) names.add(field.name);
         const next = fillSection(xml, values, filled, skipped);
         if (next !== xml) zip.file(name, dropLineLayout(next));

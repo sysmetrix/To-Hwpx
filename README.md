@@ -78,6 +78,10 @@ node js/core/cli.js --help
 
 지원 입력은 `.md` `.markdown` `.csv` `.tsv` `.txt` `.json` `.pdf`입니다. HTML·DOCX·PPTX·XLSX·IPYNB·HWP는 DOM이나 추가 엔진이 필요해 아직 웹앱에서만 변환합니다. CLI는 그런 입력을 **조용히 다르게 처리하지 않고 이유를 말하며 거절**합니다.
 
+이미 있는 결과 파일은 덮어쓰지 않습니다. 바꾸려면 `--force`를 붙이세요. Markdown의 상대 경로 그림은 문서와 같은 폴더(하위 폴더 포함)에서만 읽고, 인터넷 그림은 내려받지 않습니다. 넣지 못한 그림은 표준 오류로 알립니다. `--verify`는 `.hwpx`의 구조만 검사합니다.
+
+`npm install` 없이 저장소만 있으면 돌아갑니다(Node 20 이상).
+
 종료 코드: `0` 성공 / `1` 변환 실패·구조 경고 / `2` 사용법 오류.
 
 ### 역방향 — HWPX에서 뽑아내기
@@ -87,7 +91,7 @@ node js/core/cli.js 공문.hwpx --to md      # 공문.md
 node js/core/cli.js 공문.hwpx --to html    # 공문.html
 ```
 
-표는 Markdown 표로, 링크는 Markdown 링크로, 목록은 중첩·순서·체크 상태까지 유지합니다.
+표는 Markdown 표로, 링크는 Markdown 링크로, 목록은 중첩·순서·체크 상태까지 유지합니다. 한글에서 저장한 문서도 읽지만, 자동 번호의 글자와 글상자·도형의 배치는 빠질 수 있어 결과에 함께 알립니다.
 
 **레이아웃 복제가 아니라 구조 추출입니다.** 서식·여백·글꼴은 포함되지 않고, 그림은 파일 이름만 참조합니다(바이트는 내보내지 않음). 결과에 그 사실을 함께 표시합니다.
 
@@ -122,8 +126,23 @@ AI 에이전트가 한/글 설치 없이 HWPX를 만들 수 있습니다.
 | `pdf_to_hwpx` | PDF → HWPX. 구조를 좌표에서 추론하며 근거를 함께 반환 |
 | `make_comparison_table` | 현행·개정안 → 신구조문대비표 HWPX |
 | `draft_official_document` | 공문 초안 골격(두문·본문·결문) HWPX. 공식 별지 서식의 복제는 아님 |
+| `list_form_fields` | 양식의 누름틀 이름·안내문·현재 값을 보여 줌 |
+| `fill_form` | 누름틀에 글을 넣어 새 HWPX로 저장. 나머지 내용은 그대로 |
 | `read_hwpx` | HWPX를 읽어 Markdown·HTML·IR로 반환 — 읽고 고쳐 다시 쓰기의 첫 단계 |
 | `get_ir_schema` | IR 스키마와 블록별 예시 반환 |
+
+MCP 규격 2026-07-28과 그 이전 규격(2024-11-05~2025-11-25)을 함께 지원합니다. 파일을 만드는 도구는 `overwrite: true`일 때만 기존 파일을 바꾸고, 빠진 내용은 `notices`로 돌려줍니다.
+
+### 스킬과 플러그인
+
+`hwpx-public-doc/`은 Claude 같은 에이전트에 넣는 스킬이며, 웹앱과 같은 엔진을 부릅니다. 배포 파일은 이렇게 만듭니다.
+
+```bash
+npm run build:plugin
+# dist/tohwpx/              Claude Code 플러그인(스킬 + MCP 서버)
+# dist/hwpx-public-doc.zip  스킬만 올릴 때
+claude --plugin-dir dist/tohwpx   # 설치하지 않고 써 보기
+```
 
 범위를 좁게 유지합니다. 읽기·편집 도구를 늘리는 대신 **생성 품질**만 보증합니다.
 

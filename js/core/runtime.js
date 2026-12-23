@@ -58,6 +58,18 @@ export function requireZip() {
     );
 }
 
+/** 압축을 푼 XML 하나의 크기 한도. 작은 파일이 거대한 XML로 풀려 멈추는 것을 막는다. */
+const MAX_XML_CHARS = 64 * 1024 * 1024;
+
+/** ZIP 안의 XML을 읽는다. 없으면 빈 문자열. 풀기 전 크기 정보와 푼 뒤 길이를 모두 본다. */
+export async function readZipText(zip, name) {
+    const entry = zip.file(name);
+    if (!entry) return '';
+    const text = (entry._data?.uncompressedSize || 0) > MAX_XML_CHARS ? null : await entry.async('string');
+    if (text === null || text.length > MAX_XML_CHARS) throw new Error(`HWPX 안의 ${name}이 너무 큽니다.`);
+    return text;
+}
+
 /** 브라우저(문서가 있는 환경)인지. */
 export function isBrowser() {
     return typeof globalThis !== 'undefined'

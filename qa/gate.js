@@ -31,6 +31,7 @@ const os = require('os');
 const path = require('path');
 const { chromium } = require('playwright');
 const JSZip = require('jszip');
+const { listenOnSafePort } = require('../tests/listen.js');
 
 const ROOT = path.resolve(__dirname, '..');
 const PORT = Number(process.env.QA_GATE_PORT || 0);
@@ -43,7 +44,7 @@ const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascrip
     '.json': 'application/json', '.svg': 'image/svg+xml', '.md': 'text/markdown', '.wasm': 'application/wasm' };
 
 function serve() {
-    return new Promise(resolve => {
+    return new Promise((resolve, reject) => {
         const srv = http.createServer((req, res) => {
             let p = decodeURIComponent(req.url.split('?')[0]);
             if (p === '/') p = '/index.html';
@@ -54,7 +55,8 @@ function serve() {
                 res.end(d);
             });
         });
-        srv.listen(PORT, '127.0.0.1', () => resolve(srv));
+        if (PORT) srv.listen(PORT, '127.0.0.1', () => resolve(srv));
+        else listenOnSafePort(srv).then(() => resolve(srv), reject);
     });
 }
 

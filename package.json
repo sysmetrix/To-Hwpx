@@ -1,6 +1,6 @@
 {
   "name": "to-hwpx",
-  "version": "4.22.4",
+  "version": "4.22.5",
   "private": true,
   "bin": {
     "tohwpx": "js/core/cli.js",
@@ -15,6 +15,7 @@
     "test:performance": "node tests/browser-readiness.js performance",
     "test:impact": "node qa/impact-gate.js",
     "test:reverse": "node qa/reverse-export-gate.js --fixtures",
+    "test:export-ui": "node tests/hwp-export-e2e.js",
     "test:core": "node qa/core-parity-gate.js",
     "test:roundtrip": "node qa/roundtrip-gate.js",
     "test:pdf": "node tests/make-pdf-fixtures.js && node qa/pdf-gate.js",
@@ -23,6 +24,8 @@
     "test:roadmap": "node qa/roadmap-gate.js",
     "test:cli": "node tests/cli-test.js",
     "test:mcp": "node tests/mcp-server-test.js",
+    "test:agents": "node tests/agents-test.mjs",
+    "build:plugin": "node scripts/build-plugin.mjs",
     "test:workspace": "node tests/workspace-e2e.js",
     "test:direct-input": "node tests/direct-input-test.mjs",
     "test:preview": "node tests/preview-e2e.js",
@@ -36,7 +39,7 @@
     "mcp": "node js/core/mcp-server.js",
     "test:docx": "node tests/make-docx-fidelity-fixture.js && node qa/docx-fidelity-harness.js tests/fixtures/docx-fidelity.docx",
     "test:package": "node qa/package-gate.js",
-    "test:release": "npm run lint && npm run test:commercial && npm run test:impact && npm run test:docx && npm run test:golden && npm run test:input && npm run test:official && npm run test:preview && npm run test:package && npm run test:reverse && npm run test:core && npm run test:structure && npm run test:roundtrip && npm run test:pdf && npm run test:pdf-fidelity && npm run test:korean-join && npm run test:gov && npm run test:diff && npm run test:roadmap && npm run test:cli && npm run test:mcp && npm run test:workspace && npm run test:direct-input && npm run test:legacy && npm run test:accessibility && npm run test:performance",
+    "test:release": "npm run lint && npm run test:commercial && npm run test:impact && npm run test:docx && npm run test:golden && npm run test:input && npm run test:official && npm run test:preview && npm run test:package && npm run test:reverse && npm run test:export-ui && npm run test:core && npm run test:structure && npm run test:roundtrip && npm run test:pdf && npm run test:pdf-fidelity && npm run test:korean-join && npm run test:gov && npm run test:diff && npm run test:roadmap && npm run test:cli && npm run test:mcp && npm run test:agents && npm run test:workspace && npm run test:direct-input && npm run test:legacy && npm run test:accessibility && npm run test:performance",
     "version:next": "node qa/bump-version.js",
     "lint": "eslint js/",
     "test:pdf-fidelity": "node tests/make-pdf-hard-fixtures.js && node qa/pdf-fidelity-gate.js",

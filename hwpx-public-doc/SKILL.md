@@ -1,126 +1,57 @@
 ---
 name: hwpx-public-doc
-description: 공공기관 공문·보고서를 한컴 오피스 없이 HWPX 파일로 생성·검증함. Markdown·텍스트·표 데이터를 받아 한글에서 정상적으로 열리는 .hwpx 산출물을 만들 때 사용. "공문 만들어줘", "HWPX로 뽑아줘", "한글 문서 생성", "보고서를 hwpx로", "한글 파일 작성" 등 HWPX·한글 문서 산출이 필요한 모든 요청에서 반드시 사용. 명사형 종결·가운뎃점 서식 등 공공문서 스타일도 함께 처리.
+description: 한글(HWPX) 문서를 만들고, 읽고, 양식의 누름틀을 채운다. Markdown·텍스트·CSV·JSON·PDF로 공문·보고서 .hwpx를 만들 때, .hwpx 내용을 Markdown·HTML로 꺼낼 때, 신구조문대비표를 만들 때 사용. "공문 만들어줘", "HWPX로 뽑아줘", "한글 파일로", "보고서를 hwpx로", "이 한글 파일 읽어줘", "양식 채워줘" 같은 요청에서 사용.
 ---
 
-# HWPX 공공문서 생성기
+# 한글(HWPX) 문서 만들기
 
-한컴 오피스 없이 순수 Python으로 한글(HWPX) 공문·보고서를 생성하고, 한글 프로그램에서 정상적으로 열리는지 검증하는 스킬임.
+한글 프로그램 없이 `scripts/tohwpx.mjs`로 처리한다. Node 20 이상이면 되고 설치할 패키지는 없다. HWPX의 XML을 직접 쓰거나 고치지 않는다. 한글은 틀린 부분을 오류 없이 숨기기 때문이다.
 
-핵심 전제: HWPX는 OPC(ZIP+XML) 컨테이너임. mimetype을 무압축(ZIP_STORED)으로 ZIP 첫 항목에 배치하고 META-INF·Preview 구조를 지켜야 한글에서 열림. 이 구조를 깨면 "변환 성공처럼 보이지만 한글에서 오류"가 발생함. 따라서 생성과 검증은 한 쌍으로 동작함.
+아래 명령의 `S`는 이 스킬 폴더의 경로다.
 
-## 작업 원칙 (Karpathy 선별 채택)
+## 순서
 
-이 스킬은 행동 규칙 중 검증된 두 가지만 적용함. 통째 복붙이 아니라 효과가 확인된 항목만 취함.
+1. **내용을 Markdown으로 쓴다.** 제목은 `#`, 표는 Markdown 표, 그림은 문서와 같은 폴더에 두고 상대 경로로 넣는다. 인터넷 그림은 내려받지 않는다.
+2. **만든다.**
+   ```bash
+   node S/scripts/tohwpx.mjs 보고서.md -o 보고서.hwpx --check
+   ```
+3. **출력을 읽는다.** `!`로 시작하는 줄은 빠지거나 바뀐 내용이다. 원본을 고쳐 다시 만들거나, 고칠 수 없으면 사용자에게 그대로 알린다. 종료 코드가 0이 아니면 완성본으로 내놓지 않는다.
+4. **내용을 대조한다.** 다시 꺼내 목록·표·숫자가 원본과 같은지 본다.
+   ```bash
+   node S/scripts/tohwpx.mjs 보고서.hwpx --to md -o 확인.md
+   ```
+5. **전달한다.** 파일과 함께 빠진 내용, 스스로 정한 가정을 적는다. 구조 검사는 한글에서 보이는 모양까지 확인하지 못하므로 한글에서 한 번 열어 보라고 알린다.
 
-1. **가정을 먼저 드러낼 것** — 입력 포맷·문서 유형·출력 서식이 불명확하면 추측해서 진행하지 말고 한 번 확인함. 잘못된 가정으로 끝까지 생성하면 전체를 다시 만들어야 함.
-2. **외과적으로 생성할 것** — 검증된 베이스 템플릿(`assets/base_template/`)의 고정 부분은 절대 건드리지 않음. `section0.xml`만 동적 생성함. 헤더·컨테이너·Preview를 "개선"하려 하면 한글 호환이 깨짐.
+이미 있는 파일은 덮어쓰지 않는다. 사용자가 바꾸라고 했을 때만 `--force`를 쓴다.
 
-이 두 원칙을 어기지 않는 것이 성공의 불변식임. 나머지 화려한 기능보다 "한글에서 열림 + 템플릿 구조 무손상"이 우선임.
+## 자주 쓰는 명령
 
-## 전체 흐름
+| 할 일 | 명령 |
+|---|---|
+| 기관 양식의 글꼴·여백 따르기 | `tohwpx.mjs 보고.md --template 기관양식.hwpx -o 보고.hwpx` |
+| 용지·글꼴 지정 | `--paper A4 --orientation landscape --font 함초롬바탕 --size 12 --page-number center` |
+| 문서 정보에 요지·키워드 기록 | `--summary "…" --keywords "…"` |
+| 한글 문서 읽기 | `tohwpx.mjs 공문.hwpx --to md -o 공문.md` |
+| 양식의 누름틀 보기 | `tohwpx.mjs 신청서.hwpx --fields` |
+| 누름틀 채우기 | `tohwpx.mjs 신청서.hwpx --fill 값.json -o 작성본.hwpx` |
+| 신구조문대비표 | `tohwpx.mjs 개정안.txt --diff 현행.txt -o 대비표.hwpx` |
+| 구조 검사 | `tohwpx.mjs 문서.hwpx --verify` |
+| 합친 칸·수식까지 직접 지정 | `tohwpx.mjs 문서.json --json-ir -o 문서.hwpx` ([IR 모양](references/ir_schema.md)) |
 
-```
-입력 감지 → 가정 확인 → IR(구조화 단락) → 생성 → 검증 → (실패 시 복구) → 산출
-```
+전체 옵션은 `--help`로 본다.
 
-1. **입력 감지**: Markdown·TXT·표 데이터(CSV/리스트) 중 무엇인지 판단함.
-2. **가정 확인**: 문서 유형(공문/보고서/일반)·제목·서식 스타일이 모호하면 사용자에게 한 번 확인함.
-3. **IR 변환**: 입력을 구조화 단락 리스트로 정규화함(제목·본문·표·목록).
-4. **생성**: `scripts/build_hwpx.py`로 베이스 템플릿 위에 section0.xml만 동적 주입함.
-5. **검증**: `scripts/validate_hwpx.py`로 ZIP 구조·mimetype·필수 파일·XML 적합성을 자동 검사함.
-6. **복구**: 검증 실패 시 오류 메시지를 근거로 IR·생성 단계만 부분 재실행함(최대 3회).
-7. **산출**: 검증 통과본만 `present_files`로 제시함.
+## 공문·보고서로 쓸 때
 
-## 사용법
+- 문서 종류, 수신자, 기한처럼 결과를 바꾸는 정보가 없으면 지어내지 말고 한 번 묻는다. 사소한 것은 정하고 결과에 적는다.
+- 기관의 양식이나 앞선 문서가 있으면 그 말투와 항목 순서를 따른다. 없으면 보고서는 명사형(~함, ~임), 공문은 "~하고자 합니다"처럼 높임말로 쓴다.
+- 항목 번호는 `1.` → `가.` → `1)` → `가)` 순서로 쓴다. 항목이 하나뿐이면 번호를 붙이지 않는다.
+- 표에는 제목과 머리행을 두고 칸을 되도록 합치지 않는다. 그림에는 설명을 적는다. `--check`가 어긋난 곳을 알려 준다.
+- 붙임이 있으면 본문 끝에 적고, 마지막에 한 칸 띄어 `끝.`을 쓴다.
 
-### 1단계 — 입력 정규화
+## 하지 않는 것
 
-사용자 입력을 구조화 단락 JSON(IR)으로 변환함. 형식은 `references/ir_schema.md` 참조. 핵심 구조만 보면:
-
-```json
-{
-  "title": "문서 제목",
-  "doc_type": "official",
-  "blocks": [
-    {"type": "heading", "level": 1, "text": "제목"},
-    {"type": "para", "text": "본문 단락임."},
-    {"type": "list", "items": ["항목 하나", "항목 둘"]},
-    {"type": "table", "header": ["구분", "내용"], "rows": [["가", "나"]]}
-  ]
-}
-```
-
-공공문서 스타일이 요청되면(doc_type가 "official" 또는 "report") 본문을 명사형으로 종결(~임. ~함. ~됨.)하고 목록·병렬은 가운뎃점(·)으로 통일함. 이 변환은 IR 생성 시점에 적용함.
-
-### 2단계 — 생성
-
-IR을 JSON 파일로 저장한 뒤 생성 스크립트를 실행함.
-
-```bash
-cd <skill-path>
-python scripts/build_hwpx.py --ir /path/to/ir.json --out /mnt/user-data/outputs/document.hwpx
-```
-
-스크립트는 `assets/base_template/`의 검증된 구조를 복사하고 section0.xml만 IR로부터 생성해 ZIP_STORED 규칙에 맞춰 패키징함.
-
-### 3단계 — 검증 (생략 금지)
-
-생성 직후 반드시 검증함. 이 단계를 건너뛰면 스킬의 절반만 수행한 것임.
-
-```bash
-python scripts/validate_hwpx.py /mnt/user-data/outputs/document.hwpx
-```
-
-검증 스크립트는 4개 영역을 자동 점검하고 PASS/FAIL과 실패 사유를 출력함:
-- **컨테이너**: mimetype이 첫 항목·무압축·내용 일치, META-INF 3종 존재
-- **필수 파일**: Contents/section0.xml·header.xml, Preview/PrvText.txt 존재
-- **XML 적합성**: section0.xml이 well-formed이며 네임스페이스 유효
-- **참조 무결성**: 참조 ID가 header에 정의됨
-
-FAIL이 나오면 출력된 사유를 근거로 4단계로 진행함.
-
-### 4단계 — 복구 (검증 실패 시)
-
-검증 실패 사유를 IR 또는 생성 로직에 반영해 2~3단계만 재실행함. 베이스 템플릿은 손대지 않음. 3회 시도 후에도 실패하면 사용자에게 구체적 사유와 함께 보고함.
-
-## 검증된 베이스 템플릿 구조
-
-`assets/base_template/`는 한글에서 열림이 확인된 최소 구조임. Canine89/hwpxskill 패턴 기반이며 다음을 포함함:
-
-```
-base_template/
-├── mimetype                      (ZIP_STORED·첫 배치 필수)
-├── version.xml
-├── META-INF/
-│   ├── container.xml
-│   ├── container.rdf
-│   └── manifest.xml
-├── Contents/
-│   ├── header.xml                (글꼴·문단모양·글자모양 정의)
-│   └── section0.xml              (← 이것만 동적 생성)
-├── Preview/
-│   ├── PrvText.txt
-│   └── PrvImage.png
-└── settings.xml
-```
-
-동적 생성 대상은 `Contents/section0.xml` 단 하나임. 나머지는 그대로 복사함.
-
-## 자주 발생하는 실패와 원인
-
-| 증상 | 원인 | 대응 |
-|------|------|------|
-| 한글이 "파일이 손상됨" 표시 | mimetype이 압축됨 또는 첫 항목 아님 | build 스크립트의 ZIP_STORED 배치 확인 |
-| 빈 문서로 열림 | section0.xml 네임스페이스 누락 | header 네임스페이스 선언 점검 |
-| 글꼴 깨짐 | 참조한 글꼴 ID가 header 미정의 | header.xml의 fontface ID와 대조 |
-| 표 안 보임 | tbl 참조 무결성 깨짐 | IR table 블록의 행·열 수 검증 |
-
-## 참조 파일
-
-- `references/ir_schema.md` — IR(구조화 단락) 전체 스키마와 블록 타입별 예시
-- `references/hwpx_structure.md` — HWPX OPC 컨테이너·OWPML 구조 상세
-
-## 산출 형식
-
-검증 통과한 .hwpx만 사용자에게 제시함. 제시 시 적용한 가정(문서 유형·서식 스타일)과 검증 결과를 한 줄로 함께 보고함. 예: "공문 스타일(명사형·가운뎃점)로 생성, 4개 검증 영역 모두 PASS."
+- HWP(구형), DOCX, XLSX, PPTX, HTML 입력은 받지 않는다. 내용을 Markdown으로 옮겨 쓰거나 웹앱을 안내한다.
+- 공식 별지 서식을 그대로 복제하지 않는다. 필요하면 기관이 배포한 서식 파일을 받아 누름틀을 채운다.
+- 표나 여러 문단이 든 누름틀과 표 칸 이름(셀 필드)은 채우지 않는다.
+- 되읽기는 글·제목·목록·표·링크만 꺼낸다. 그림의 내용과 배치는 꺼내지 않는다.

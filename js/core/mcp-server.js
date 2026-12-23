@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 /* ===================================================================
- * [core/mcp-server.js] tohwpx MCP 서버 — HWPX 생성 전용
+ * [core/mcp-server.js] tohwpx MCP 서버 — HWPX 생성·양식 채우기
  * ===================================================================
  * AI 에이전트가 한/글 설치 없이 HWPX를 **만들도록** 하는 서버다.
  *
  * 이 서버가 다른 HWP/HWPX MCP 서버와 다른 점은 범위가 좁다는 것이다.
- * 읽기·편집 도구를 늘리는 대신, 생성 품질 하나만 보증한다.
+ * 만들기와 누름틀 채우기, 구조 읽기만 하고 생성 품질을 보증한다.
  *   - 표를 텍스트 행으로 평탄화하지 않는다(셀 병합·머리행 유지).
  *   - 링크를 표시 문자열로 죽이지 않는다(hp:fieldBegin 하이퍼링크).
  *   - 그림을 BinData·manifest·content.hpf까지 연결해 넣는다.
@@ -23,7 +23,6 @@
 
 'use strict';
 
-import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 
@@ -33,7 +32,10 @@ if (typeof globalThis.marked === 'undefined') {
     globalThis.marked = require('../vendor/marked-18.0.11.min.js');
 }
 
-const { irToHwpx, ensureNodeRuntime } = await import('./index.js');
+const { irToHwpx, ensureNodeRuntime, parseXml } = await import('./index.js');
+const { prepareIr, readInputFile, writeOutput, LIMITS } = await import('./prepare-ir.js');
+const { checkDocument } = await import('../doc-check.js');
+const { readTemplateStyle, applyTableHeaderBg, listFields, fillFields } = await import('../template.js');
 const { parseMd, parseCsv, parseJson, parseTxt } = await import('../parsers.js');
 const { hwpxToIr, coalesceBlocks } = await import('./hwpx-to-ir.js');
 const { TEXT_EXPORTERS } = await import('./ir-to-text.js');
@@ -42,7 +44,13 @@ const { buildComparisonTable } = await import('../diff-table.js');
 const { buildOfficialSkeleton } = await import('../gov-doc.js');
 
 const VERSION = require('../../package.json').version;
-const PROTOCOL_VERSION = '2024-11-05';
+/** 2026-07-28부터는 요청마다 _meta에 버전을 적고 initialize가 없다. 그 전 판은 initialize로 시작한다. 둘 다 받는다. */
+const MODERN_VERSIONS = ['2026-07-28'];
+const LEGACY_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
+const SERVER_INFO = { name: 'tohwpx', version: VERSION };
+const CAPABILITIES = { tools: {} };
+const INSTRUCTIONS = '한글(HWPX) 문서를 만들고 읽는 서버입니다. 만들 때는 outputPath에 .hwpx 경로를 주고, 이미 있는 파일은 overwrite=true일 때만 덮어씁니다. '
+    + '결과의 notices(빠지거나 바뀐 내용)는 사용자에게 꼭 전하세요. 구조 검증 통과가 한글에서 보이는 모양까지 보증하지는 않습니다.';
 
 // ─────────────────────────────────────────────────────────────────────────
 // [도구 정의]
@@ -50,13 +58,47 @@ const PROTOCOL_VERSION = '2024-11-05';
 
 const RENDER_OPTION_SCHEMA = {
     fontName: { type: 'string', description: '글꼴 이름. 한컴이 매칭하는 패밀리명을 쓴다(기본: 휴먼명조).' },
-    fontSize: { type: 'number', description: '기본 글자 크기 pt (기본 12, 범위 6~72)' },
+    fontSize: { type: 'number', minimum: 6, maximum: 72, description: '기본 글자 크기 pt (기본 12, 범위 6~72)' },
     paperSize: { type: 'string', enum: ['A4', 'A3', 'B5', 'Letter'], description: '용지 (기본 A4)' },
     orientation: { type: 'string', enum: ['portrait', 'landscape'], description: '방향 (기본 portrait)' },
-    lineSpacingPercent: { type: 'number', description: '줄 간격 % (기본 160, 범위 50~500)' },
+    lineSpacingPercent: { type: 'number', minimum: 50, maximum: 500, description: '줄 간격 % (기본 160, 범위 50~500)' },
+    templatePath: { type: 'string', description: '모양을 따를 기관 양식 .hwpx 경로. 글꼴·크기·줄 간격·용지·여백·표 머리행 색을 가져온다. 함께 준 다른 옵션이 우선한다.' },
+    summary: { type: 'string', description: '문서 요지. 한글 문서 정보에만 기록되고 본문에는 나오지 않는다.' },
+    keywords: { type: 'string', description: '키워드(쉼표로 구분). 한글 문서 정보에만 기록된다.' },
+    overwrite: { type: 'boolean', description: 'true면 이미 있는 결과 파일을 덮어쓴다 (기본 false: 거절)' },
     showHorizontalRules: { type: 'boolean', description: '가로 구분선을 선으로 출력 (기본 false)' },
     pageNumber: { type: 'string', enum: ['none', 'center', 'right'], description: '아래쪽 쪽 번호 위치 (기본 none)' },
 };
+
+const IMAGE_DIR = { type: 'string', description: 'Markdown의 상대 경로 그림을 찾을 폴더. 이 폴더 안의 그림만 읽는다. 인터넷 그림은 내려받지 않는다.' };
+
+const NOTE_LIST = { type: 'array', items: { type: 'object', properties: { code: { type: 'string' }, count: { type: 'number' }, message: { type: 'string' } }, required: ['code', 'count', 'message'] } };
+const CREATED_SCHEMA = {
+    type: 'object',
+    properties: {
+        path: { type: ['string', 'null'], description: '저장한 경로. outputPath를 주지 않았으면 null' },
+        bytes: { type: 'number' }, paragraphs: { type: 'number' }, tables: { type: 'number' },
+        rows: { type: 'number' }, cells: { type: 'number' }, lineBreaks: { type: 'number' },
+        notices: { ...NOTE_LIST, description: '원본에서 빠지거나 바뀐 내용' },
+        advice: { ...NOTE_LIST, description: '사람과 AI가 읽기 쉽게 고치면 좋은 점' },
+    },
+    required: ['path', 'bytes', 'notices', 'advice'],
+};
+const FIELDS_SCHEMA = {
+    type: 'object',
+    properties: { fields: { type: 'array', items: { type: 'object', properties: {
+        name: { type: 'string' }, guide: { type: 'string' }, value: { type: 'string' }, count: { type: 'number' }, fillable: { type: 'boolean' },
+    }, required: ['name', 'count', 'fillable'] } } },
+    required: ['fields'],
+};
+const FILLED_SCHEMA = {
+    type: 'object',
+    properties: Object.fromEntries([['path', { type: 'string' }], ...['filled', 'skipped', 'missing', 'empty'].map(key => [key, { type: 'array', items: { type: 'string' } }])]),
+    required: ['path', 'filled', 'skipped', 'missing', 'empty'],
+};
+const READS = { readOnlyHint: true, openWorldHint: false };
+// overwrite를 주면 기존 파일을 바꿀 수 있으므로 destructive로 알린다.
+const WRITES = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false };
 
 const TOOLS = [
     {
@@ -70,6 +112,7 @@ const TOOLS = [
                 markdown: { type: 'string', description: '변환할 Markdown 본문' },
                 outputPath: { type: 'string', description: '저장할 .hwpx 경로. 생략하면 파일을 쓰지 않고 요약만 반환한다.' },
                 title: { type: 'string', description: '문서 제목. 생략하면 첫 H1을 쓴다.' },
+                imageDir: IMAGE_DIR,
                 ...RENDER_OPTION_SCHEMA,
             },
             required: ['markdown'],
@@ -112,7 +155,7 @@ const TOOLS = [
         description:
             'PDF를 HWPX로 변환한다. PDF는 글자 좌표만 담는 레이아웃 형식이라 문단·제목·표를 '
             + '글자 크기와 좌표로 **추론**한다. 원본 복제가 아니며, 추론에 쓴 근거를 결과에 함께 돌려준다. '
-            + '그림·셀 병합·글자 서식은 가져오지 않는다. 원본 문서 파일이 있으면 그쪽이 항상 더 정확하다.',
+            + '중첩 표와 표 밖의 도형은 가져오지 않는다. 원본 문서 파일이 있으면 그쪽이 항상 더 정확하다.',
         inputSchema: {
             type: 'object',
             properties: {
@@ -197,12 +240,40 @@ const TOOLS = [
         },
     },
     {
+        name: 'list_form_fields',
+        description: 'HWPX 양식에 있는 누름틀(이름·안내문·현재 값·채울 수 있는지)을 보여 준다. fill_form을 쓰기 전에 호출하라.',
+        inputSchema: { type: 'object', properties: { path: { type: 'string', description: '양식 .hwpx 경로' } }, required: ['path'] },
+    },
+    {
+        name: 'fill_form',
+        description: '양식의 누름틀에 글을 넣어 새 .hwpx를 만든다. 누름틀 밖의 내용과 서식은 바꾸지 않는다. '
+            + '표나 여러 문단이 든 누름틀은 건드리지 않고 skipped로 알린다. 표 칸 이름(셀 필드)은 다루지 않는다.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                path: { type: 'string', description: '양식 .hwpx 경로(원본은 바뀌지 않는다)' },
+                values: { type: 'object', additionalProperties: { type: ['string', 'number'] }, description: '{"누름틀 이름": "넣을 글"}' },
+                outputPath: { type: 'string', description: '저장할 .hwpx 경로. 양식과 달라야 한다.' },
+                overwrite: RENDER_OPTION_SCHEMA.overwrite,
+            },
+            required: ['path', 'values', 'outputPath'],
+        },
+    },
+    {
         name: 'get_ir_schema',
         description:
             'ir_to_hwpx가 받는 IR 스키마와 블록 종류별 예시를 반환한다. IR을 직접 만들기 전에 호출하라.',
         inputSchema: { type: 'object', properties: {} },
     },
 ];
+
+for (const tool of TOOLS) {
+    tool.inputSchema.additionalProperties = false;
+    const reads = ['read_hwpx', 'get_ir_schema', 'list_form_fields'].includes(tool.name);
+    tool.annotations = reads ? READS : WRITES;
+    const output = tool.name === 'list_form_fields' ? FIELDS_SCHEMA : tool.name === 'fill_form' ? FILLED_SCHEMA : reads ? null : CREATED_SCHEMA;
+    if (output) tool.outputSchema = output;
+}
 
 const IR_SCHEMA_DOC = {
     description: 'To-Hwpx 공통 IR. 입력 포맷과 무관하게 같은 IR은 같은 HWPX를 만든다.',
@@ -212,11 +283,11 @@ const IR_SCHEMA_DOC = {
         blocks: 'Block[] — 본문 블록 배열',
     },
     blocks: {
-        heading: { type: 'heading', level: '1~4', text: 'string' },
+        heading: { type: 'heading', level: '1~6', text: 'string' },
         para: {
             type: 'para',
             text: 'string — 평문일 때',
-            runs: "Run[] — 서식이 있을 때. {text, bold, italic, code, underline, strike, color, href, title}",
+            runs: "Run[] — 서식이 있을 때. {text, bold, italic, code, underline, strike, color, href, title, footnote, equation}. footnote는 각주 글, equation은 한글 수식 스크립트(text에는 원문)",
         },
         list: {
             type: 'list',
@@ -235,15 +306,17 @@ const IR_SCHEMA_DOC = {
             type: 'image',
             binName: 'string — BinData 안 파일명(예: img1.png)',
             mimeType: 'image/png | image/jpeg | image/gif | image/bmp',
-            data: 'Uint8Array | base64 문자열',
-            widthHwp: 'number', heightHwp: 'number', alt: 'string(선택)',
+            data: 'base64 문자열(PNG·JPG·GIF·BMP). binName·mimeType·크기는 생략하면 자동으로 채운다',
+            widthHwp: 'number(선택)', heightHwp: 'number(선택)', alt: 'string(그림 설명, 권장)',
         },
         hr: { type: 'hr' },
         blank: { type: 'blank' },
     },
     notes: [
         '링크는 run의 href로 넣는다. http/https/mailto만 활성화된다.',
-        '표 셀 안의 링크는 현재 계약상 미지원이다(의도적 보류).',
+        '표 칸의 링크·각주·수식은 칸의 runs로 넣는다.',
+        '모르는 type이나 잘못된 모양은 위치를 적은 오류로 거절한다.',
+        'summary와 keywords(문자열)를 주면 한글 문서 정보에 기록한다.',
         'HWPUNIT: 1pt = 100, 1mm ≈ 283.465',
     ],
     example: {
@@ -275,18 +348,6 @@ function pickRenderOptions(args) {
     return o;
 }
 
-/** IR 안의 base64 이미지 데이터를 Uint8Array로 되돌린다(JSON-RPC는 바이트를 못 싣는다). */
-function reviveImageData(ir) {
-    if (!ir || !Array.isArray(ir.blocks)) return ir;
-    for (const b of ir.blocks) {
-        if (b && b.type === 'image' && typeof b.data === 'string') {
-            const base64 = b.data.replace(/^data:[^,]*,/, '');
-            b.data = new Uint8Array(Buffer.from(base64, 'base64'));
-        }
-    }
-    return ir;
-}
-
 /** 출력 경로를 검증한다. 확장자와 디렉터리 존재 여부를 먼저 본다. */
 function resolveOutputPath(outputPath) {
     const abs = path.resolve(outputPath);
@@ -296,10 +357,22 @@ function resolveOutputPath(outputPath) {
     return abs;
 }
 
-async function renderAndReport(ir, args, sourceLabel) {
-    if (args.title) ir.title = String(args.title);
+async function renderAndReport(rawIr, args, sourceLabel) {
+    const outputPath = args.outputPath ? resolveOutputPath(args.outputPath) : null;
+    const ir = await prepareIr(rawIr, { title: args.title || '', baseDir: args.imageDir ? path.resolve(args.imageDir) : '' });
+    if (args.summary) ir.summary = args.summary;
+    if (args.keywords) ir.keywords = args.keywords;
 
-    const { bytes, validation } = await irToHwpx(ir, pickRenderOptions(args));
+    const options = pickRenderOptions(args);
+    if (args.templatePath) {
+        const style = await readTemplateStyle(readInputFile(path.resolve(args.templatePath)));
+        const from = { fontName: style.fontName, fontSize: style.fontSize, paperSize: style.paperSize, orientation: style.orientation,
+            lineSpacingPercent: style.lineSpacing, marginsMm: style.marginsMm };
+        for (const [key, value] of Object.entries(from)) if (value != null && options[key] === undefined) options[key] = value;
+        applyTableHeaderBg(ir, style.tableHeaderBg);
+    }
+
+    const { bytes, validation } = await irToHwpx(ir, options);
 
     // 검증에 실패한 산출물은 파일로 쓰지 않는다. 에이전트가 "성공"으로 읽고
     // 다음 단계로 넘어가면 깨진 문서가 사람 손에 들어간다.
@@ -321,24 +394,57 @@ async function renderAndReport(ir, args, sourceLabel) {
         `  구조 검증 통과`,
     ];
 
-    if (args.outputPath) {
-        const abs = resolveOutputPath(args.outputPath);
-        fs.mkdirSync(path.dirname(abs), { recursive: true });
-        fs.writeFileSync(abs, bytes);
-        lines.push(`  저장      ${abs}`);
+    if (outputPath) {
+        writeOutput(outputPath, bytes, args.overwrite === true, 'overwrite: true');
+        lines.push(`  저장      ${outputPath}`);
     } else {
         lines.push(`  (outputPath를 주지 않아 파일로 쓰지 않았습니다)`);
     }
 
-    if (ir.notices?.length) {
-        lines.push('', '빠지거나 바뀐 내용:');
-        for (const notice of ir.notices) {
-            lines.push(`  - ${notice.message}${notice.count > 1 ? ` (${notice.count}건)` : ''}`);
-        }
-    }
+    const notices = ir.notices || [];
+    const advice = checkDocument(ir);
+    if (notices.length) lines.push('', '빠지거나 바뀐 내용:', ...notices.map(noticeLine));
+    if (advice.length) lines.push('', '읽기 쉽게 고치면 좋은 점:', ...advice.map(item => `  - ${item.message}`));
 
     lines.push('', '구조 검증은 한컴에서 실제로 보이는지까지는 보증하지 않습니다. 최종 확인은 한컴오피스에서 하세요.');
-    return { isError: false, text: lines.join('\n') };
+    return {
+        isError: false, text: lines.join('\n'),
+        data: { path: outputPath, bytes: bytes.length, paragraphs: m.paragraphs ?? 0, tables: m.tables ?? 0, rows: m.rows ?? 0,
+            cells: m.cells ?? 0, lineBreaks: m.lineBreaks ?? 0, notices, advice },
+    };
+}
+
+const noticeLine = notice => `  - ${notice.message}${notice.count > 1 ? ` (${notice.count}건)` : ''}`;
+
+/** .hwpx 입력 파일을 읽는다. */
+function readHwpxFile(file) {
+    const abs = path.resolve(file);
+    if (!/\.hwpx$/i.test(abs)) throw new Error(`.hwpx 파일이 아닙니다: ${file}`);
+    return readInputFile(abs);
+}
+
+async function listFieldsTool(args) {
+    const fields = await listFields(readHwpxFile(args.path));
+    const text = fields.length
+        ? fields.map(f => `- ${f.name}${f.count > 1 ? ` (${f.count}곳)` : ''}${f.guide ? ` — ${f.guide}` : ''}${f.value ? ` [현재: ${f.value.slice(0, 80)}]` : ''}${f.fillable ? '' : ' [채울 수 없음]'}`).join('\n')
+        : '누름틀이 없습니다.';
+    return { isError: false, text, data: { fields } };
+}
+
+async function fillFormTool(args) {
+    const outputPath = resolveOutputPath(args.outputPath);
+    if (outputPath === path.resolve(args.path)) throw new Error('outputPath가 양식과 같습니다. 다른 이름을 지정하세요.');
+    const { bytes, ...result } = await fillFields(readHwpxFile(args.path), args.values);
+    if (!result.filled.length) {
+        throw new Error(result.skipped.length ? `표나 여러 문단이 들어 있어 채울 수 없는 누름틀입니다: ${result.skipped.join(', ')}`
+            : `채운 누름틀이 없습니다. 양식의 이름: ${result.empty.join(', ') || '(없음)'}`);
+    }
+    writeOutput(outputPath, bytes, args.overwrite === true, 'overwrite: true');
+    const lines = [`누름틀 ${result.filled.length}개를 채워 저장했습니다: ${outputPath}`, `  채움: ${result.filled.join(', ')}`];
+    if (result.empty.length) lines.push(`  값을 주지 않음: ${result.empty.join(', ')}`);
+    if (result.missing.length) lines.push(`  양식에 없는 이름: ${result.missing.join(', ')}`);
+    if (result.skipped.length) lines.push(`  건드리지 않음(표·여러 문단): ${result.skipped.join(', ')}`);
+    return { isError: false, text: lines.join('\n'), data: { path: outputPath, ...result } };
 }
 
 /**
@@ -348,23 +454,8 @@ async function renderAndReport(ir, args, sourceLabel) {
  * 그림처럼 바이트를 함께 주지 않는 항목은 결과에 명시한다.
  */
 async function readHwpxTool(args) {
-    if (typeof args.path !== 'string' || !args.path.trim()) {
-        throw new Error('path가 필요합니다.');
-    }
-    const abs = path.resolve(args.path);
-    if (!/\.hwpx$/i.test(abs)) throw new Error(`.hwpx 파일이 아닙니다: ${args.path}`);
-    if (!fs.existsSync(abs)) throw new Error(`파일이 없습니다: ${abs}`);
-
     ensureNodeRuntime();
-    let parseXml;
-    try {
-        const { DOMParser } = require('@xmldom/xmldom');
-        parseXml = (xml) => new DOMParser().parseFromString(xml, 'text/xml');
-    } catch {
-        throw new Error('XML 파서가 없습니다. `npm i -D @xmldom/xmldom`을 실행하세요.');
-    }
-
-    const { ir, stats } = await hwpxToIr(fs.readFileSync(abs), { parseXml });
+    const { ir, stats, notices } = await hwpxToIr(readHwpxFile(args.path), { parseXml });
     ir.blocks = coalesceBlocks(ir.blocks);
 
     const as = String(args.as || 'markdown').toLowerCase();
@@ -388,6 +479,7 @@ async function readHwpxTool(args) {
     if (stats.images > 0) {
         notes.push(`그림 ${stats.images}개는 파일명만 참조합니다(바이트는 포함되지 않음).`);
     }
+    for (const notice of notices) notes.push(noticeLine(notice).trim().slice(2));
     if (truncated) {
         notes.push(`전체 ${body.length}자 중 ${limit}자만 반환했습니다. maxChars를 올리세요.`);
     }
@@ -414,17 +506,13 @@ async function callTool(name, args = {}) {
             return await renderAndReport(parser(args.content, 'plain'), args, args.format.toUpperCase());
         }
         case 'ir_to_hwpx': {
-            if (!args.ir || !Array.isArray(args.ir.blocks)) {
-                throw new Error('ir.blocks 배열이 필요합니다. get_ir_schema를 먼저 호출하세요.');
-            }
-            return await renderAndReport(reviveImageData(args.ir), args, 'IR');
+            return await renderAndReport(args.ir, args, 'IR');
         }
         case 'pdf_to_hwpx': {
             if (typeof args.path !== 'string' || !args.path.trim()) throw new Error('path가 필요합니다.');
             const abs = path.resolve(args.path);
             if (!/\.pdf$/i.test(abs)) throw new Error(`.pdf 파일이 아닙니다: ${args.path}`);
-            if (!fs.existsSync(abs)) throw new Error(`파일이 없습니다: ${abs}`);
-            const ir = await parsePdf(new Uint8Array(fs.readFileSync(abs)));
+            const ir = await parsePdf(new Uint8Array(readInputFile(abs)));
             const r = await renderAndReport(ir, args, 'PDF(구조 추론)');
             if (!r.isError && ir.audit) {
                 const a = ir.audit;
@@ -480,6 +568,12 @@ async function callTool(name, args = {}) {
             return r;
         }
 
+        case 'list_form_fields':
+            return await listFieldsTool(args);
+
+        case 'fill_form':
+            return await fillFormTool(args);
+
         case 'read_hwpx':
             return await readHwpxTool(args);
 
@@ -494,66 +588,121 @@ async function callTool(name, args = {}) {
 // [JSON-RPC over stdio]
 // ─────────────────────────────────────────────────────────────────────────
 
+const MODERN = 'io.modelcontextprotocol/';
+const MAX_LINE_CHARS = LIMITS.fileBytes;   // 그림을 base64로 담은 IR까지 받는다
+
 function send(msg) {
     process.stdout.write(JSON.stringify(msg) + '\n');
 }
 
-function reply(id, result) { send({ jsonrpc: '2.0', id, result }); }
-function replyError(id, code, message) { send({ jsonrpc: '2.0', id, error: { code, message } }); }
+class RpcError extends Error {
+    constructor(code, message, data) { super(message); this.code = code; this.data = data; }
+}
 
-async function handle(msg) {
-    const { id, method, params } = msg;
-
-    // 알림(notification)은 id가 없다 — 응답하지 않는다.
-    const isNotification = id === undefined || id === null;
-
-    try {
-        switch (method) {
-            case 'initialize':
-                return reply(id, {
-                    protocolVersion: PROTOCOL_VERSION,
-                    capabilities: { tools: {} },
-                    serverInfo: { name: 'tohwpx', version: VERSION },
-                });
-
-            case 'notifications/initialized':
-            case 'initialized':
-                return;
-
-            case 'tools/list':
-                return reply(id, { tools: TOOLS });
-
-            case 'tools/call': {
-                const { name, arguments: args } = params || {};
-                const r = await callTool(name, args || {});
-                return reply(id, {
-                    content: [{ type: 'text', text: r.text }],
-                    isError: r.isError === true,
-                });
-            }
-
-            case 'ping':
-                return reply(id, {});
-
-            default:
-                if (isNotification) return;
-                return replyError(id, -32601, `지원하지 않는 메서드: ${method}`);
+/** inputSchema로 인자를 검사한다. 이 서버의 스키마가 쓰는 낱말만 안다. */
+function checkArguments(schema, value, at = '') {
+    const types = [schema.type].flat().filter(Boolean);
+    const actual = value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value;
+    const label = at || 'arguments';
+    if (types.length && !types.includes(actual)) return [`${label}: ${types.join(' 또는 ')} 값이어야 합니다(받은 값: ${actual})`];
+    const errors = [];
+    if (schema.enum && !schema.enum.includes(value)) errors.push(`${label}: ${schema.enum.join('|')} 중 하나여야 합니다`);
+    if (actual === 'number' && (value < (schema.minimum ?? -Infinity) || value > (schema.maximum ?? Infinity))) errors.push(`${label}: ${schema.minimum}~${schema.maximum} 사이여야 합니다`);
+    if (actual === 'array' && schema.items) value.forEach((item, i) => errors.push(...checkArguments(schema.items, item, `${label}[${i}]`)));
+    if (actual === 'object') {
+        for (const key of schema.required || []) if (value[key] === undefined) errors.push(`${at ? `${at}.` : ''}${key}: 꼭 필요합니다`);
+        for (const [key, item] of Object.entries(value)) {
+            const rule = Object.hasOwn(schema.properties || {}, key) ? schema.properties[key] : schema.additionalProperties;
+            const where = at ? `${at}.${key}` : key;
+            if (rule === false) errors.push(`${where}: 모르는 인자입니다. 쓸 수 있는 인자: ${Object.keys(schema.properties).join(', ')}`);
+            else if (rule && item !== undefined) errors.push(...checkArguments(rule, item, where));
         }
+    }
+    return errors;
+}
+
+async function runTool(params) {
+    const tool = TOOLS.find(item => item.name === params?.name);
+    if (!tool) throw new RpcError(-32602, `알 수 없는 도구: ${params?.name}`);
+    try {
+        const args = params.arguments ?? {};
+        const errors = checkArguments(tool.inputSchema, args);
+        if (errors.length) throw new Error(`입력값을 확인하세요.\n${errors.slice(0, 10).map(e => `  - ${e}`).join('\n')}`);
+        for (const [key, value] of Object.entries(args)) {
+            if (typeof value === 'string' && value.length > LIMITS.textBytes) throw new Error(`${key}가 너무 깁니다(한도 ${LIMITS.textBytes / 1048576}MB).`);
+        }
+        const r = await callTool(tool.name, args);
+        return { content: [{ type: 'text', text: r.text }], ...(r.data ? { structuredContent: r.data } : {}), isError: r.isError === true };
     } catch (err) {
-        if (isNotification) return;
         // 도구 실행 오류는 프로토콜 오류가 아니라 결과로 돌려준다 —
         // 그래야 에이전트가 원인을 읽고 스스로 고칠 수 있다.
-        if (method === 'tools/call') {
-            return reply(id, {
-                content: [{ type: 'text', text: `오류: ${err.message || err}` }],
-                isError: true,
-            });
-        }
-        return replyError(id, -32603, err.message || String(err));
+        return { content: [{ type: 'text', text: `오류: ${err.message || err}` }], isError: true };
     }
 }
 
+/** 2026-07-28 요청인지 확인한다. 요청마다 버전과 기능 선언이 있어야 한다. */
+function isModernRequest(method, params) {
+    const version = params?._meta?.[`${MODERN}protocolVersion`];
+    if (version === undefined) {
+        if (method === 'server/discover') throw new RpcError(-32602, `_meta에 ${MODERN}protocolVersion이 필요합니다.`);
+        return false;
+    }
+    if (!MODERN_VERSIONS.includes(version)) throw new RpcError(-32022, 'Unsupported protocol version', { supported: [...MODERN_VERSIONS, ...LEGACY_VERSIONS], requested: String(version) });
+    const capabilities = params._meta[`${MODERN}clientCapabilities`];
+    if (!capabilities || typeof capabilities !== 'object') throw new RpcError(-32602, `_meta에 ${MODERN}clientCapabilities가 필요합니다.`);
+    return true;
+}
+
+async function dispatch(method, params) {
+    const modern = isModernRequest(method, params);
+    const cacheable = modern ? { ttlMs: 3600000, cacheScope: 'public' } : {};
+    let result;
+    switch (method) {
+        case 'server/discover':
+            result = { supportedVersions: [...MODERN_VERSIONS, ...LEGACY_VERSIONS], capabilities: CAPABILITIES, instructions: INSTRUCTIONS, ...cacheable };
+            break;
+        case 'initialize': {
+            const wanted = params?.protocolVersion;
+            return { protocolVersion: LEGACY_VERSIONS.includes(wanted) ? wanted : LEGACY_VERSIONS[0], capabilities: CAPABILITIES, serverInfo: SERVER_INFO, instructions: INSTRUCTIONS };
+        }
+        case 'tools/list': result = { tools: TOOLS, ...cacheable }; break;
+        case 'tools/call': result = await runTool(params); break;
+        case 'ping':
+            if (!modern) return {};
+            // 2026-07-28에는 ping이 없다.
+        // falls through
+        default: throw new RpcError(-32601, `지원하지 않는 메서드: ${method}`);
+    }
+    return modern ? { resultType: 'complete', ...result, _meta: { [`${MODERN}serverInfo`]: SERVER_INFO } } : result;
+}
+
+/** 처리 중인 요청. 취소되면 답하지 않고, 입력이 닫히면 모두 끝낸 뒤 종료한다. */
+const inflight = new Map();
+
+async function handle(msg) {
+    if (!msg || typeof msg !== 'object' || Array.isArray(msg) || typeof msg.method !== 'string') {
+        return send({ jsonrpc: '2.0', id: msg?.id ?? null, error: { code: -32600, message: '잘못된 요청입니다.' } });
+    }
+    const { id, method, params } = msg;
+    if (id === undefined || id === null) {   // 알림 — 응답하지 않는다
+        if (method === 'notifications/cancelled') inflight.delete(params?.requestId);
+        return;
+    }
+    const ticket = {};
+    inflight.set(id, ticket);
+    let reply;
+    try { reply = { result: await dispatch(method, params) }; }
+    catch (err) {
+        reply = { error: { code: err instanceof RpcError ? err.code : -32603, message: err.message || String(err), ...(err.data ? { data: err.data } : {}) } };
+    }
+    if (inflight.get(id) !== ticket) return;
+    inflight.delete(id);
+    send({ jsonrpc: '2.0', id, ...reply });
+}
+
+const running = new Set();
 let buffer = '';
+let skipping = false;
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', chunk => {
     buffer += chunk;
@@ -561,16 +710,26 @@ process.stdin.on('data', chunk => {
     while ((nl = buffer.indexOf('\n')) >= 0) {
         const line = buffer.slice(0, nl).trim();
         buffer = buffer.slice(nl + 1);
+        if (skipping) { skipping = false; continue; }
         if (!line) continue;
         let msg;
         try {
             msg = JSON.parse(line);
         } catch {
-            replyError(null, -32700, 'JSON 파싱 실패');
+            send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'JSON 파싱 실패' } });
             continue;
         }
-        handle(msg);
+        const job = handle(msg).finally(() => running.delete(job));
+        running.add(job);
+    }
+    if (buffer.length > MAX_LINE_CHARS) {
+        if (!skipping) send({ jsonrpc: '2.0', id: null, error: { code: -32600, message: '요청이 너무 큽니다.' } });
+        skipping = true;
+        buffer = '';
     }
 });
 
-process.stdin.on('end', () => process.exit(0));
+process.stdin.on('end', async () => {
+    while (running.size) await Promise.allSettled(running);
+    process.stdout.write('', () => process.exit(0));
+});
