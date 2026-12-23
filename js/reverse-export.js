@@ -39,7 +39,7 @@ export async function loadRhwpCore() {
             await mod.default();
         } catch (err) {
             _rhwpPromise = null;   // 네트워크 실패는 재시도 가능해야 한다
-            throw new Error('HWP 내보내기 엔진을 불러오지 못했습니다(네트워크 확인 후 다시 시도해 주세요).');
+            throw new Error('HWP 내보내기 엔진을 불러오지 못했습니다(처음 한 번은 인터넷 연결이 필요합니다. 연결 후 다시 시도해 주세요).');
         }
         return mod;
     })();

@@ -2873,7 +2873,7 @@ async function parseHwp5WithRhwp(buffer, ir) {
         await rhwp.default();
         HwpDocument = rhwp.HwpDocument;
     } catch (err) {
-        throw new Error('HWP5 읽기 엔진을 불러오지 못했습니다(네트워크 확인 후 다시 시도하거나, 한컴오피스에서 HWPX로 다시 저장해 주세요).');
+        throw new Error('HWP5 읽기 엔진을 불러오지 못했습니다(처음 한 번은 인터넷 연결이 필요합니다. 연결 후 다시 시도하거나, 한컴오피스에서 HWPX로 다시 저장해 주세요).');
     }
 
     let doc;

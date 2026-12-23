@@ -19,7 +19,7 @@ GitHub Actions의 `운영 서비스 감시`가 15분마다 두 주소의 응답,
 
 Pages 배포는 `release-gates`와 `browser-compatibility`를 병렬 실행하고 둘이 모두 성공해야 `deploy`가 시작된다. 전자는 로컬과 같은 `npm run test:release`, 후자는 Chromium·Firefox·WebKit smoke를 실행한다. 개별 게이트를 워크플로에 다시 나열하거나 package gate를 중복 실행하지 않는다.
 
-서비스워커는 필수 앱 셸을 `cache.addAll()`로 원자적으로 설치한다. 일부 파일만 저장된 채 새 버전이 활성화되면 오프라인에서 ES module import가 조용히 끊기므로, 하나라도 실패하면 이전 정상 서비스워커를 유지한다.
+서비스워커는 필수 앱 셸을 `cache.addAll()`로 원자적으로 설치한다. PDF·HWP 엔진은 `LAZY_ENGINES`에 두고 첫 사용 때 보관한다. 경로에 버전이 있으므로 엔진을 올리면 새 경로를 쓴다. 일부 파일만 저장된 채 새 버전이 활성화되면 오프라인에서 ES module import가 조용히 끊기므로, 하나라도 실패하면 이전 정상 서비스워커를 유지한다.
 
 Pages는 현재판과 직전판을 별도 디렉터리로 배포한다. 현재판 캐시는 `to-hwpx-v`, 직전판 캐시는 `to-hwpx-legacy-` 접두사만 정리해 서로의 오프라인 캐시를 삭제하지 않는다. 직전판은 새 코드로 재빌드하지 않고 고정 커밋을 그대로 스테이징한다.
 

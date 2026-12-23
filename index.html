@@ -188,7 +188,7 @@
                     </li>
                     <li>
                         <!-- [주의] id="open-changelog"는 app.js에서 관리자 모드일 때 업데이트 내역 모달을 여는 연결값 -->
-                        <button class="util-changelog-btn" id="open-changelog" aria-label="버전 정보">📋 v4.22.2</button>
+                        <button class="util-changelog-btn" id="open-changelog" aria-label="버전 정보">📋 v4.22.3</button>
                     </li>
                 </ul>
             </nav>
@@ -200,9 +200,8 @@
 <nav id="workspace-steps" class="workspace-steps" aria-label="변환 진행 단계" hidden>
     <div class="container workspace-steps-inner">
         <button type="button" data-workspace-route="start"><span>1</span>입력</button>
-        <button type="button" data-workspace-route="prepare"><span>2</span>준비</button>
-        <button type="button" data-workspace-route="settings"><span>3</span>설정·미리보기</button>
-        <button type="button" data-workspace-route="result"><span>4</span>결과</button>
+        <button type="button" data-workspace-route="settings"><span>2</span>설정·미리보기</button>
+        <button type="button" data-workspace-route="result"><span>3</span>결과</button>
     </div>
 </nav>
 
@@ -343,7 +342,6 @@
                     </div>
                     <!-- 선택한 파일 목록(배치) — 2개 이상일 때 app.js renderQueueList()가 채움 -->
                     <div id="file-queue" class="file-queue" hidden aria-label="선택한 파일 목록"></div>
-                    <button type="button" class="prepare-continue" data-workspace-route="settings">계속: 설정·미리보기 →</button>
                 </div>
 
                 <!-- ── 모드 2: 직접 입력 (텍스트 기반 포맷을 붙여넣어 변환) ── -->
@@ -489,6 +487,15 @@
                             <p>이 값으로 HWPX가 만들어집니다. 필요하면 변환 전에 바로 바꾸세요.</p>
                         </div>
                         <span id="advanced-settings-summary" class="document-shape-summary">현재: 휴먼명조 · 12pt · 줄 160% · A4 · 세로</span>
+                    </div>
+                    <div class="style-preset-row">
+                        <span id="style-preset-label">빠른 설정</span>
+                        <div class="seg-control" role="group" aria-labelledby="style-preset-label">
+                            <button type="button" class="seg-btn" data-style-preset="general" aria-pressed="false">일반</button>
+                            <button type="button" class="seg-btn" data-style-preset="report" aria-pressed="false">보고서</button>
+                            <button type="button" class="seg-btn" data-style-preset="official" aria-pressed="false">공문</button>
+                        </div>
+                        <span id="style-preset-note" class="style-preset-note" aria-live="polite"></span>
                     </div>
                     <div class="options-grid-4col document-shape-grid">
                         <div class="form-row">
@@ -819,6 +826,8 @@
                 <pre id="ir-preview" hidden aria-label="IR 미리보기"><code id="ir-content">파일을 업로드하면 중간 표현(IR)이 여기에 표시됩니다.</code></pre>
                     </div>
                 </details>
+
+                <button type="button" id="preview-before-btn" class="btn-secondary-export btn-preview-before" hidden>👁 변환 전 미리보기</button>
 
                 <!-- 변환 시작 버튼 -->
                 <button id="convert-btn"

@@ -96,8 +96,6 @@ function startServer() {
     await page.locator('.site-logo').click();
     await page.waitForFunction(() => location.hash === '#/start');
     await page.setInputFiles('#file-input', path.join(__dirname, 'fixtures', 'sample.md'));
-    await page.waitForFunction(() => location.hash === '#/prepare');
-    await page.locator('.prepare-continue').click();
     await page.waitForFunction(() => location.hash === '#/settings');
     await page.locator('#convert-btn').click();
     await page.locator('.result-card').waitFor({ state: 'visible', timeout: 30000 });

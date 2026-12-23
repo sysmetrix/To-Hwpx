@@ -48,7 +48,6 @@ function startServer() {
   await page.waitForFunction(() => window.JSZip && window.marked && window.__appReady, null, { timeout: 30000 });
 
   await page.setInputFiles('#file-input', path.join(__dirname, 'fixtures', 'sample.md'));
-  await page.locator('.prepare-continue').click();
   await page.waitForFunction(() => document.body.dataset.workspaceRoute === 'settings');
   await page.locator('.advanced-settings > summary').click();
   await page.locator('#paper-size').selectOption('A3');

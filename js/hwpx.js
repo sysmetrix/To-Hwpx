@@ -1711,11 +1711,16 @@ async function buildSection(ir, marginsHwp, paperKey, landscape = false, customB
     };
 
     // ── 본문 블록 ──────────────────────────────────────────────────────
-    let _sectionBlockCount = 0;
+    let _lastYield = Date.now();
     for (const block of removeHrSpacerBlanks(ir.blocks)) {
         // 부록처럼 표·문단이 수백~수천 개인 대형 문서에서 브라우저가 "응답 없음"을 띄우지
         // 않도록, 순수 문자열 조립 루프 중간중간 이벤트 루프에 제어권을 양보한다.
-        if (++_sectionBlockCount % 15 === 0) await new Promise(resolve => setTimeout(resolve, 0));
+        // 블록 수가 아니라 시간으로 센다. 개수로 세면 가벼운 문단만 많은 문서가 대기 시간으로 느려지고,
+        // 백그라운드 탭에서는 양보 한 번이 1초로 늘어난다.
+        if (Date.now() - _lastYield > 40) {
+            await new Promise(resolve => setTimeout(resolve, 0));
+            _lastYield = Date.now();
+        }
         const bt = block.type;
 
         if (bt === 'heading') {

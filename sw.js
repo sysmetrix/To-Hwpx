@@ -12,7 +12,7 @@
 'use strict';
 
 const CACHE_PREFIX = 'to-hwpx-v';
-const CACHE_VERSION = 'to-hwpx-v4.22.2';
+const CACHE_VERSION = 'to-hwpx-v4.22.3';
 
 // 설치 시 미리 캐시할 파일 목록 (앱 셸)
 // [주의] 절대경로(/)가 아닌 상대경로(./)를 사용해야 함.
@@ -28,13 +28,6 @@ const APP_SHELL = [
     './js/vendor/jszip-3.10.1.min.js',
     './js/vendor/marked-18.0.11.min.js',
     './js/vendor/xlsx-0.20.3.full.min.js',
-    './js/vendor/rhwp-core-0.8.4/rhwp.js',
-    './js/vendor/rhwp-core-0.8.4/rhwp_bg.wasm',
-    './js/vendor/pdfjs-6.3.289/pdf.min.mjs',
-    './js/vendor/pdfjs-6.3.289/pdf.worker.min.mjs',
-    './js/vendor/pdfjs-6.3.289/cmaps/Adobe-Korea1-UCS2.bcmap',
-    './js/vendor/pdfjs-6.3.289/cmaps/UniKS-UCS2-H.bcmap',
-    './js/vendor/pdfjs-6.3.289/cmaps/UniKS-UCS2-V.bcmap',
     './js/core/runtime.js',
     './js/docx-audit.js',
     './js/gov-doc.js',
@@ -89,7 +82,29 @@ const APP_SHELL = [
     './legal.css',
 ];
 
-const CACHEABLE_URLS = new Set(APP_SHELL.map(url => new URL(url, self.location.href).href));
+// 처음 쓸 때 받아서 보관하는 무거운 엔진(약 10MB). 첫 방문에 모두 받게 하지 않는다.
+// 파일 이름에 버전이 들어 있어 내용이 바뀌지 않으므로, 새 앱 버전으로 넘어갈 때 옛 캐시에서 옮겨 온다.
+const LAZY_ENGINES = [
+    './js/vendor/rhwp-core-0.8.4/rhwp.js',
+    './js/vendor/rhwp-core-0.8.4/rhwp_bg.wasm',
+    './js/vendor/pdfjs-6.3.289/pdf.min.mjs',
+    './js/vendor/pdfjs-6.3.289/pdf.worker.min.mjs',
+    './js/vendor/pdfjs-6.3.289/cmaps/Adobe-Korea1-UCS2.bcmap',
+    './js/vendor/pdfjs-6.3.289/cmaps/UniKS-UCS2-H.bcmap',
+    './js/vendor/pdfjs-6.3.289/cmaps/UniKS-UCS2-V.bcmap',
+];
+const LAZY_URLS = LAZY_ENGINES.map(url => new URL(url, self.location.href).href);
+
+async function carryOverEngines() {
+    const cache = await caches.open(CACHE_VERSION);
+    await Promise.all(LAZY_URLS.map(async url => {
+        if (await cache.match(url)) return;
+        const saved = await caches.match(url);
+        if (saved) await cache.put(url, saved);
+    }));
+}
+
+const CACHEABLE_URLS = new Set([...APP_SHELL, ...LAZY_ENGINES].map(url => new URL(url, self.location.href).href));
 
 function isCacheableRequest(request) {
     if (request.method !== 'GET') return false;
@@ -122,7 +137,7 @@ self.addEventListener('install', event => {
 // ── 활성화 이벤트: 오래된 캐시 삭제 ────────────────────────────────
 self.addEventListener('activate', event => {
     event.waitUntil(
-        caches.keys().then(keys =>
+        carryOverEngines().catch(() => {}).then(() => caches.keys()).then(keys =>
             Promise.all(
                 keys
                     .filter(key => key.startsWith(CACHE_PREFIX) && key !== CACHE_VERSION)

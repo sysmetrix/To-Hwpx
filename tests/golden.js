@@ -1591,9 +1591,12 @@ async function validateOfflineAppShell(page, context) {
     keys: await caches.keys(),
     index: !!(await caches.match(new URL('index.html', location.href))),
     root: !!(await caches.match(new URL('./', location.href))),
+    heavy: (await Promise.all((await caches.keys()).map(async key => (await (await caches.open(key)).keys()).map(r => r.url)))).flat()
+      .filter(url => /rhwp_bg\.wasm|pdf\.worker/.test(url)),
   }));
   assert(warmCache.index && warmCache.root,
     `offline: 전환 전 앱 셸 캐시 누락 (${JSON.stringify(warmCache)})`);
+  assert(warmCache.heavy.length === 0, `offline: 첫 방문에 무거운 엔진까지 받음 (${warmCache.heavy})`);
 
   await context.setOffline(true);
   try {

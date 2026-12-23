@@ -213,6 +213,8 @@ function initApp() {
     initHelpDots();             // 설정 라벨의 짧은 도움말 버튼
     initQuickGuide();           // 닫아도 남는 첫 사용 흐름 안내
     initUnsavedWorkGuard();     // 저장하지 않은 작업이 있을 때 닫기 전 확인
+    initStylePresets();         // 일반·보고서·공문 빠른 설정
+    document.getElementById('preview-before-btn')?.addEventListener('click', event => previewBeforeConvert(event.currentTarget));
     initResetButton();          // 현재 선택 파일과 변환 옵션 초기화
     initTheme();                // 다크/라이트 테마 토글·시스템 동기화
     showFormatHintPlaceholder();// 파일 선택 전 포맷 힌트 영역 안내(빈칸 방지)
@@ -3514,6 +3516,8 @@ function updateConvertButton(enabled) {
         btn.classList.remove('is-ready');
     }
     const n = state.queue.length;
+    const before = document.getElementById('preview-before-btn');
+    if (before) before.hidden = !(enabled && state.inputMode === 'upload' && n === 1);
     let label;
     if (state.inputMode === 'paste') {
         label = !enabled
@@ -3554,6 +3558,43 @@ function collectWorkspaceOptions() {
         pageMargins: { ...state.pageMargins },
         autoDownload: state.autoDownload,
     };
+}
+
+/**
+ * 빠른 설정 — 글자 크기·줄 간격·쪽 번호·제목·표·공문서 들여쓰기를 한 번에 바꾼다.
+ * 글꼴·용지·여백은 기관마다 달라 건드리지 않는다.
+ */
+const STYLE_PRESETS = {
+    general:  { note: '12pt · 줄 160% · 쪽 번호 없음', options: { fontSize: 12, lineSpacing: 160, headingStyle: 'standard', tableStyle: 'standard', pageNumber: 'none', govDocIndent: false } },
+    report:   { note: '14pt · 줄 160% · 큰 제목 · 표 머리행 음영 · 쪽 번호 가운데', options: { fontSize: 14, lineSpacing: 160, headingStyle: 'prominent', tableStyle: 'report', pageNumber: 'center', govDocIndent: false } },
+    official: { note: '12pt · 줄 160% · 1. 가. 1) 항목 들여쓰기', options: { fontSize: 12, lineSpacing: 160, headingStyle: 'standard', tableStyle: 'standard', pageNumber: 'none', govDocIndent: true } },
+};
+
+/** 현재 설정과 정확히 같은 빠른 설정만 눌린 상태로 보인다. */
+function syncStylePresetUi() {
+    let active = '';
+    for (const [name, preset] of Object.entries(STYLE_PRESETS)) {
+        if (Object.entries(preset.options).every(([key, value]) => String(state[key]) === String(value))) active = name;
+    }
+    document.querySelectorAll('[data-style-preset]').forEach(btn => {
+        const on = btn.dataset.stylePreset === active;
+        btn.classList.toggle('is-active', on);
+        btn.setAttribute('aria-pressed', String(on));
+    });
+    const note = document.getElementById('style-preset-note');
+    const text = active ? STYLE_PRESETS[active].note : '직접 바꾼 설정';
+    if (note && note.textContent !== text) note.textContent = text;
+}
+
+function initStylePresets() {
+    document.querySelectorAll('[data-style-preset]').forEach(btn => btn.addEventListener('click', () => {
+        applyWorkspaceOptions(STYLE_PRESETS[btn.dataset.stylePreset].options);
+        syncStylePresetUi();
+    }));
+    // 개별 설정이 바뀌면 눌림 표시도 따라간다.
+    const panel = document.querySelector('.options-panel');
+    for (const type of ['change', 'click']) panel?.addEventListener(type, () => queueMicrotask(syncStylePresetUi));
+    syncStylePresetUi();
 }
 
 /** 저장된 설정을 기존 컨트롤 계약과 localStorage 키를 통해 복원한다. */
@@ -5449,9 +5490,15 @@ function showToast(html, { timeout = 4000 } = {}) {
     const toast = document.createElement('div');
     toast.id        = 'app-toast';
     toast.className = 'app-toast';
+    toast.setAttribute('role', 'status');
     // eslint-disable-next-line no-unsanitized/property -- callers pass static strings or escHtml()-wrapped values; see showToast call sites
     toast.innerHTML = `${html}<button class="app-toast-close" aria-label="닫기">✕</button>`;
+    // 빈 상태로 먼저 붙인 뒤 내용을 넣어야 화면낭독기가 새 알림으로 읽는다.
+    const toastHtml = toast.innerHTML;
+    toast.replaceChildren();
     document.body.appendChild(toast);
+    // eslint-disable-next-line no-unsanitized/property -- 바로 위에서 만든 같은 문자열을 되돌린다
+    toast.innerHTML = toastHtml;
 
     const close = () => { clearTimeout(showToast._timer); toast.remove(); };
     toast.querySelector('.app-toast-close').addEventListener('click', close);
@@ -5664,7 +5711,7 @@ function resetConverterState() {
         'tohwpx_orientation', 'tohwpx_lineSpacing', 'tohwpx_showHorizontalRules',
         'tohwpx_paragraphSpacing', 'tohwpx_headingStyle', 'tohwpx_tableStyle',
         'tohwpx_linkStyle', 'tohwpx_imageMaxWidth', 'tohwpx_imageAlign', 'tohwpx_titleBodyPolicy',
-        'tohwpx_stylePolicy', 'tohwpx_pageNumber'
+        'tohwpx_stylePolicy', 'tohwpx_pageNumber', 'tohwpx_govDocIndent'
     ]) {
         localStorage.removeItem(key);
     }
@@ -5710,8 +5757,11 @@ function resetConverterState() {
     }
     applyOrientationUi('portrait');
     applyHrDisplayUi(false);
+    state.govDocIndent = false;
+    applyGovDocUi(false);
     updateMarginPreview();
     updateAdvancedSettingsSummary();
+    syncStylePresetUi();
     updateConvertButton(false);
     showToast('<strong>↺ 초기화 완료</strong> <span>선택 파일과 변환 옵션을 기본값으로 되돌렸습니다.</span>');
     requestAnimationFrame(() => window.scrollTo({ top: 0, left: 0, behavior: 'smooth' }));
@@ -6038,6 +6088,78 @@ function applyPreviewPaper(pageEl) {
     pageEl.dataset.orientation = landscape ? 'landscape' : 'portrait';
 }
 
+/**
+ * 여러 쪽에 걸칠 수 있는 블록을 [빈 껍데기 만들기, 조각들]로 나눈다. 못 나누면 null.
+ * 한글도 표를 행 단위로 넘기므로 같은 단위로 나눈다. 세로 병합된 행은 한 조각으로 묶는다.
+ */
+function previewPieces(node) {
+    if (node.matches('table')) {
+        const rows = Array.from(node.rows);
+        const headerRow = rows[0]?.querySelector('th') ? rows.shift() : null;
+        const pieces = [];
+        for (let i = 0; i < rows.length;) {
+            let end = i + 1;
+            for (let r = i; r < end; r++) {
+                for (const cell of rows[r].cells) end = Math.min(rows.length, Math.max(end, r + cell.rowSpan));
+            }
+            pieces.push(rows.slice(i, end));
+            i = end;
+        }
+        return {
+            pieces,
+            shell: () => {
+                const table = node.cloneNode(false);
+                const body = document.createElement('tbody');
+                if (headerRow) body.append(headerRow.cloneNode(true));
+                table.append(body);
+                return { root: table, add: piece => body.append(...piece), remove: piece => piece.forEach(row => row.remove()) };
+            },
+        };
+    }
+    if (node.matches('pre')) {
+        const lines = node.textContent.split('\n');
+        return {
+            pieces: lines,
+            shell: () => {
+                const pre = node.cloneNode(false);
+                const code = document.createElement('code');
+                pre.append(code);
+                const own = [];
+                const draw = () => { code.textContent = own.join('\n'); };
+                return { root: pre, add: line => { own.push(line); draw(); }, remove: () => { own.pop(); draw(); } };
+            },
+        };
+    }
+    if (node.matches('.ir-list, blockquote')) {
+        return {
+            pieces: Array.from(node.children),
+            shell: () => {
+                const root = node.cloneNode(false);
+                return { root, add: piece => root.append(piece), remove: piece => piece.remove() };
+            },
+        };
+    }
+    return null;
+}
+
+/** 화면이 종이보다 좁으면 종이째 줄인다. 쪽 나눔은 항상 같은 폭에서 하므로 쪽수는 기기와 무관하다. */
+function fitPreviewZoom(irBox) {
+    const page = irBox?.querySelector('.ir-page');
+    if (!page) return;
+    const style = getComputedStyle(irBox);
+    const available = irBox.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    const natural = parseFloat(page.style.getPropertyValue('--preview-page-width')) || 720;
+    const scale = Math.min(1, Math.max(0.2, available / natural));
+    // zoom은 글자를 다시 배치해 쪽이 넘칠 수 있다. 배치는 그대로 두고 그림처럼 줄인 뒤 남는 자리만 당긴다.
+    const pages = Array.from(irBox.querySelectorAll('.ir-page'));
+    const heights = pages.map(node => node.offsetHeight);
+    pages.forEach((node, index) => {
+        node.style.transform = scale < 1 ? `scale(${scale})` : '';
+        node.style.margin = scale < 1
+            ? `0 ${(scale - 1) * natural}px ${(scale - 1) * heights[index] + 24}px 0` : '';
+    });
+}
+
 function paginatePreview(irBox) {
     const firstPage = irBox?.querySelector('.ir-page');
     if (!firstPage) return 0;
@@ -6051,24 +6173,54 @@ function paginatePreview(irBox) {
         const base = PREVIEW_PAPER_MM[state.paperSize] || PREVIEW_PAPER_MM.A4;
         const widthMm = state.orientation === 'landscape' ? base.height : base.width;
         const heightMm = state.orientation === 'landscape' ? base.width : base.height;
-        page.style.height = `${Math.round(page.getBoundingClientRect().width * heightMm / widthMm)}px`;
+        page.style.height = `${Math.round(parseFloat(page.style.getPropertyValue('--preview-page-width')) * heightMm / widthMm)}px`;
     };
     sizePage(firstPage);
 
-    for (const node of content) {
-        let page = pages[pages.length - 1];
-        page.appendChild(node);
-        if (page.scrollHeight <= page.clientHeight + 1 || page.children.length === 1) continue;
-
-        node.remove();
-        page = document.createElement('div');
+    const current = () => pages[pages.length - 1];
+    const overflows = () => current().scrollHeight > current().clientHeight + 1;
+    const addPage = () => {
+        const page = document.createElement('div');
         page.className = 'ir-page';
         irBox.appendChild(page);
         pages.push(page);
         sizePage(page);
-        page.appendChild(node);
+    };
+    // 한 쪽보다 큰 한 덩어리(아주 긴 칸 등)는 자르지 않고 종이를 늘려 전부 보여 준다.
+    const growPage = () => { current().style.height = 'auto'; current().style.aspectRatio = 'auto'; };
+
+    for (const node of content) {
+        current().appendChild(node);
+        if (!overflows()) continue;
+        node.remove();
+
+        const split = previewPieces(node);
+        if (!split || split.pieces.length < 2) {
+            if (current().children.length) addPage();
+            current().appendChild(node);
+            if (overflows()) growPage();
+            continue;
+        }
+        let shell = split.shell();
+        let filled = 0;
+        current().appendChild(shell.root);
+        for (const piece of split.pieces) {
+            shell.add(piece);
+            if (!overflows()) { filled++; continue; }
+            if (filled || current().children.length > 1) {
+                shell.remove(piece);
+                if (!filled) shell.root.remove();
+                addPage();
+                shell = split.shell();
+                current().appendChild(shell.root);
+                shell.add(piece);
+            }
+            filled = 1;
+            if (overflows()) growPage();
+        }
     }
 
+    fitPreviewZoom(irBox);
     return pages.length;
 }
 
@@ -6083,6 +6235,8 @@ function openPreview(blob) {
     const countEl = document.getElementById('preview-pagecount');
     if (countEl) countEl.textContent = '';
     if (wrap) wrap.hidden = true;          // 정밀(rhwp) 영역은 기본 숨김
+    const precise = document.getElementById('open-rhwp-precise');
+    if (precise) precise.hidden = !blob;   // 변환 전에는 정밀 뷰어에 넘길 HWPX가 없다
     if (irBox) {
         irBox.hidden = false;
         // eslint-disable-next-line no-unsanitized/property -- escHtml(state.ir.title) and irBlocksToHtml() apply escHtml() to all user content
@@ -6098,6 +6252,27 @@ function openPreview(blob) {
     }
     if (countEl && !countEl.textContent) {
         countEl.textContent = `${state.paperSize || 'A4'} · ${state.orientation === 'landscape' ? '가로' : '세로'}`;
+    }
+}
+
+window.addEventListener('resize', () => fitPreviewZoom(document.getElementById('preview-ir')));
+
+/** 변환하지 않고 현재 설정으로 읽은 내용을 미리 본다(단일 파일). */
+async function previewBeforeConvert(button) {
+    const item = state.queue[0];
+    if (!item || state.isConverting) return;
+    const label = button.textContent;
+    button.disabled = true;
+    button.textContent = '파일을 읽는 중…';
+    try {
+        state.ir = await getPreparedIrForFile(item.file);
+        openPreview(null);
+    } catch (error) {
+        const failure = classifyConversionError(error, item.ext);
+        showToast(`<strong>미리보기를 만들 수 없습니다</strong> <span>${escHtml(failure.action)}</span>`, { timeout: 6000 });
+    } finally {
+        button.disabled = false;
+        button.textContent = label;
     }
 }
 
