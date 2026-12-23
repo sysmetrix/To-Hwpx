@@ -1,12 +1,12 @@
 # To HWPX 운영 기준
 
-최종 갱신: 2026-09-07
+최종 갱신: 2026-12-24
 
 ## 서비스 등급과 목표
 
 - 정식 주소: `https://to-hwpx.vercel.app/`
 - 재해복구 미러: `https://sysmetrix.github.io/To-Hwpx/`
-- 직전 화면: `https://sysmetrix.github.io/To-Hwpx/legacy/v4.21.6/` (커밋 `b8999b4ff8b6dd11c591983bc8516a5b8fad2f63` 고정)
+- 직전 화면: `https://sysmetrix.github.io/To-Hwpx/legacy/v<직전 버전>/` (버전·커밋의 단일 출처는 [release.json](release.json), `node qa/bump-version.js --write`가 갱신)
 - 월 가용성 목표: 99.9%
 - 운영 감지 목표: 15분 이내
 - P0(전체 접속/다운로드 불가, 문서 외부 전송) 대응 시작: 감지 후 30분 이내
@@ -14,6 +14,8 @@
 - 롤백 목표: 결정 후 10분 이내
 
 GitHub Actions의 `운영 서비스 감시`가 15분마다 두 주소의 응답, 배포 버전, Vercel 보안 헤더, 핵심 vendor 해시를 확인한다. 실패 알림 수신자는 저장소 Watch 설정에서 Actions 알림을 활성화한다.
+
+이 감시는 보조 수단이다. GitHub는 예약 실행을 보장하지 않아 실제 간격이 몇 시간까지 벌어지고, 저장소 활동이 60일 없으면 예약 워크플로를 자동으로 끈다(2026-11-26~12-24에 실제로 꺼져 있었다). 워크플로가 매번 스스로를 다시 활성화해 자동 중지를 막지만, 15분 감지 목표를 지키려면 외부 업타임 서비스에 두 주소를 등록해야 한다. 이 등록은 계정이 필요해 운영자가 직접 한다.
 
 Pages 배포는 `release-gates`와 `browser-compatibility`를 병렬 실행하고 둘이 모두 성공해야 `deploy`가 시작된다. 전자는 로컬과 같은 `npm run test:release`, 후자는 Chromium·Firefox·WebKit smoke를 실행한다. 개별 게이트를 워크플로에 다시 나열하거나 package gate를 중복 실행하지 않는다.
 
@@ -28,8 +30,8 @@ Pages는 현재판과 직전판을 별도 디렉터리로 배포한다. 현재�
 3. `node tests/orientation-e2e.js`.
 4. `qa/release-qa.md`의 해당 버전 자동·수동 항목 기록.
 5. 버전 범프 및 `changelog.json` 일치 확인.
-6. PR에서 Pages 워크플로 성공 확인 후 병합.
-7. Vercel과 Pages 모두 새 버전이고 Pages 직전판이 v4.21.6으로 고정됐는지 `node qa/production-smoke.js`로 확인.
+6. PR에서 `전체 릴리스 게이트`와 `브라우저 호환성` 통과 후 병합. 두 검사는 main의 필수 체크이며, 실패하면 병합할 수 없다(Vercel은 main 병합 즉시 배포하므로 병합 전 차단이 유일한 방어선이다).
+7. Vercel과 Pages 모두 새 버전이고 Pages 직전판이 release.json과 같은지 `node qa/production-smoke.js`로 확인.
 8. 한컴오피스 시각 검증 결과와 확인자·환경을 릴리스 QA에 기록.
 
 테스트한 커밋 SHA는 PR merge SHA 및 GitHub Actions 실행의 `head_sha`와 일치해야 한다. 운영 배포가 다른 SHA를 가리키면 출시 승인을 취소한다.

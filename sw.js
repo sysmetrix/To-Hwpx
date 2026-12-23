@@ -12,7 +12,7 @@
 'use strict';
 
 const CACHE_PREFIX = 'to-hwpx-v';
-const CACHE_VERSION = 'to-hwpx-v4.21.7';
+const CACHE_VERSION = 'to-hwpx-v4.22.0';
 
 // 설치 시 미리 캐시할 파일 목록 (앱 셸)
 // [주의] 절대경로(/)가 아닌 상대경로(./)를 사용해야 함.
@@ -111,7 +111,10 @@ function cacheKeyForRequest(request) {
 self.addEventListener('install', event => {
     event.waitUntil(
         caches.open(CACHE_VERSION)
-            .then(cache => cache.addAll(APP_SHELL))
+            .then(cache => cache.addAll(
+                // HTTP 캐시에 남은 이전 판이 새 버전 캐시에 섞이지 않게 서버에 다시 확인한다.
+                APP_SHELL.map(url => new Request(url, { cache: 'no-cache' }))
+            ))
             .then(() => self.skipWaiting())
     );
 });

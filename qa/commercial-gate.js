@@ -99,7 +99,29 @@ assert(read('qa/gate.js').includes("ancestor.localName !== 'tbl'")
 const analytics = read('js/posthog-init.js');
 assert(analytics.includes("readConsent() !== 'granted'") && analytics.includes('disable_session_recording: true')
     && analytics.includes("persistence: 'memory'"), '분석 사전 동의 또는 최소수집 설정 누락');
+assert(analytics.includes('before_send: minimizeEvent'), '분석 자동 속성 최소화 누락');
+{
+    // 실제 필터를 실행해, 자동 속성이 추가돼도 새 나가지 않는지 확인한다.
+    const context = {
+        window: {}, localStorage: { getItem: () => 'denied', setItem() {} },
+        document: { addEventListener() {}, getElementById: () => null, querySelectorAll: () => [] },
+        location: { origin: 'https://example.test', pathname: '/app/' },
+    };
+    require('vm').runInNewContext(analytics, context);
+    const sent = context.window.ToHwpxAnalytics.minimizeEvent({
+        event: '$pageview',
+        properties: {
+            token: 't', format: 'md', title: '비밀 문서', $current_url: 'https://example.test/app/?q=secret#/x',
+            $raw_user_agent: 'UA', $timezone: 'Asia/Seoul', $referrer: 'https://in.example/', $browser: 'Chrome',
+        },
+        $set: { a: 1 }, $set_once: { $initial_current_url: 'https://example.test/?q=secret' },
+    });
+    const wire = JSON.stringify(sent);
+    assert(!/secret|비밀|"UA"|Seoul|in\.example/.test(wire), `분석 전송에 불필요한 정보 포함: ${wire}`);
+    assert(sent.properties.format === 'md' && sent.properties.$current_url === 'https://example.test/app/', '분석 필터가 필요한 속성까지 제거함');
+}
 const app = read('js/app.js');
+assert(app.includes("loadFile(buf, 'document.hwpx')"), '외부 뷰어에 원본 파일명을 전달하면 안 됨');
 assert(app.includes('const ANALYTICS_SCHEMA') && app.includes("window.ToHwpxAnalytics?.consent() !== 'granted'")
     && !app.includes('window.va?.'), '분석 이벤트 allowlist/동의 방어 또는 Vercel 분석 제거 누락');
 const directInput = read('js/direct-input.js');
@@ -134,9 +156,12 @@ assert(vercelIgnore.includes('THIRD_PARTY_NOTICES.md'), 'Markdown 고지 파일�
 const workflow = read('.github/workflows/pages.yml');
 assert(workflow.includes('npm run test:release') && workflow.includes('npm run test:browsers')
     && workflow.includes('needs: [release-gates, browser-compatibility]')
+    && /^\s+pull_request:/m.test(workflow)
+    && workflow.includes("github.event_name != 'pull_request' && github.ref == 'refs/heads/main'")
     && workflow.includes('scripts/stage-static-site.mjs')
     && !workflow.includes('cp -R js fonts icons'), 'Pages 전체 릴리스/브라우저 게이트 또는 선별 배포 누락');
 const stageScript = read('scripts/stage-static-site.mjs');
+assert(stageScript.includes('fonts/KoPubWorldDotum-Medium.ttf'), 'Pages 배포에서 재배포 미확인 글꼴 제외 누락');
 assert(stageScript.includes("'privacy.html'") && stageScript.includes("'notices.html'")
     && stageScript.includes("'js'") && stageScript.includes("'fonts'") && stageScript.includes("'icons'")
     && stageScript.includes("'samples'"),

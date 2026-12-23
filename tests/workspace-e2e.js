@@ -2,6 +2,7 @@
 
 const fs = require('fs');
 const http = require('http');
+const { listenOnSafePort } = require('./listen');
 const os = require('os');
 const path = require('path');
 const { chromium } = require('playwright');
@@ -28,7 +29,7 @@ function startServer() {
       response.setHeader('Content-Type', types[path.extname(target).toLowerCase()] || 'application/octet-stream');
       response.end(fs.readFileSync(target));
     });
-    server.listen(0, '127.0.0.1', () => resolve({ server, url: `http://127.0.0.1:${server.address().port}/` }));
+    listenOnSafePort(server).then(port => resolve({ server, url: `http://127.0.0.1:${port}/` }));
   });
 }
 

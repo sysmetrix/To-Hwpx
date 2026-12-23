@@ -22,6 +22,26 @@
         try { localStorage.setItem(CONSENT_KEY, value); } catch (_) {}
     }
 
+    // PostHog가 자동으로 붙이는 속성 중 통계에 필요한 것만 남긴다. 주소는 쿼리·해시를 떼고,
+    // 원본 사용자 에이전트·시간대·화면 크기·유입 주소·프로필 정보는 보내지 않는다.
+    const AUTO_PROPERTIES = new Set([
+        'token', 'distinct_id', '$session_id', '$window_id', '$insert_id', '$time', '$lib', '$lib_version',
+        '$browser', '$browser_version', '$os', '$device_type', '$host', '$pathname', '$is_identified', '$process_person_profile',
+    ]);
+
+    function minimizeEvent(event) {
+        if (!event) return null;
+        const properties = {};
+        for (const [key, value] of Object.entries(event.properties || {})) {
+            // $로 시작하지 않는 값은 app.js의 ANALYTICS_SCHEMA가 이미 걸러 낸 앱 이벤트 속성이다.
+            if (AUTO_PROPERTIES.has(key) || !key.startsWith('$')) properties[key] = value;
+        }
+        delete properties.title;
+        delete properties.navigation_type;
+        properties.$current_url = `${location.origin}${location.pathname}`;
+        return { ...event, properties, $set: undefined, $set_once: undefined };
+    }
+
     function loadPostHog() {
         if (loaded || readConsent() !== 'granted' || !POSTHOG_KEY) return;
         loaded = true;
@@ -35,6 +55,7 @@
             capture_pageview: true,
             disable_session_recording: true,
             persistence: 'memory',
+            before_send: minimizeEvent,
         });
     }
 
@@ -63,6 +84,7 @@
     window.ToHwpxAnalytics = Object.freeze({
         consent: readConsent,
         setConsent,
+        minimizeEvent,
     });
 
     document.addEventListener('DOMContentLoaded', () => {
