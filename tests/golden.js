@@ -1438,6 +1438,11 @@ async function validateCommercialUx(page) {
   assert(/병합/.test(hwpInfo) && /원본 글꼴·장평·자간을 그대로/.test(hwpInfo) && /글상자/.test(hwpInfo) && !/텍스트만 추출|목차 점선/.test(hwpInfo),
     'ux: HWP 카드가 옮기는 것과 옮기지 않는 것을 함께 알리지 않음');
   await page.keyboard.press('Escape');
+  await page.locator('#panel-basic .format-card[data-ext="csv"]').click();
+  const sheetInfo = await page.locator('#format-modal').textContent();
+  assert(/칸 바탕색과 열 너비 비율도 유지/.test(sheetInfo) && /테두리·조건부 서식/.test(sheetInfo),
+    'ux: 엑셀 카드가 옮기는 서식과 빠지는 서식을 함께 알리지 않음');
+  await page.keyboard.press('Escape');
   await page.locator('#panel-basic .format-card[data-ext="docx"]').click();
   const docxInfo = await page.locator('#format-modal').textContent();
   assert(/워드 수식/.test(docxInfo) && /글상자는 글만 본문으로/.test(docxInfo) && /차트·스마트아트는 빠짐/.test(docxInfo),

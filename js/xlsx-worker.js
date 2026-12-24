@@ -18,7 +18,7 @@ self.addEventListener('message', event => {
             dateNF: 'yyyy-mm-dd',
             cellHTML: false,
             cellNF: false,
-            cellStyles: false,
+            cellStyles: true,   // 칸 바탕색과 열 너비. 무료판은 테두리·글자 색을 주지 않는다
             WTF: false,
         });
         // 숨긴 시트를 문서로 만들면 의도하지 않은 내용이 나간다. 보이는 시트만 순서대로 옮긴다.
@@ -42,10 +42,19 @@ self.addEventListener('message', event => {
             const merges = (sheet['!merges'] || []).map(({ s, e }) => ({
                 row: s.r - range.s.r, col: s.c - range.s.c, rowSpan: e.r - s.r + 1, colSpan: e.c - s.c + 1,
             }));
+            // 칸 바탕색: [행, 열, 색]. 흰 바탕은 색이 없는 것과 같다.
+            const fills = [];
+            (sheet['!data'] || []).forEach((row, r) => (row || []).forEach((cell, c) => {
+                const color = cell?.s?.patternType === 'solid' && /[\dA-F]{6}$/i.exec(cell.s.fgColor?.rgb || '')?.[0].toUpperCase();
+                if (color && color !== 'FFFFFF') fills.push([r - range.s.r, c - range.s.c, color]);
+            }));
+            // 열 너비(글자 수). 하나도 정하지 않은 시트는 비워 두어 글 길이로 나눈다.
+            const widths = sheet['!cols']?.some(column => column?.width)
+                ? Array.from({ length: columnCount }, (_, c) => sheet['!cols'][c + range.s.c]?.width || 8.43) : null;
             for (const row of (sheet['!data'] || [])) {
                 for (const cell of (row || [])) if (cell?.f && (cell.t === 'z' || cell.v === undefined || cell.v === '')) emptyFormulas++;
             }
-            sheets.push({ name, rows, merges });
+            sheets.push({ name, rows, merges, fills, widths });
         }
         if (!visible.length) throw new Error('보이는 시트를 찾을 수 없습니다.');
         self.postMessage({ ok: true, sheets, emptyFormulas, skippedSheets });

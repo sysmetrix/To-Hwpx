@@ -175,6 +175,14 @@ async function main() {
     const merged = ir.blocks.filter(b => b.type === 'table')[1];
     check(merged?.header.length === 1 && merged.header[0].colSpan === 3 && merged.rows[1][0].text === '사업비' && merged.rows[1][0].rowSpan === 2
       && JSON.stringify(merged.rows[2]) === '["재료비","30000"]', 'XLSX 병합 칸 보존(빈 행을 뺀 만큼 병합도 줄임)', JSON.stringify(merged));
+    check(!merged.columnWidthsHwp, 'XLSX 너비를 정하지 않은 시트는 글 길이로 나눔');
+    // 엑셀이 저장한 파일: 테마 색, 병합, 직접 정한 열 너비
+    ir = await parse('style.xlsx', fs.readFileSync(path.join(ROOT, 'tests/fixtures/style.xlsx')));
+    const styled = ir.blocks.find(b => b.type === 'table');
+    check(styled.header.every(cell => cell.bg === '1F3864' && cell.color === '#FFFFFF') && styled.rows[2][0].bg === '83CBEB' && !styled.rows[2][0].color && styled.rows[2][0].colSpan === 2
+      && styled.rows[1][1] === '30,000', 'XLSX 칸 색과 어두운 칸의 흰 글자', JSON.stringify(styled));
+    const [w1, w2, w3, w4] = styled.columnWidthsHwp;
+    check(styled.columnWidthsHwp.length === 4 && w2 > w3 && w3 > w1 && w1 > w4 && Math.abs(w2 / w3 - 30.7 / 12.7) < 0.01, 'XLSX 열 너비 비율', JSON.stringify(styled.columnWidthsHwp));
 
     // ── IPYNB ──
     ir = await parse('a.ipynb', JSON.stringify({ nbformat: 4, metadata: {}, cells: [

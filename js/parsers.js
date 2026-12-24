@@ -1159,7 +1159,8 @@ async function readSheetInWebWorker(arrayBuffer) {
  * 시트 하나 → 블록. 빈 행과 오른쪽 끝의 빈 열을 빼고, 병합한 칸은 첫 칸만 남긴다.
  * 빈 행을 빼면 그 행을 지나던 세로 병합도 한 줄 줄인다.
  */
-function sheetToBlocks({ rows, merges }) {
+function sheetToBlocks({ rows, merges, fills = [], widths = null }) {
+    const fillAt = new Map(fills.map(([row, col, color]) => [`${row}:${col}`, color]));
     // 병합으로 가려진 칸에 남은 값은 엑셀에서도 보이지 않는다.
     for (const { row, col, rowSpan, colSpan } of merges) {
         for (let r = row; r < Math.min(row + rowSpan, rows.length); r++) {
@@ -1187,14 +1188,28 @@ function sheetToBlocks({ rows, merges }) {
             if (covered.has(`${row}:${col}`) && !span) continue;
             const value = sanitize(rows[row][col] ?? '');
             const colSpan = span ? Math.min(span.colSpan, columnCount - col) : 1;
-            cells.push(span ? { text: value, ...(colSpan > 1 ? { colSpan } : {}), ...(span.rowSpan > 1 ? { rowSpan: span.rowSpan } : {}) } : value);
+            const bg = fillAt.get(`${row}:${col}`);
+            cells.push(span || bg ? {
+                text: value, ...(colSpan > 1 ? { colSpan } : {}), ...(span?.rowSpan > 1 ? { rowSpan: span.rowSpan } : {}),
+                // 글자 색은 읽을 수 없다. 어두운 바탕에 검은 글자가 되지 않도록 흰색으로 쓴다.
+                ...(bg ? { bg, ...(isDarkColor(bg) ? { color: '#FFFFFF' } : {}) } : {}),
+            } : value);
         }
         return cells;
     });
     // 한 줄뿐이면 표로 만들 것이 없다.
     if (table.length === 1) return [{ type: 'list', items: table[0].map(cell => cell.text ?? cell) }];
-    return [{ type: 'table', header: table[0], rows: table.slice(1) }];
+    // 너비의 비율만 쓰고 표는 본문 폭에 맞춘다. 아주 좁거나 넓은 열은 한쪽으로 쏠리지 않게 묶는다.
+    const kinds = widths?.slice(0, columnCount).map(width => Math.min(60, Math.max(4, width)));
+    const total = kinds?.reduce((sum, width) => sum + width, 0);
+    return [{
+        type: 'table', header: table[0], rows: table.slice(1),
+        ...(kinds?.length === columnCount ? { columnWidthsHwp: kinds.map(width => Math.round(width / total * FULL_WIDTH_HWP)) } : {}),
+    }];
 }
+
+const FULL_WIDTH_HWP = 200000;   // 어떤 용지보다 넓은 값. 렌더러가 본문 폭으로 줄인다.
+const isDarkColor = hex => [0.299, 0.587, 0.114].reduce((sum, weight, i) => sum + weight * parseInt(hex.slice(i * 2, i * 2 + 2), 16), 0) < 128;
 
 /**
  * 명단 파일(xlsx·xls·csv·tsv) → 시트별 칸 글자. 문서로 바꾸지 않고 줄과 칸만 읽는다.
