@@ -10,6 +10,25 @@
   },
   "phases": [
     {
+      "id": "phase-39",
+      "name": "HWP 내보내기의 그림 잘림",
+      "status": "done",
+      "versions": [
+        "4.23.5"
+      ],
+      "prs": [
+        209
+      ],
+      "goal": "HWP로 보내도 그림이 온전히 보이게 한다.",
+      "items": [
+        {
+          "title": "그림의 자르기 영역을 원래 크기로",
+          "status": "done",
+          "note": "PNG·JPG·EMF·WMF를 줄이고 키워 한글 2024 PDF로 확인했다. 배치형 머리글이 없는 WMF는 HWP에서 아직 어긋난다."
+        }
+      ]
+    },
+    {
       "id": "phase-38",
       "name": "엑셀 글자 서식",
       "status": "done",

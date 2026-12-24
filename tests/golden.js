@@ -410,6 +410,7 @@ async function validateHwpxPackage(page, zip, testCase) {
     assert(contentHpf.includes('<opf:item id="image1" href="BinData/image1.png" media-type="image/png" isEmbeded="1"/>'),
       `${testCase.name}: Markdown 이미지 content.hpf item 누락`);
     assert(zip.file('BinData/image1.png'), `${testCase.name}: Markdown 이미지 BinData 파일 누락`);
+    assert(sectionXml.includes('<hp:imgClip left="0" right="75" top="0" bottom="75"/>') && sectionXml.includes('<hp:imgDim dimwidth="75" dimheight="75"/>'), `${testCase.name}: 그림의 자르기 영역이 원래 크기(1픽셀=75)가 아님`);
     assert(manifestXml.includes('odf:full-path="BinData/image1.png"') && manifestXml.includes('odf:media-type="image/png"'),
       `${testCase.name}: Markdown 이미지 package manifest 선언 누락`);
 

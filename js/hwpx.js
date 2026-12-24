@@ -25,6 +25,7 @@ import { requireZip, zipOutputType, toZipInput, checkXmlWellFormed } from './cor
 // 공문서 들여쓰기 값은 규정 해석과 함께 gov-doc.js에 둔다. 렌더러가 따로
 // 계산하면 규칙이 두 군데로 갈라져 언젠가 어긋난다.
 import { estimateEquationSize } from './equation.js';
+import { sniffImage } from './image-info.js';
 import { indentStepHwp as govIndentStepHwp, hangingIndentHwp as govHangingIndentHwp } from './gov-doc.js';
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -260,6 +261,19 @@ function stripEmojiModifiers(s) {
 // ─────────────────────────────────────────────────────────────────────────
 
 /**
+ * 그림의 원래 크기(HWPUNIT). 한글은 자르기 영역을 원래 크기(픽셀당 75) 안에서 잡는다.
+ * 여기에 놓인 크기를 적으면 HWP로 내보냈을 때 그림이 잘려 보인다. 크기를 읽지 못하면 놓인 크기를 쓴다.
+ */
+function originalImageSize(data, width, height) {
+    try {
+        const meta = sniffImage(data instanceof ArrayBuffer ? new Uint8Array(data) : data);
+        const [w, h] = [meta.naturalWidth || meta.width, meta.naturalHeight || meta.height].map(px => Math.round(px * 75));
+        if (w > 0 && h > 0 && Math.max(w, h) < 2 ** 31) return [w, h];
+    } catch (_) { /* 형식을 모르는 그림 */ }
+    return [width, height];
+}
+
+/**
  * image IR 블록 → hp:p (인라인 그림 컨트롤) XML
  * @param {object} imgBlock        IR image 블록 ({widthHwp, heightHwp, binName, ...})
  * @param {number} imgIndex        imageBlocks 배열 내 0-기반 인덱스
@@ -283,6 +297,7 @@ function buildImageRun(imgBlock, imgIndex, contentWidthHwp = 48000, options = {}
     const horzAlign = align === 'right' ? 'RIGHT' : align === 'center' ? 'CENTER' : 'LEFT';
     // 그림 바이너리 참조 id = content.hpf manifest의 opf:item id = binName(확장자 제외)
     const imgId   = String(imgBlock.binName || `image${imgIndex + 1}`).replace(/\.[^.]+$/, '');
+    const [originalW, originalH] = originalImageSize(imgBlock.data, w, h);
     const shapeId = 1500000000 + imgIndex;
     const instId  = 1600000000 + imgIndex;
     // OWPML 정식 그림 구조 (hwpxlib SimplePicture.hwpx 기준). hc: 요소는 section0 루트에 xmlns:hc 선언됨.
@@ -301,9 +316,9 @@ function buildImageRun(imgBlock, imgIndex, contentWidthHwp = 48000, options = {}
         `<hc:rotMatrix e1="1" e2="0" e3="0" e4="0" e5="1" e6="0"/>` +
         `</hp:renderingInfo>` +
         `<hp:imgRect><hc:pt0 x="0" y="0"/><hc:pt1 x="${w}" y="0"/><hc:pt2 x="${w}" y="${h}"/><hc:pt3 x="0" y="${h}"/></hp:imgRect>` +
-        `<hp:imgClip left="0" right="${w}" top="0" bottom="${h}"/>` +
+        `<hp:imgClip left="0" right="${originalW}" top="0" bottom="${originalH}"/>` +
         `<hp:inMargin left="0" right="0" top="0" bottom="0"/>` +
-        `<hp:imgDim dimwidth="${w}" dimheight="${h}"/>` +
+        `<hp:imgDim dimwidth="${originalW}" dimheight="${originalH}"/>` +
         `<hc:img binaryItemIDRef="${imgId}" bright="0" contrast="0" effect="REAL_PIC" alpha="0"/>` +
         `<hp:sz width="${w}" widthRelTo="ABSOLUTE" height="${h}" heightRelTo="ABSOLUTE" protect="0"/>` +
         `<hp:pos treatAsChar="1" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" ` +

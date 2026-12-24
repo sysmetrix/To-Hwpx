@@ -1045,6 +1045,7 @@ MCP는 `_meta`의 버전 표시로 규격을 가른다. 2026-07-28 요청은 상
 
 ### 엔진 사용 시 함정
 
+- **그림의 자르기 영역은 원래 크기로 적는다.** `js/hwpx.js`가 `js/image-info.js`로 그림의 픽셀을 읽어 `imgClip`·`imgDim`에 적는다. 놓인 크기를 적으면 HWP에서 그림이 잘린다(v4.23.5). 자세한 내용은 [hwpx_rendering_gotchas.md](hwpx_rendering_gotchas.md)에 있다.
 - **`HwpViewer`는 `HwpDocument`의 소유권을 가져간다.** `viewer.free()` 뒤에 `doc.free()`를 부르면 이중 해제로 WASM이 죽는다(`null pointer passed to rust`). 뷰어를 만들었으면 뷰어만 해제한다.
 - **`exportHml()`은 HML 원본 문서에서만 동작한다.** HWPX 출처 문서에는 `HML_SOURCE_REQUIRED`로 거부되므로 UI에 노출하지 않는다.
 - **`getSourceImageBytes(i)`는 그림 존재 확인용으로 쓰면 안 된다.** 인덱스가 맞지 않으면 예외가 아니라 `memory access out of bounds`로 죽고, 그림이 멀쩡히 있어도 "없음"처럼 보인다. 그림 보존 여부는 **렌더된 SVG의 `<image>` 개수**로 판정한다.
