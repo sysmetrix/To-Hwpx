@@ -1870,13 +1870,13 @@ async function extractDocxImage(pNode, relsMap, zip, counter) {
 }
 
 /** 차트는 값 표로, 스마트아트는 글 목록으로 바꾼다. 읽지 못하면 null. */
-async function extractDocxObject(drawing, context) {
+async function extractOfficeObject(drawing, zip, partOf) {
     const graphic = Array.from(drawing.getElementsByTagName('*')).find(el => el.localName === 'graphicData');
     const kind = /\/(chart|diagram)$/.exec(docxAttr(graphic, 'uri', ''))?.[1];
     const ref = kind && Array.from(graphic.childNodes).find(node => node.nodeType === 1);
     const rId = ref && (kind === 'chart' ? ref.getAttributeNS(DOCX_NS_R, 'id') || ref.getAttribute('r:id') : ref.getAttributeNS(DOCX_NS_R, 'dm') || ref.getAttribute('r:dm'));
-    const target = rId && context.relsMap?.[rId]?.target;
-    const file = target && context.zip.file(target.startsWith('/') ? target.slice(1) : `word/${target}`);
+    const part = rId && partOf(rId);
+    const file = part && zip.file(part);
     if (!file) return null;
     try {
         const doc = new DOMParser().parseFromString(await file.async('string'), 'application/xml');
@@ -1892,7 +1892,10 @@ async function extractDocxParagraphImages(pNode, context) {
         // 글상자 안의 그림이 바깥 drawing과 함께 두 번 잡히지 않게 한다.
         && !Array.from(el.getElementsByTagName('*')).some(inner => inner.localName === 'drawing'));
     for (const drawing of drawings) {
-        const object = await extractDocxObject(drawing, context);
+        const object = await extractOfficeObject(drawing, context.zip, rId => {
+            const target = context.relsMap?.[rId]?.target;
+            return target && (target.startsWith('/') ? target.slice(1) : `word/${target}`);
+        });
         if (object) {
             context.imageCounter.objects = [...(context.imageCounter.objects || []), ...object];
             context.imageCounter.converted = (context.imageCounter.converted || 0) + 1;
@@ -2816,7 +2819,7 @@ function extractPptxTable(tblNode) {
 function resolvePptxRelPath(baseDir, target) {
     if (!target || /^https?:/i.test(target)) return null;
     const stack = [];
-    for (const part of (baseDir + '/' + target).split('/')) {
+    for (const part of (target.startsWith('/') ? target : baseDir + '/' + target).split('/')) {
         if (part === '' || part === '.') continue;
         if (part === '..') stack.pop();
         else stack.push(part);
@@ -2871,7 +2874,8 @@ async function extractPptxImage(picNode, relsMap, zip, slideDir, counterRef) {
     if (ext !== 'webp' && !isEmbeddableImage(imgData)) return altText ? { type: 'para', text: `[이미지: ${altText}]` } : null;
 
     // EMU → HWPX 단위: 1 inch = 914400 EMU = 7200 HWP units → divide EMU by 127
-    const extEl = picNode.getElementsByTagName('a:ext')[0];
+    // 확장 목록에도 이름이 같은 a:ext가 앞서 나온다. 크기가 적힌 것을 고른다.
+    const extEl = Array.from(picNode.getElementsByTagName('a:ext')).find(el => el.getAttribute('cx'));
     const cx = extEl ? parseInt(extEl.getAttribute('cx') || '0', 10) : 0;
     const cy = extEl ? parseInt(extEl.getAttribute('cy') || '0', 10) : 0;
     let widthHwp  = Math.round(cx / 127);
@@ -2938,9 +2942,57 @@ async function parsePptxSlideItems(xmlText, zip, slidePath, imageCounterRef) {
         } catch (_) {}
     }
 
+    relsMap.inherited = await readPptxInheritedStyles(zip, slideDir, relsMap, imageCounterRef);
     const items = [];
     await collectPptxSpTreeItems(spTree, zip, relsMap, slideDir, imageCounterRef, items);
     return items;
+}
+
+/** 슬라이드가 쓰는 레이아웃과 마스터. 본문 상자의 글머리표는 슬라이드가 아니라 여기에 적혀 있다. */
+async function readPptxInheritedStyles(zip, slideDir, relsMap, cache) {
+    const layoutPath = resolvePptxRelPath(slideDir, Object.values(relsMap).find(target => /slideLayouts\/[^/]+\.xml$/.test(target)));
+    if (!layoutPath) return [];
+    cache.layouts ||= new Map();
+    if (!cache.layouts.has(layoutPath)) {
+        const read = async part => {
+            const file = part && zip.file(part);
+            return file ? new DOMParser().parseFromString(await file.async('string'), 'application/xml') : null;
+        };
+        const load = async () => {
+            const dir = layoutPath.replace(/\/[^/]+$/, '');
+            const rels = await read(`${dir}/_rels/${layoutPath.split('/').pop()}.rels`);
+            const master = rels && Array.from(rels.getElementsByTagName('Relationship')).find(rel => (rel.getAttribute('Type') || '').endsWith('/slideMaster'));
+            return [await read(layoutPath), await read(master && resolvePptxRelPath(dir, master.getAttribute('Target')))].filter(Boolean);
+        };
+        cache.layouts.set(layoutPath, await load().catch(() => []));
+    }
+    return cache.layouts.get(layoutPath);
+}
+
+/** 문단에 직접 적은 글머리표가 없을 때 물려받는 글머리표: 'char' | 'num' | '' */
+function inheritedPptxBullet(shape, ph, level, inherited) {
+    const tag = `a:lvl${level + 1}pPr`;
+    const phType = ph?.getAttribute('type') || 'body';
+    const sameHolder = doc => Array.from(doc.getElementsByTagName('p:sp')).find(sp => {
+        const other = sp.getElementsByTagName('p:ph')[0];
+        if (!other) return false;
+        const idx = ph.getAttribute('idx');
+        return idx && other.getAttribute('idx') ? other.getAttribute('idx') === idx : (other.getAttribute('type') || 'body') === phType;
+    });
+    const sources = [shape.getElementsByTagName('a:lstStyle')[0]];
+    if (ph && ['body', 'obj'].includes(phType)) {
+        for (const doc of inherited) {
+            sources.push(sameHolder(doc)?.getElementsByTagName('a:lstStyle')[0], doc.getElementsByTagName('p:bodyStyle')[0]);
+        }
+    }
+    for (const source of sources) {
+        const style = source?.getElementsByTagName(tag)[0];
+        if (!style) continue;
+        if (style.getElementsByTagName('a:buNone')[0]) return '';
+        if (style.getElementsByTagName('a:buAutoNum')[0]) return 'num';
+        if (style.getElementsByTagName('a:buChar')[0] || style.getElementsByTagName('a:buBlip')[0]) return 'char';
+    }
+    return '';
 }
 
 /**
@@ -2968,9 +3020,10 @@ async function collectPptxSpTreeItems(container, zip, relsMap, slideDir, imageCo
                 const hasBuNone = !!(pPr && pPr.getElementsByTagName('a:buNone')[0]);
                 const hasBuAutoNum = !!(pPr && pPr.getElementsByTagName('a:buAutoNum')[0]);
                 const hasBuChar = !!(pPr && pPr.getElementsByTagName('a:buChar')[0]);
-                const bullet = !isTitle && !hasBuNone && (hasBuAutoNum || hasBuChar);
+                const inherited = isTitle || hasBuNone || hasBuAutoNum || hasBuChar ? '' : inheritedPptxBullet(child, ph, lvl, relsMap.inherited);
+                const bullet = !isTitle && !hasBuNone && (hasBuAutoNum || hasBuChar || inherited);
                 if (isTitle) items.push({ kind: 'title', text });
-                else if (bullet) items.push({ kind: 'listItem', text, level: Math.max(0, Math.min(lvl, 2)), ordered: hasBuAutoNum });
+                else if (bullet) items.push({ kind: 'listItem', text, level: Math.max(0, Math.min(lvl, 2)), ordered: hasBuAutoNum || inherited === 'num' });
                 else items.push({ kind: 'para', text });
             }
         } else if (local === 'graphicFrame') {
@@ -2978,6 +3031,19 @@ async function collectPptxSpTreeItems(container, zip, relsMap, slideDir, imageCo
             if (tbl) {
                 const table = extractPptxTable(tbl);
                 if (table) items.push({ kind: 'table', table });
+                continue;
+            }
+            const blocks = await extractOfficeObject(child, zip, rId => relsMap[rId] && resolvePptxRelPath(slideDir, relsMap[rId]));
+            // 끼워 넣은 엑셀·워드 개체는 미리 보기 그림을 함께 저장한다.
+            const preview = !blocks && Array.from(child.getElementsByTagName('p:pic')).pop();
+            const image = preview && await extractPptxImage(preview, relsMap, zip, slideDir, imageCounterRef);
+            if (blocks) {
+                imageCounterRef.converted = (imageCounterRef.converted || 0) + 1;
+                items.push(...blocks.map(block => ({ kind: 'block', block })));
+            } else if (image?.type === 'image') {
+                items.push({ kind: 'image', image });
+            } else {
+                imageCounterRef.lostObjects = (imageCounterRef.lostObjects || 0) + 1;
             }
         } else if (local === 'pic') {
             const result = await extractPptxImage(child, relsMap, zip, slideDir, imageCounterRef);
@@ -2986,6 +3052,17 @@ async function collectPptxSpTreeItems(container, zip, relsMap, slideDir, imageCo
             else if (result?.type === 'para') items.push({ kind: 'para', text: result.text });
         } else if (local === 'grpSp') {
             await collectPptxSpTreeItems(child, zip, relsMap, slideDir, imageCounterRef, items);
+        } else if (local === 'AlternateContent') {
+            // 새 기능으로 만든 도형은 Choice에, 옛 프로그램용 대체 그림은 Fallback에 있다. 둘 다 옮기면 두 번 나온다.
+            const branch = name => Array.from(child.childNodes).find(node => node.localName === name);
+            const before = [items.length, imageCounterRef.lostObjects, imageCounterRef.lost];
+            if (branch('Choice')) await collectPptxSpTreeItems(branch('Choice'), zip, relsMap, slideDir, imageCounterRef, items);
+            if (items.length === before[0] && branch('Fallback')) {
+                const missed = [imageCounterRef.lostObjects, imageCounterRef.lost];
+                [, imageCounterRef.lostObjects, imageCounterRef.lost] = before;
+                await collectPptxSpTreeItems(branch('Fallback'), zip, relsMap, slideDir, imageCounterRef, items);
+                if (items.length === before[0]) [imageCounterRef.lostObjects, imageCounterRef.lost] = missed;
+            }
         }
     }
 }
@@ -3134,6 +3211,9 @@ async function parsePptx(arrayBuffer, docType = 'plain') {
             } else if (item.kind === 'image') {
                 flushList();
                 ir.blocks.push(item.image);
+            } else if (item.kind === 'block') {
+                flushList();
+                ir.blocks.push(item.block);
             } else {
                 flushList();
                 ir.blocks.push({ type: 'para', text: item.text });
@@ -3144,6 +3224,8 @@ async function parsePptx(arrayBuffer, docType = 'plain') {
         if (notesText) ir.blocks.push({ type: 'para', text: `[발표자 노트] ${notesText}` });
     }
     addNotice(ir, 'IMAGE_NOT_EMBEDDED', IMAGE_LOST_MESSAGE, imageCounterRef.lost || 0);
+    addNotice(ir, 'PPTX_OBJECT_FLATTENED', '차트는 값 표로, 스마트아트는 글 목록으로 옮겼습니다. 모양이 필요하면 파워포인트에서 그림으로 바꿔 넣은 뒤 다시 변환해 주세요.', imageCounterRef.converted || 0);
+    addNotice(ir, 'PPTX_OBJECT_SKIPPED', '옮기지 못한 차트나 끼워 넣은 개체가 있습니다. 파워포인트에서 그림으로 바꿔 넣은 뒤 다시 변환해 주세요.', imageCounterRef.lostObjects || 0);
 
     return ir;
 }

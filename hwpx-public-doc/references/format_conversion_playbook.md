@@ -706,8 +706,10 @@ DrawOPS는 pdf.js가 내보내지 않으므로 숫자로 적을 수밖에 없다
 - 슬라이드 안 `p:spTree`를 `collectPptxSpTreeItems()`가 도형 등장 순서대로 순회한다. `p:sp`/`p:graphicFrame`/`p:pic`를 변환하고, **`p:grpSp`(그룹 도형)를 만나면 재귀로 내부까지 펼쳐서** 그룹 안 텍스트·표·그림도 누락 없이 처리한다.
 - 제목 placeholder(`p:ph type="title"`/`"ctrTitle"`) → heading
 - 글머리 기호(`a:buChar`/`a:buAutoNum`, `a:buNone` 없음)가 있는 문단 → list, 없으면 para
+- (v4.22.23) 본문 상자의 글머리표는 대개 슬라이드에 없다. 도형 `a:lstStyle` → 레이아웃의 같은 상자 → 마스터의 같은 상자 → 마스터 `p:bodyStyle` 순서로 물려받는다(`inheritedPptxBullet()`). 부제목·제목·일반 글상자는 물려받지 않는다.
+- (v4.22.23) 차트와 스마트아트는 DOCX와 같은 `extractOfficeObject()`·`js/docx-objects.js`로 값 표와 목록이 된다. 폭포 같은 새 차트(`chartex`)는 `mc:AlternateContent`의 `Fallback`에 든 PNG를 쓴다. `Choice`에서 아무것도 얻지 못했을 때만 `Fallback`을 본다. 끼워 넣은 엑셀·워드 개체는 미리 보기가 대개 EMF라 빠지며 `PPTX_OBJECT_SKIPPED`로 알린다.
 - `p:graphicFrame`의 `a:tbl`(DrawingML 표) → 공통 IR table 블록. `a:tc`의 `gridSpan`/`hMerge`/`vMerge`로 가로/세로 병합을 재구성한다.
-- `p:pic`의 `a:blip@r:embed` → 슬라이드 rels(`ppt/slides/_rels/slideN.xml.rels`)로 실제 `ppt/media/...` 경로를 찾아 공통 IR image 블록으로 변환(PNG/JPG/GIF/BMP, WebP는 PNG로 변환). 크기는 `a:ext`(EMU) ÷127, 없으면 픽셀 크기로 보정.
+- `p:pic`의 `a:blip@r:embed` → 슬라이드 rels(`ppt/slides/_rels/slideN.xml.rels`)로 실제 `ppt/media/...` 경로를 찾아 공통 IR image 블록으로 변환(PNG/JPG/GIF/BMP, WebP는 PNG로 변환). 크기는 `cx`가 있는 `a:ext`(EMU) ÷127(확장 목록의 `a:ext`에는 `uri`만 있음), 없으면 픽셀 크기로 보정.
 - 발표자 노트(v4.10.30~) — `extractPptxNotesText()`가 슬라이드 rels에서 `.../relationships/notesSlide` 관계를 찾아 `ppt/notesSlides/notesSlideN.xml`을 열고 `a:t` 텍스트를 모두 이어붙인다. 슬라이드 본문 뒤에 `[발표자 노트] ...` 문단으로 추가(슬라이드에 표시되는 내용과 구분되게 접두사 유지). 슬라이드 본문(`items`)이 하나도 없는 빈 슬라이드는 통째로 건너뛰므로 그런 슬라이드의 노트는 함께 누락된다 — 알려진 스코프 제한.
 - 슬라이드마다 "슬라이드 N" heading으로 구분
 
@@ -722,7 +724,7 @@ DrawOPS는 pdf.js가 내보내지 않으므로 숫자로 적을 수밖에 없다
 - 이미지 binName은 `pptx-img${n}`을 쓴다(다른 포맷과 접두사가 겹치지 않게).
 - `js/app.js`의 `getConversionSummaryForExt()`도 `FORMAT_INFO.pptx`와 같은 말을 하는지 반드시 함께 확인한다. 표/그림 지원 추가 당시 이 함수 갱신을 누락해 포맷 카드에 "이미지가 제외된다"는 문구가 남았던 회귀가 있었다(v4.10.12에서 수정).
 - 본문 콘텐츠가 없는 빈 슬라이드라도 발표자 노트가 있으면 `슬라이드 N` 제목과 노트 문단을 출력한다. 본문과 노트가 모두 없을 때만 건너뛴다.
-- **아직 실제 PowerPoint/Keynote/Google Slides로 내보낸 진짜 PPTX로 검증하지 않았다.** fixture는 손으로 만든 최소 XML이라 네임스페이스 접두사·구조가 실제 파일과 다를 가능성이 있다. 실 파일 회귀 전에는 "완료"로 보지 않는다.
+- `tests/fixtures/office.pptx`는 PowerPoint 2024가 저장한 파일이다(v4.22.23). Keynote·Google Slides가 내보낸 PPTX로는 아직 검증하지 않았다.
 
 검증:
 

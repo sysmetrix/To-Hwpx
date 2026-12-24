@@ -203,6 +203,13 @@ const CASES = [
     ],
   },
   {
+    name: 'pptx-office',
+    file: 'office.pptx',
+    format: 'PPTX',
+    minTables: 1,
+    mustContain: ['[차트] 지역별 매출', '단계 5', '세부 과제', '그냥 글상자'],
+  },
+  {
     name: 'pptx',
     file: 'sample.pptx',
     format: 'PPTX',
@@ -468,6 +475,9 @@ async function validateHwpxPackage(page, zip, testCase) {
       .find(table => table.includes('코드 셀 Alpha') && table.includes('print(message)'));
     assert(codeTable, `${testCase.name}: 코드 셀이 코드 블록 표로 출력되지 않음`);
     assert(/charPrIDRef="6"/.test(codeTable), `${testCase.name}: 코드 셀에 등폭 코드 글자 모양이 적용되지 않음`);
+  }
+  if (testCase.name === 'pptx-office') {
+    assert((sectionXml.match(/<hc:img\b/g) || []).length === 2, `${testCase.name}: 그림과 새 차트의 미리 보기 그림이 모두 들어가지 않음`);
   }
   if (testCase.name === 'pptx') {
     assert((sectionXml.match(/<hc:img\b/g) || []).length === 1,
