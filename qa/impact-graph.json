@@ -421,6 +421,20 @@
     },
     {
       "whenChanged": [
+        "js/form-page.js"
+      ],
+      "requiresChanged": [
+        "hwpx-public-doc/references/format_conversion_playbook.md"
+      ],
+      "tests": [
+        "npm run test:form",
+        "npm run test:official",
+        "npm run test:cli",
+        "npm run test:mcp"
+      ]
+    },
+    {
+      "whenChanged": [
         "js/compare-page.js",
         "js/diff-table.js",
         "js/statute.js"

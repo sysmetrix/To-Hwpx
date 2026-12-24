@@ -25,6 +25,7 @@ import {
     goWorkspace,
 } from './workspace.js';
 import { initComparePage, resetComparePage } from './compare-page.js';
+import { initFormPage, resetFormPage } from './form-page.js';
 import { docxStructureNotices } from './docx-audit.js';
 import { checkDocument } from './doc-check.js';
 // validateHwpx는 golden test의 window 재할당 패턴 지원을 위해 window에서 접근
@@ -219,6 +220,19 @@ function initApp() {
             return fileToIR(file, 'plain');
         },
         render: renderComparison,
+        safeName: sanitizeBaseName,
+        download: triggerDownload,
+    });
+    initFormPage({
+        readFile: async file => {
+            const ext = getFileExtension(file.name);
+            if (ext === 'hwp') throw new Error('HWP는 한글에서 HWPX로 저장한 뒤 넣어 주세요.');
+            if (ext !== 'hwpx') throw new Error('HWPX 양식만 채울 수 있습니다.');
+            if (file.size > 50 * 1024 * 1024) throw new Error('50MB까지 읽을 수 있습니다.');
+            return new Uint8Array(await file.arrayBuffer());
+        },
+        validate: bytes => window.validateHwpx(bytes),
+        toBlob: ensureHwpxBlob,
         safeName: sanitizeBaseName,
         download: triggerDownload,
     });
@@ -5799,6 +5813,7 @@ function closeFormatPanels() {
 
 function resetConverterState() {
     resetComparePage();
+    resetFormPage();
     clearSelectedFile();
     hideAlert();
 

@@ -66,6 +66,7 @@ node tests/docx-real-convert.js "원본.docx" && node tests/docx-fidelity-score.
 - 옮기는 것은 글꼴, 크기, 줄 간격, 용지, 방향, 여백, 표 머리행 색뿐이다. 머리말·로고·표 테두리·문단 스타일은 옮기지 않는다.
 - `fillFields()`는 누름틀 안의 글자만 바꾼다. 표나 여러 문단이 든 누름틀은 건드리지 않고 이름을 알린다. 채운 구역은 `linesegarray`를 지워 한글이 줄을 다시 계산하게 한다. 단, `secPr` 문단은 첫 줄 기록을 남긴다.
 - 셀 필드(`hp:tc name`)는 다루지 않는다.
+- 웹 화면은 `js/form-page.js`(`#/form`)다. 원래 글과 달라진 칸만 `fillFields()`에 넘기고, 구조 검사는 채운 뒤 새로 생긴 문제만 알린다. 양식과 적은 글은 저장하지 않는다. `npm run test:form`이 웹과 명령줄의 결과를 대조한다.
 - 검증: `npm run test:official`.
 
 ## 제목 정책

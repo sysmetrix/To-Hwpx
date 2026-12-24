@@ -7119,7 +7119,7 @@ button.paste-diagnostic { cursor: pointer; }
 .workspace-steps button:disabled { opacity: .45; cursor: not-allowed; }
 
 .start-secondary-actions {
-    width: min(900px, 100%); margin: 20px auto 0; display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px;
+    width: min(900px, 100%); margin: 20px auto 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px;
 }
 .start-action {
     display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-height: 78px;
@@ -7127,8 +7127,9 @@ button.paste-diagnostic { cursor: pointer; }
     background: var(--c-surface); color: var(--c-text); text-align: left; cursor: pointer;
 }
 .start-action:hover { border-color: var(--c-primary); box-shadow: var(--shadow-sm); }
+.start-secondary-actions .start-action--primary { grid-column: span 2; }
 .start-action strong { font-size: var(--fs-sm); }
-.start-action span { color: var(--c-text-muted); font-size: var(--fs-2xs); line-height: 1.45; }
+.start-action span { word-break: keep-all; color: var(--c-text-muted); font-size: var(--fs-2xs); line-height: 1.45; }
 .start-action--primary {
     border-color: var(--c-primary);
     background: var(--c-primary);
@@ -7568,6 +7569,7 @@ body.is-admin .util-changelog-btn { cursor: pointer; }
     .hero .drop-zone { min-height: 310px; }
     .hero .drop-zone .drop-sub { align-items: flex-start; text-align: left; }
     .hero .start-secondary-actions { grid-template-columns: 1fr; }
+    .hero .start-secondary-actions .start-action--primary { grid-column: auto; }
     .hero .start-action { min-height: 54px; }
 }
 
@@ -7594,5 +7596,16 @@ body.is-admin .util-changelog-btn { cursor: pointer; }
 .compare-preview .is-bold { font-weight: 700; }
 .compare-preview .is-underline { text-decoration: underline; text-underline-offset: 3px; }
 @media (max-width: 768px) { .compare-layout { grid-template-columns: 1fr; } }
+
+/* 양식 채우기 */
+.form-field-list { display: grid; gap: 16px; }
+.form-field label { display: block; color: var(--c-text); font-size: var(--fs-sm); font-weight: 700; overflow-wrap: anywhere; }
+.form-field label small { margin-left: 8px; color: var(--c-text-sub); font-weight: 400; }
+.form-field p { margin: 2px 0 0; color: var(--c-text-sub); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.form-field .paste-textarea { min-height: 44px; margin-top: 6px; resize: vertical; }
+.workspace-form #form-run[hidden] { display: none; }
+.workspace-form #form-run { margin-top: 4px; border-color: var(--c-primary); background: var(--c-primary); color: #fff; }
+.workspace-form #form-run:disabled { opacity: .5; cursor: not-allowed; transform: none; }
+.workspace-form .compare-result { margin-top: 18px; }
 .ocr-offer { margin-top: 14px; }
 .ocr-offer p { margin-top: 8px; font-size: 13px; line-height: 1.6; color: var(--c-text-muted); }
