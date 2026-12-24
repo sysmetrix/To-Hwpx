@@ -1,6 +1,21 @@
 {
-  "current": "4.22.13",
+  "current": "4.22.14",
   "versions": [
+    {
+      "version": "4.22.14",
+      "date": "2026-12-24",
+      "user": [
+        "워드(DOCX) 글상자 안의 글과 표가 알림 없이 사라지던 것을 고쳤습니다. 글상자가 달린 문단 바로 뒤에 본문으로 들어갑니다. 위치와 테두리는 옮기지 않습니다.",
+        "워드 수식을 한글 수식으로 옮깁니다. 분수 a/b가 'ab'로 바뀌던 오류도 고쳤습니다. 바꾸지 못한 수식은 한 줄 글자로 남기고 알려 줍니다.",
+        "수식 바로 뒤의 글자가 수식과 겹치던 것을 줄였습니다(Markdown 포함)."
+      ],
+      "dev": [
+        "equation.js ommlToRun(): OMML → LaTeX → 한글 수식. 모르는 구조가 있으면 ommlToText()의 한 줄 글자를 남기고 EQUATION_KEPT_AS_TEXT로 알린다.",
+        "parsers.js hoistDocxTextBoxes(): 본문·머리글·바닥글의 글상자 문단을 달린 문단 뒤로 꺼내고 mc:Fallback 사본을 지운다. TEXT_BOX_FLATTENED로 알린다.",
+        "차트·스마트아트는 DOCX_OBJECT_SKIPPED로 알린다.",
+        "estimateEquationSize()가 분수·여러 줄·첨자를 나눠 폭을 잰다."
+      ]
+    },
     {
       "version": "4.22.13",
       "date": "2026-12-24",

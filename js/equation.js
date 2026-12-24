@@ -179,15 +179,213 @@ export function looksLikeInlineMath(body, nextChar = '') {
     return /[\\^_=<>+]/.test(body) || /^[A-Za-z]$/.test(body) || /^[A-Za-z][A-Za-z0-9]?\([A-Za-z0-9, ]+\)$/.test(body);
 }
 
+const LAYOUT_WORDS = new Set('left right of rm bold matrix cases eqalign hat bar vec dot ddot tilde under'.split(' '));
+
+/** 수식 폭을 글자 수로 어림한다. 분수는 넓은 쪽, 여러 줄은 가장 긴 줄, 첨자는 작게 센다. */
+function measureEquation(script) {
+    const tokens = script.match(/"[^"]*"|[A-Za-z]{2,}|\S/gu) || [];
+    let i = 0;
+    const letters = text => [...text].reduce((sum, ch) => sum + (/[ㄱ-ㆎ가-힣]/.test(ch) ? 1.7 : 1), 0);
+    const sequence = () => {
+        const rows = [0];
+        let last = 0, mode = '', script = 0;
+        const add = width => { rows[rows.length - 1] += width; last = width; };
+        while (i < tokens.length) {
+            const token = tokens[i++];
+            if (token === '}') break;
+            if (token === '#') { rows.push(0); continue; }
+            if (token === '^' || token === '_') { mode = 'script'; continue; }
+            if (token === 'over' || token === 'atop') { mode = 'over'; continue; }
+            let width;
+            if (token === '{') width = sequence();
+            else if (LAYOUT_WORDS.has(token)) width = 0;
+            else if (FUNCTIONS.includes(token)) width = token.length * 0.9;
+            else if (token.startsWith('"')) width = letters(token.slice(1, -1));
+            else if (/^[-+=<>&]$|^(?:times|div|leq|geq|approx|equiv|rarrow|larrow|lrarrow|RARROW|LARROW|LRARROW)$/.test(token)) width = 1.5;
+            else if (/^[`~.]$/.test(token)) width = 0.5;
+            else width = letters(token.length > 1 ? 'M' : token);
+            if (mode === 'script') {
+                // 위아래 첨자가 함께 있으면 넓은 쪽만 자리를 차지한다.
+                width *= 0.7;
+                rows[rows.length - 1] += Math.max(0, width - script);
+                script = Math.max(script, width);
+            } else if (mode === 'over') {
+                rows[rows.length - 1] += Math.max(0, width - last);
+                script = 0;
+            } else { add(width); script = 0; }
+            mode = '';
+        }
+        return Math.max(...rows);
+    };
+    return sequence();
+}
+
 /** 한글이 다시 계산하기 전까지 쓰는 크기 추정값(HWPUNIT). 겹치지 않게 넉넉히 잡는다. */
 export function estimateEquationSize(script, basePt = 12) {
     const unit = basePt * 100;
     const lines = script.split('#').length;
     const depth = (script.match(/\bover\b|\batop\b/g) || []).length ? 1 : 0;
     const limits = /\b(sum|prod|int|dint|tint|oint|lim)\b/.test(script) ? 0.8 : 0;
-    const widest = Math.max(...script.split('#').map(line => line
-        .replace(/\b(over|left|right|sqrt|root|of|rm|bold|matrix|[pbd]matrix|cases|eqalign|hat|bar|vec|dot|ddot|tilde|under|atop)\b/g, '')
-        .replace(/\b[A-Za-z]{2,}\b/g, 'M').replace(/[{}\s^_&"]/g, '').length));
     const height = Math.round(unit * 1.15 * lines * (1 + depth * 1.1 + limits));
-    return { width: Math.max(unit, Math.round(unit * 0.62 * widest)), height, baseLine: depth || limits ? 62 : 85 };
+    return { width: Math.max(unit, Math.round(unit * 0.64 * measureEquation(script))), height, baseLine: depth || limits || lines > 1 ? 62 : 85 };
+}
+
+/* ── 워드 수식(OMML) ─────────────────────────────────────────────────
+ * OMML → LaTeX → 한글 수식으로 잇는다. 낱말 대응표를 하나만 두기 위해서다.
+ * 모르는 구조가 있으면 null을 돌려주고, 호출하는 쪽이 ommlToText()의 한 줄 글자를 남긴다.
+ * ─────────────────────────────────────────────────────────────────── */
+const OMML_CHARS = {
+    ...Object.fromEntries([...'αβγδεζηθικλμνξπρστυφχψω'].map((ch, i) => [ch, GREEK[i]])),
+    ϵ: 'epsilon', ϑ: 'vartheta', ϕ: 'phi', φ: 'varphi',
+    ...Object.fromEntries([...'ΓΔΘΛΞΠΣΥΦΨΩ'].map((ch, i) => [ch, GREEK_UPPER[i]])),
+    '×': 'times', '⋅': 'cdot', '∙': 'cdot', '·': 'cdot', '÷': 'div', '±': 'pm', '∓': 'mp', '∗': 'ast', '−': '-',
+    '≤': 'leq', '≥': 'geq', '≠': 'neq', '≪': 'll', '≫': 'gg', '≈': 'approx', '≡': 'equiv', '∼': 'sim', '≅': 'cong', '∝': 'propto',
+    '∞': 'infty', '∂': 'partial', '∇': 'nabla', '∠': 'angle', '°': 'circ', '∈': 'in', '∉': 'notin', '∋': 'ni',
+    '⊂': 'subset', '⊃': 'supset', '⊆': 'subseteq', '⊇': 'supseteq', '∪': 'cup', '∩': 'cap', '∅': 'emptyset', '∀': 'forall', '∃': 'exists',
+    '∧': 'wedge', '∨': 'vee', '¬': 'neg', '⊕': 'oplus', '⊗': 'otimes', '→': 'rightarrow', '←': 'leftarrow', '↔': 'leftrightarrow',
+    '⇒': 'Rightarrow', '⇐': 'Leftarrow', '⇔': 'Leftrightarrow', '∴': 'therefore', '∵': 'because', '⊥': 'perp', '∥': 'parallel',
+    '⋯': 'cdots', '…': 'ldots', '⋮': 'vdots', '⋱': 'ddots', '′': 'prime', 'ℏ': 'hbar', 'ℓ': 'ell',
+    '∑': 'sum', '∏': 'prod', '∫': 'int', '∬': 'iint', '∭': 'iiint', '∮': 'oint',
+};
+const OMML_ACCENTS = { '\u0302': 'hat', '\u0303': 'tilde', '\u0304': 'bar', '\u0305': 'bar', '\u0307': 'dot', '\u0308': 'ddot', '\u20D7': 'vec' };
+const OMML_FENCES = { '': '.', '(': '(', ')': ')', '[': '[', ']': ']', '{': '\\{', '}': '\\}', '|': '|', '‖': '\\|', '∥': '\\|',
+    '〈': '\\langle', '⟨': '\\langle', '〉': '\\rangle', '⟩': '\\rangle', '⌊': '\\lfloor', '⌋': '\\rfloor', '⌈': '\\lceil', '⌉': '\\rceil' };
+
+const ommlChildren = (node, name) => Array.from(node?.childNodes || []).filter(child => child.nodeType === 1 && (!name || child.localName === name));
+const ommlChild = (node, name) => ommlChildren(node, name)[0];
+/** 속성 요소(m:chr 등)의 값. 요소가 없으면 fallback, 값이 비었으면 ''. */
+function ommlProp(node, props, name, fallback = null) {
+    const el = ommlChild(ommlChild(node, props), name);
+    if (!el) return fallback;
+    return Array.from(el.attributes || []).find(attr => attr.localName === 'val')?.value ?? '';
+}
+const ommlOn = (node, props, name) => { const value = ommlProp(node, props, name); return value !== null && !/^(0|off|false)$/i.test(value); };
+/** 수식 글자꼴(𝑎, 𝐀)로 저장된 글자를 보통 글자로 되돌린다. */
+const ommlRunText = node => ommlChildren(node, 't').map(t => t.textContent).join('').replace(/[\u{1D400}-\u{1D7FF}]/gu, ch => ch.normalize('NFKC'));
+
+function ommlLatexText(text, aligned) {
+    return text.replace(/[ㄱ-ㆎ가-힣]+(?: +[ㄱ-ㆎ가-힣]+)*|[\s\S]/gu, ch => {
+        if (/^[ㄱ-ㆎ가-힣]/.test(ch)) return `\\text{${ch}}`;
+        const name = Object.hasOwn(OMML_CHARS, ch) ? OMML_CHARS[ch] : null;
+        if (name) return name === '-' ? '-' : `\\${name} `;
+        if (ch === '&' && aligned) return '&';
+        if ('{}%_&$#'.includes(ch)) return `\\${ch}`;
+        if ('\\^~'.includes(ch)) throw new Unsupported(ch);
+        return ch;
+    });
+}
+
+function ommlLatex(node, aligned = false) {
+    const arg = name => ommlLatex(ommlChild(node, name) || { childNodes: [] }, aligned);
+    const all = root => ommlChildren(root).map(child => ommlLatex(child, aligned)).join('');
+    const base = () => `{${arg('e')}}`;
+    const name = node.localName;
+    if (!name || ['oMath', 'oMathPara', 'e', 'num', 'den', 'sub', 'sup', 'deg', 'lim', 'fName', 'box', 'borderBox', 'ins', 'moveTo'].includes(name)) return all(node);
+    if (/Pr$/.test(name) || ['del', 'moveFrom', 'bookmarkStart', 'bookmarkEnd', 'proofErr'].includes(name)) return '';
+    switch (name) {
+        case 'r': {
+            const text = ommlRunText(node);
+            if (ommlOn(node, 'rPr', 'nor')) {
+                if (/["\\{}]/.test(text)) throw new Unsupported(text);
+                return text ? `\\text{${text}}` : '';
+            }
+            return ommlLatexText(text, aligned);
+        }
+        case 'f': {
+            const type = ommlProp(node, 'fPr', 'type', 'bar');
+            if (type === 'noBar') throw new Unsupported('noBar');
+            return type === 'lin' || type === 'skw' ? `{${arg('num')}}/{${arg('den')}}` : `\\frac{${arg('num')}}{${arg('den')}}`;
+        }
+        case 'sSup': return `${base()}^{${arg('sup')}}`;
+        case 'sSub': return `${base()}_{${arg('sub')}}`;
+        case 'sSubSup': return `${base()}_{${arg('sub')}}^{${arg('sup')}}`;
+        case 'rad': {
+            const degree = ommlOn(node, 'radPr', 'degHide') ? '' : arg('deg').trim();
+            return degree ? `\\sqrt[${degree}]${base()}` : `\\sqrt${base()}`;
+        }
+        case 'nary': {
+            const operator = OMML_CHARS[ommlProp(node, 'naryPr', 'chr', '∫') || '∫'];
+            if (!['sum', 'prod', 'int', 'iint', 'iiint', 'oint'].includes(operator)) throw new Unsupported('nary');
+            const sub = ommlOn(node, 'naryPr', 'subHide') ? '' : arg('sub').trim();
+            const sup = ommlOn(node, 'naryPr', 'supHide') ? '' : arg('sup').trim();
+            return `\\${operator}${sub ? `_{${sub}}` : ''}${sup ? `^{${sup}}` : ''} ${base()}`;
+        }
+        case 'd': {
+            const open = OMML_FENCES[ommlProp(node, 'dPr', 'begChr', '(')];
+            const close = OMML_FENCES[ommlProp(node, 'dPr', 'endChr', ')')];
+            if (open === undefined || close === undefined) throw new Unsupported('괄호');
+            const parts = ommlChildren(node, 'e');
+            const inner = parts.length === 1 ? ommlChildren(parts[0]).filter(child => !/Pr$/.test(child.localName)) : [];
+            if (open === '(' && close === ')' && inner.length === 1 && inner[0].localName === 'f' && ommlProp(inner[0], 'fPr', 'type') === 'noBar') {
+                return `\\binom{${ommlLatex(ommlChild(inner[0], 'num'))}}{${ommlLatex(ommlChild(inner[0], 'den'))}}`;
+            }
+            if (open === '\\{' && close === '.' && inner.length === 1 && inner[0].localName === 'eqArr') {
+                return ommlLatex(inner[0]).replace(/\{aligned\}/g, '{cases}');
+            }
+            const separator = ommlLatexText(ommlProp(node, 'dPr', 'sepChr', '|'), false);
+            return `\\left${open} ${parts.map(part => ommlLatex(part, aligned)).join(separator)} \\right${close} `;
+        }
+        case 'func': {
+            const fn = ommlChild(node, 'fName');
+            const plain = ommlChildren(fn).every(child => child.localName === 'r' || /Pr$/.test(child.localName))
+                && ommlChildren(fn, 'r').map(ommlRunText).join('').trim();
+            const fname = plain ? (FUNCTIONS.includes(plain) ? `\\${plain} ` : /^[A-Za-z]+$/.test(plain) ? `\\operatorname{${plain}}` : arg('fName')) : arg('fName');
+            return `${fname}${base()}`;
+        }
+        case 'limLow': {
+            const word = ommlChildren(ommlChild(node, 'e'), 'r').map(ommlRunText).join('').trim();
+            if (!FUNCTIONS.includes(word)) throw new Unsupported('limLow');
+            return `\\${word}_{${arg('lim')}}`;
+        }
+        case 'm':
+            return `\\begin{matrix}${ommlChildren(node, 'mr').map(row => ommlChildren(row, 'e').map(cell => ommlLatex(cell)).join('&')).join('\\\\')}\\end{matrix}`;
+        case 'eqArr':
+            return `\\begin{aligned}${ommlChildren(node, 'e').map(row => ommlLatex(row, true)).join('\\\\')}\\end{aligned}`;
+        case 'acc': {
+            const accent = OMML_ACCENTS[ommlProp(node, 'accPr', 'chr', '\u0302')];
+            if (!accent) throw new Unsupported('acc');
+            return `\\${accent}${base()}`;
+        }
+        case 'bar': return `\\${ommlProp(node, 'barPr', 'pos', 'bot') === 'top' ? 'overline' : 'underline'}${base()}`;
+        default: throw new Unsupported(name);
+    }
+}
+
+/** 수식으로 바꾸지 못했을 때 남길 한 줄 글자. 분수가 "ab"처럼 붙어 다른 뜻이 되지 않게 한다. */
+export function ommlToText(node) {
+    const name = node.localName;
+    if (name === 'r') return ommlRunText(node);
+    if (/Pr$/.test(name) || ['del', 'moveFrom'].includes(name)) return '';
+    const text = root => (root ? ommlChildren(root).map(ommlToText).join('') : '');
+    const wrap = child => { const body = text(ommlChild(node, child)); return [...body].length > 1 ? `(${body})` : body; };
+    const script = (mark, child) => (text(ommlChild(node, child)) ? `${mark}${wrap(child)}` : '');
+    switch (name) {
+        case 'f': return `${wrap('num')}/${wrap('den')}`;
+        case 'sSup': case 'sSub': case 'sSubSup': return `${wrap('e')}${script('_', 'sub')}${script('^', 'sup')}`;
+        case 'sPre': return `${script('_', 'sub')}${script('^', 'sup')}${wrap('e')}`;
+        case 'limLow': return `${text(ommlChild(node, 'e'))}${script('_', 'lim')}`;
+        case 'limUpp': return `${text(ommlChild(node, 'e'))}${script('^', 'lim')}`;
+        case 'rad': return `${ommlOn(node, 'radPr', 'degHide') ? '' : text(ommlChild(node, 'deg'))}√${wrap('e')}`;
+        case 'nary': return `${ommlProp(node, 'naryPr', 'chr', '∫') || '∫'}${script('_', 'sub')}${script('^', 'sup')} ${text(ommlChild(node, 'e'))}`;
+        case 'd': return `${ommlProp(node, 'dPr', 'begChr', '(')}${ommlChildren(node, 'e').map(text).join(ommlProp(node, 'dPr', 'sepChr', '|'))}${ommlProp(node, 'dPr', 'endChr', ')')}`;
+        case 'm': return `[${ommlChildren(node, 'mr').map(row => ommlChildren(row, 'e').map(text).join(', ')).join('; ')}]`;
+        case 'eqArr': return ommlChildren(node, 'e').map(row => text(row).replace(/&/g, '')).join('; ');
+        case 'func': return `${text(ommlChild(node, 'fName'))} ${text(ommlChild(node, 'e'))}`;
+        default: return text(node);
+    }
+}
+
+/**
+ * 워드 수식 하나(m:oMath) → 공통 run 조각.
+ * @returns {{text:string, equation?:string}} equation이 없으면 옮기지 못해 글자로 남긴 것이다.
+ */
+export function ommlToRun(node) {
+    try {
+        const latex = ommlLatex(node).replace(/\s+/g, ' ').trim();
+        const result = latexToHwpScript(latex);
+        if (result.script) return { text: latex, equation: result.script };
+    } catch (error) {
+        if (!(error instanceof Unsupported)) throw error;
+    }
+    return { text: ommlToText(node).trim() };
 }

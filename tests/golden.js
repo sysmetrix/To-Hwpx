@@ -1438,6 +1438,11 @@ async function validateCommercialUx(page) {
   assert(/병합/.test(hwpInfo) && /글꼴은 고른 글꼴 하나로/.test(hwpInfo) && /글상자/.test(hwpInfo) && !/텍스트만 추출/.test(hwpInfo),
     'ux: HWP 카드가 옮기는 것과 옮기지 않는 것을 함께 알리지 않음');
   await page.keyboard.press('Escape');
+  await page.locator('#panel-basic .format-card[data-ext="docx"]').click();
+  const docxInfo = await page.locator('#format-modal').textContent();
+  assert(/워드 수식/.test(docxInfo) && /글상자는 글만 본문으로/.test(docxInfo) && /차트·스마트아트는 빠짐/.test(docxInfo),
+    'ux: DOCX 카드가 글상자·수식·차트를 어떻게 다루는지 알리지 않음');
+  await page.keyboard.press('Escape');
   const pdfCard = page.locator('#panel-basic .format-card[data-ext="pdf"]');
   assert(await pdfCard.getAttribute('aria-disabled') !== 'true', 'ux: 지원 중인 PDF 카드가 비활성 상태임');
   await pdfCard.click();

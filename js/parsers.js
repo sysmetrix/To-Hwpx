@@ -19,7 +19,7 @@
  * ===================================================================*/
 
 import { auditAndNormalizeDocxXml } from './docx-audit.js';
-import { latexToHwpScript, looksLikeInlineMath } from './equation.js';
+import { latexToHwpScript, looksLikeInlineMath, ommlToRun } from './equation.js';
 
 'use strict';
 
@@ -1631,7 +1631,15 @@ function extractDocxInlineRuns(pNode, relsMap = {}, footnotesMap = {}, commentsM
             if (local === 'pPr' || local === 'rPr') continue;
             // 기본 계약은 Word의 "최종 문서" 보기: 삽입은 포함하고 삭제는 제외한다.
             if (local === 'del' || local === 'moveFrom') continue;
-            if (local === 'r') {
+            if (local === 'oMathPara') {
+                // 수식 문단 하나에 수식이 여럿이면 줄마다 하나씩이다.
+                docxDirectChildren(child, 'oMath').forEach((math, index) => {
+                    if (index) runs.push({ text: '\n' });
+                    runs.push(docxMathRun(math));
+                });
+            } else if (local === 'oMath') {
+                runs.push(docxMathRun(child));
+            } else if (local === 'r') {
                 const fnRef = child.getElementsByTagNameNS(DOCX_NS, 'footnoteReference')[0];
                 if (fnRef) {
                     const fnId = fnRef.getAttributeNS(DOCX_NS, 'id') || fnRef.getAttribute('w:id') || '';
@@ -1696,6 +1704,40 @@ function extractDocxInlineRuns(pNode, relsMap = {}, footnotesMap = {}, commentsM
     }
     walk(pNode, '');
     return runs;
+}
+
+/** 워드 수식 → 한글 수식 run. 바꾸지 못하면 한 줄 글자로 남는다. */
+function docxMathRun(math) {
+    const run = ommlToRun(math);
+    return { ...run, text: sanitize(run.text) };
+}
+
+/**
+ * 글상자 안의 문단을 글상자가 달린 문단 바로 뒤로 꺼낸다. 그대로 두면 글이 통째로 사라진다.
+ * 같은 내용의 구형 사본(mc:Fallback)은 먼저 지운다.
+ * @returns {number} 글이 들어 있던 글상자 수
+ */
+function hoistDocxTextBoxes(doc) {
+    const byName = name => Array.from(doc.getElementsByTagName('*')).filter(el => el.localName === name);
+    for (const alternate of byName('AlternateContent')) {
+        const fallbacks = docxDirectChildren(alternate, 'Fallback');
+        if (docxDirectChildren(alternate, 'Choice').some(choice => docxDirectChildren(choice).length)) fallbacks.forEach(el => el.remove());
+    }
+    let count = 0;
+    // 뒤에서부터 꺼내면 상자 안의 상자가 바깥 상자와 함께 움직이고, 나란한 상자의 순서도 그대로다.
+    const heads = new Map();
+    for (const box of byName('txbxContent').reverse()) {
+        let host = box.parentNode;
+        while (host && host.localName !== 'p') host = host.parentNode;
+        if (!host?.parentNode) continue;
+        if (Array.from(box.getElementsByTagNameNS(DOCX_NS, 't')).some(t => t.textContent.trim())) count++;
+        // 구역의 마지막 문단에 달린 글상자는 그 구역 안에 남아야 한다.
+        const next = docxSectPrOf(host) ? heads.get(host) || host : host.nextSibling;
+        const children = docxDirectChildren(box);
+        for (const child of children) host.parentNode.insertBefore(child, next);
+        if (children.length) heads.set(host, children[0]);
+    }
+    return count;
 }
 
 const IMAGE_LOST_MESSAGE = '원본의 그림 일부를 옮기지 못했습니다(한글이 읽지 못하는 WMF·EMF·TIFF 형식이거나 손상된 그림). PNG로 바꿔 넣어 주세요.';
@@ -2018,6 +2060,7 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
         if (!f) return null;
         try {
             const doc = new DOMParser().parseFromString(await f.async('string'), 'application/xml');
+            hoistDocxTextBoxes(doc);
             const hasPage = /<w:instrText[^>]*>\s*PAGE\b|w:instr="\s*PAGE\b/.test(new XMLSerializer().serializeToString(doc));
             const text = docxParagraphsText(doc, ' ');
             // 쪽 번호 필드에 저장된 숫자와 장식(- 1 -)은 글자가 아니라 쪽 번호다.
@@ -2028,6 +2071,10 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
     // w:body 직계 자식 순회 (단락: w:p, 표: w:tbl)
     const body = xmlDoc.getElementsByTagNameNS(DOCX_NS, 'body')[0];
     if (!body) return ir;
+    const textBoxes = hoistDocxTextBoxes(xmlDoc);
+    const keptMath = Array.from(body.getElementsByTagName('*')).filter(el => el.localName === 'oMath' && !ommlToRun(el).equation).length;
+    const lostObjects = Array.from(body.getElementsByTagName('*'))
+        .filter(el => el.localName === 'graphicData' && /\/(?:chart|chartex|diagram)$/.test(docxAttr(el, 'uri', ''))).length;
     const hasFurnitureRefs = ['header', 'footer'].some(kind => xmlDoc.getElementsByTagNameNS(DOCX_NS, `${kind}Reference`).length);
 
     // 구역: 중간 구역의 설정은 그 구역 마지막 문단에, 마지막 구역의 설정은 본문 끝에 있다.
@@ -2114,6 +2161,9 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
     if (removedBreaks) ir.audit.metrics.lineBreaks -= removedBreaks;
 
     addNotice(ir, 'IMAGE_NOT_EMBEDDED', IMAGE_LOST_MESSAGE, imageCounter.lost || 0);
+    addNotice(ir, 'TEXT_BOX_FLATTENED', '글상자의 글을 본문 문단으로 옮겼습니다. 글상자의 위치와 테두리는 옮기지 않으니 글의 순서를 확인해 주세요.', textBoxes);
+    addNotice(ir, 'EQUATION_KEPT_AS_TEXT', '한글 수식으로 바꾸지 못한 수식은 한 줄 글자로 남겼습니다. 원본과 견주어 확인해 주세요.', keptMath);
+    addNotice(ir, 'DOCX_OBJECT_SKIPPED', '차트와 스마트아트는 옮기지 못했습니다. 워드에서 그림으로 바꿔 넣은 뒤 다시 변환해 주세요.', lostObjects);
 
     // 연속된 _list_item 블록 → list 블록으로 묶기
     ir.blocks = groupDocxListItems(ir.blocks);
@@ -2308,9 +2358,10 @@ function extractDocxParagraph(pNode, stylesMap = {}, footnotesMap = {}, relsMap 
     // 제목 안 인라인 배지(run 배경색, 예: 초록 "신규")는 제목을 통짜 문자열로 만들면
     // 통째로 사라진다. 배지가 있을 때만 runs를 함께 넘겨 렌더러가 run별 서식을 살리게 한다.
     const hasBadgeRun = inlineRuns.some(r => r.text && r.highlight);
+    const hasMath = inlineRuns.some(r => r.equation);
     const withColor = (b) => {
         const out = headColor ? { ...b, color: headColor } : { ...b };
-        if (hasBadgeRun) out.runs = inlineRuns;
+        if (hasBadgeRun || hasMath) out.runs = inlineRuns;
         return out;
     };
 
@@ -2351,7 +2402,10 @@ function extractDocxParagraph(pNode, stylesMap = {}, footnotesMap = {}, relsMap 
     }
 
     const base = inlineRuns.length ? { type: 'para', runs: inlineRuns } : { type: 'para', text };
-    return align ? { ...base, align } : base;
+    // 수식만 있는 문단은 Word처럼 가운데에 놓는다.
+    const mathOnly = hasMath && inlineRuns.every(r => r.equation || !(r.text || '').trim());
+    const placed = align || (mathOnly ? 'center' : null);
+    return placed ? { ...base, align: placed } : base;
 }
 
 /** 요소의 직계 자식 중 해당 localName 만 반환 (네임스페이스 prefix 무관) */
