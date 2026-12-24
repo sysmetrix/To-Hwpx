@@ -126,12 +126,12 @@ const PIPELINE_STEPS = [
 const SUPPORTED_EXTENSIONS = new Set([
     'md', 'markdown', 'html', 'htm', 'txt', 'text',
     'csv', 'xlsx', 'xls', 'json', 'ipynb', 'docx', 'pptx', 'hwp', 'hwpx', 'pdf',
-    'odt', 'epub',
+    'odt', 'rtf', 'epub',
 ]);
 const HWP_EXTENSIONS = new Set(['hwp', 'hwpx']);
-const BINARY_EXTENSIONS = new Set(['xlsx', 'xls', 'docx', 'pptx', 'odt', 'hwp', 'hwpx', 'pdf', 'epub']);
+const BINARY_EXTENSIONS = new Set(['xlsx', 'xls', 'docx', 'pptx', 'odt', 'rtf', 'hwp', 'hwpx', 'pdf', 'epub']);
 const FORMAT_MAX_MB = Object.freeze({ xlsx: 20, xls: 20, pdf: 50 });
-const SUPPORTED_FORMAT_LABEL = 'PDF, MD, DOCX, PPTX, HTML, CSV/XLSX, JSON, TXT, HWP, IPYNB, ODT, EPUB';
+const SUPPORTED_FORMAT_LABEL = 'PDF, MD, DOCX, PPTX, HTML, CSV/XLSX, JSON, TXT, HWP, IPYNB, ODT, RTF, EPUB';
 const ONBOARDING_SEEN_KEY = 'tohwpx_onboarding_seen';
 const QUICK_GUIDE_HIDDEN_KEY = 'tohwpx_quick_guide_hidden';
 
@@ -1035,6 +1035,7 @@ function updateFormatExpectation(ext, waiting = false) {
         docx:     { ok: ['OOXML 감사·안전 복구', '구역별 용지·다단·표 격자'], warn: ['글상자 위치·테두리, 스마트아트 모양', 'Word와 한컴의 페이지 나눔 차이'] },
         pptx:     { ok: ['슬라이드 순서의 글·목록', '굵게·글자색·링크', '표와 칸 색·그림·차트·발표자 노트'],  warn: ['슬라이드 배치·디자인·밝은 글자색', '스마트아트 모양, 끼워 넣은 개체의 편집'] },
         odt:      { ok: ['제목·번호·목록·서식', '병합 표·그림·각주', '용지·머리글·쪽 번호'], warn: ['글상자·도형의 위치, 주석', '차트 편집'] },
+        rtf:      { ok: ['제목·목록·서식·수식', '병합 표·그림·각주', '용지·머리글·쪽 번호'], warn: ['글상자·도형의 위치', '글꼴·표 테두리·숨긴 글'] },
         txt:      { ok: ['전체 텍스트', '문단·줄바꿈'],                       warn: ['제목·표·서식 없음'] },
         text:     { ok: ['전체 텍스트', '문단·줄바꿈'],                       warn: ['제목·표·서식 없음'] },
         csv:      { ok: ['표 행/열·머리글'],                                  warn: ['수식·색상·차트·이미지'] },
@@ -1565,11 +1566,18 @@ const FORMAT_INFO = {
     },
     rtf: {
         icon: '📃', name: '서식 있는 텍스트 (RTF)',
-        quality: '★★☆', available: false, badge: '예정',
-        desc: 'Rich Text Format(RTF)입니다. 지금은 Word나 LibreOffice에서 DOCX·ODT로 저장해 넣어 주세요.',
-        tech: 'RTF 제어 문자 파싱 예정',
-        features: ['기본 텍스트·표 변환 예정'],
-        limits: ['복잡한 구조 파싱 난이도 높음'],
+        quality: '★★☆', available: true, badge: '베타',
+        desc: 'Word·한글·워드패드·메일 프로그램이 저장하는 Rich Text Format입니다. 글과 서식, 표, 그림, 용지 설정을 옮깁니다.',
+        tech: 'RTF 제어 문자 → 워드 문서 구조(DOCX XML) → DOCX 해석기 → IR v2 → HWPX',
+        features: [
+            '제목 단계, 문단 맞춤, 쪽 나눔과 다단',
+            '굵게·기울임·밑줄·취소선·위아래 첨자·글자색·바탕색·글자 크기, 웹·메일 링크',
+            '번호·글머리표 목록과 중첩(워드패드의 글머리표 포함)',
+            '표의 가로·세로 병합, 칸 바탕색, 열 너비 비율, 칸 안 여러 문단과 표 속의 표, 머리행 반복',
+            'PNG/JPG/BMP/EMF/WMF 그림과 크기, 각주·미주(각주로)·주석(각주로), 워드 수식',
+            '용지 크기·방향·여백, 구역마다 다른 머리글·바닥글(맞춤과 그림, 첫 쪽·왼쪽 쪽 전용 포함)과 쪽 번호',
+        ],
+        limits: ['글상자는 글만 본문으로 옮기고, 도형은 빠짐', '숨긴 글과 변경 추적으로 지운 글은 옮기지 않음', '글꼴, 표 테두리 모양, 문단 들여쓰기·간격, 제목의 링크, 머리글의 글자 서식은 옮기지 않음', '한글에서 RTF로 저장하면 표 속의 표와 번호 모양이 한글 쪽에서 먼저 풀림. 한글 문서는 HWP·HWPX를 그대로 넣는 것이 나음'],
     },
     epub: {
         icon: '📚', name: '전자책 (EPUB)',
@@ -1795,7 +1803,7 @@ function renderQualityPanel() {
         <section class="quality-cadence">
             <strong>평가 주기</strong>
             <span>자동 평가는 릴리스마다 golden/게이트 기준으로 갱신합니다.</span>
-            <span>DOCX·ODT·HTML·XLSX처럼 서식 보존이 걸린 항목은 관련 파서나 렌더러를 바꿀 때마다 한컴 수동 확인을 별도로 요청합니다.</span>
+            <span>DOCX·ODT·RTF·HTML·XLSX처럼 서식 보존이 걸린 항목은 관련 파서나 렌더러를 바꿀 때마다 한컴 수동 확인을 별도로 요청합니다.</span>
             <span>정기 재평가는 fixture가 늘어난 경우 또는 월 1회 점검 때 수치를 다시 조정합니다.</span>
         </section>
         <div class="format-quality-grid">${rows}</div>
@@ -3556,7 +3564,7 @@ function runPasteConversion() {
 function sanitizeBaseName(raw) {
     return String(raw || '')
         .replace(/[\\/:*?"<>|]/g, '')   // 경로 금지 문자(공백·하이픈 유지)
-        .replace(/\.(hwpx|md|html?|txt|csv|json|ipynb|docx|odt|xlsx?|hwp|epub)$/i, '')  // 끝 확장자 제거
+        .replace(/\.(hwpx|md|html?|txt|csv|json|ipynb|docx|odt|rtf|xlsx?|hwp|epub)$/i, '')  // 끝 확장자 제거
         .trim()
         .slice(0, 100);
 }
@@ -4733,6 +4741,7 @@ function formatSpecificRecovery(ext) {
     const map = {
         docx: 'Word에서 파일을 다시 저장한 뒤 시도하세요. 표·이미지가 복잡하면 DOCX를 단순화하거나 한컴에서 직접 HWPX로 저장해 보세요.',
         odt: 'LibreOffice나 Word에서 암호를 풀고 ODT로 다시 저장한 뒤 시도하세요. 계속 실패하면 DOCX로 저장해 변환해 보세요.',
+        rtf: 'Word나 워드패드에서 열어 RTF 또는 DOCX로 다시 저장한 뒤 시도하세요. 확장자만 바꾼 파일이면 원래 확장자로 올려 주세요.',
         hwp: 'HWP는 베타 입력입니다. 한컴 공식 HwpxConverter로 HWPX로 먼저 변환하거나, 한컴오피스에서 HWPX/DOCX로 다시 저장한 파일을 사용하면 성공 가능성이 높습니다.',
         hwpx: '이미 HWPX인 파일은 변환보다 원본 사용을 권장합니다. 복구가 목적이면 한컴에서 열리는지 먼저 확인하세요.',
         json: 'JSON 문법 오류가 없는지 확인하고, 너무 깊은 중첩이나 큰 배열은 나누어 변환해 보세요.',
@@ -4851,6 +4860,10 @@ function getConversionSummaryForExt(ext) {
             preserved: '제목과 개요 번호, 문단 맞춤, 굵게·기울임·밑줄·취소선·위아래 첨자·글자색·바탕색·글자 크기(부모 스타일 포함), 웹·메일 링크, 이어지는 번호와 중첩 목록, 표(병합·칸 바탕색·열 너비·머리행 반복), 그림과 설명, 각주·미주, 쪽 나눔, 용지·여백·다단·머리글·바닥글·쪽 번호, 수식(한글 수식으로), 글상자의 글',
             lossy: '글상자·도형의 위치와 모양, 주석, 숨긴 글, 글꼴, 표 테두리 모양, 문단 들여쓰기·간격, 제목의 링크, 머리글의 글자 서식. 바꾸지 못한 수식은 한 줄 글자로, 차트는 미리 보기 그림이 있을 때만 그림으로 남김',
         },
+        rtf: {
+            preserved: '제목, 문단 맞춤, 굵게·기울임·밑줄·취소선·위아래 첨자·글자색·바탕색·글자 크기, 웹·메일 링크, 번호와 중첩 목록, 표(병합·칸 바탕색·열 너비·표 속의 표·머리행 반복), 그림, 각주·미주·주석(각주로), 워드 수식, 쪽 나눔, 용지·여백·다단·머리글·바닥글·쪽 번호, 글상자의 글',
+            lossy: '글상자의 위치와 모양, 도형, 숨긴 글, 글꼴, 표 테두리 모양, 문단 들여쓰기·간격, 제목의 링크, 머리글의 글자 서식',
+        },
         txt: {
             preserved: '원문 텍스트, 원래 번호, 줄바꿈, 빈 줄 기준 문단',
             lossy: '제목 구조, 표 구조, 굵게/색상 같은 서식 정보',
@@ -4904,7 +4917,7 @@ function getConversionSummary() {
 }
 
 function hasSourceFormatting(ext) {
-    return ['docx', 'odt', 'html', 'htm', 'xlsx', 'xls', 'hwp', 'hwpx'].includes(String(ext || '').toLowerCase());
+    return ['docx', 'odt', 'rtf', 'html', 'htm', 'xlsx', 'xls', 'hwp', 'hwpx'].includes(String(ext || '').toLowerCase());
 }
 
 function effectiveBuildOptionsForFile(file) {
@@ -4912,7 +4925,7 @@ function effectiveBuildOptionsForFile(file) {
     const policy = state.stylePolicy || 'balanced';
     // 한글 문서의 제목은 문서 정보에만 넣는다. 직접 적은 제목은 본문 위에 찍는다.
     const hwpTitle = HWP_EXTENSIONS.has(ext) && state.titleSource !== 'custom' ? 'metadata' : false;
-    const sourceFidelityOptions = ['docx', 'odt'].includes(ext) || HWP_EXTENSIONS.has(ext)
+    const sourceFidelityOptions = ['docx', 'odt', 'rtf'].includes(ext) || HWP_EXTENSIONS.has(ext)
         ? { preserveSourcePageSetup: true, preserveSourceTypography: true, renderDocumentTitle: hwpTitle,
             ...(HWP_EXTENSIONS.has(ext) ? { paragraphSpacing: 'source', preserveSourceFonts: policy !== 'app' } : {}) }
         : {};
@@ -5841,9 +5854,9 @@ function applyStylePolicyUi(policy = state.stylePolicy) {
     if (note) {
         note.hidden = false;
         const NOTES = {
-            source:   '<strong>원본 우선</strong> — DOCX·ODT·HTML·XLSX의 단락 정렬, 글자 색상·강조(굵게·기울임·밑줄), 이미지 위치, 표 셀 배경이 원본 그대로 반영됩니다. 세부 설정은 MD·TXT·CSV·JSON에만 적용됩니다.',
+            source:   '<strong>원본 우선</strong> — DOCX·ODT·RTF·HTML·XLSX의 단락 정렬, 글자 색상·강조(굵게·기울임·밑줄), 이미지 위치, 표 셀 배경이 원본 그대로 반영됩니다. 세부 설정은 MD·TXT·CSV·JSON에만 적용됩니다.',
             balanced: '<strong>혼합</strong> — 문단 간격·링크·이미지는 아래 설정을 따르고, 제목과 표 스타일은 원본 서식을 유지합니다. MD·TXT·CSV·JSON은 아래 설정을 그대로 적용합니다.',
-            app:      '<strong>설정 우선</strong> — 아래 세부 설정이 원본 서식보다 강하게 적용됩니다. DOCX·ODT·HTML·XLSX도 아래 설정대로 변환됩니다.',
+            app:      '<strong>설정 우선</strong> — 아래 세부 설정이 원본 서식보다 강하게 적용됩니다. DOCX·ODT·RTF·HTML·XLSX도 아래 설정대로 변환됩니다.',
         };
         // eslint-disable-next-line no-unsanitized/property -- static trusted strings, no user input
         note.innerHTML = NOTES[policy] ?? NOTES.source;

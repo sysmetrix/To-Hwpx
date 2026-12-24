@@ -103,7 +103,7 @@ save(path.join(NPM, 'package.json'), json({
 save(path.join(NPM, 'THIRD_PARTY_NOTICES.md'), fs.readFileSync(path.join(ROOT, 'THIRD_PARTY_NOTICES.md')));
 save(path.join(NPM, 'README.md'), `# tohwpx
 
-Markdown·DOCX·ODT·XLSX·PPTX·EPUB·PDF·HTML·CSV 등을 한글(HWPX) 문서로 바꾸고, HWPX를 다시 읽습니다. 한글 프로그램이 필요 없고, 문서는 이 컴퓨터 안에서만 처리합니다. Node 20 이상.
+Markdown·DOCX·ODT·RTF·XLSX·PPTX·EPUB·PDF·HTML·CSV 등을 한글(HWPX) 문서로 바꾸고, HWPX를 다시 읽습니다. 한글 프로그램이 필요 없고, 문서는 이 컴퓨터 안에서만 처리합니다. Node 20 이상.
 
 \`\`\`bash
 npx tohwpx 보고서.md                       # 보고서.hwpx

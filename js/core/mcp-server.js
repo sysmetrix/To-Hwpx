@@ -178,7 +178,7 @@ const TOOLS = [
         name: 'file_to_hwpx',
         description:
             `문서 파일을 HWPX로 변환한다. 받는 형식: ${INPUT_EXTENSIONS.filter(ext => ext !== '.pdf').join(' ')} (PDF는 pdf_to_hwpx). `
-            + '내용을 Markdown으로 옮겨 쓰지 말고 원본 파일이 있으면 이 도구를 쓴다. .docx와 .odt는 원본의 용지·여백·글자 크기를 따르고, '
+            + '내용을 Markdown으로 옮겨 쓰지 말고 원본 파일이 있으면 이 도구를 쓴다. .docx·.odt·.rtf는 원본의 용지·여백·글자 크기를 따르고, '
             + 'paperSize·orientation·fontSize·lineSpacingPercent·templatePath를 주면 그 값을 쓴다. 엑셀은 보이는 시트를 모두 옮긴다. 잠긴 전자책(DRM)은 변환하지 않는다.',
         inputSchema: {
             type: 'object',
@@ -225,7 +225,7 @@ const TOOLS = [
             properties: {
                 current: { type: 'string', description: '현행 본문(줄바꿈으로 구분)' },
                 revised: { type: 'string', description: '개정안 본문(줄바꿈으로 구분)' },
-                currentPath: { type: 'string', description: 'current 대신 읽을 현행 파일(.docx .odt .txt .md .pdf 등)' },
+                currentPath: { type: 'string', description: 'current 대신 읽을 현행 파일(.docx .odt .rtf .txt .md .pdf 등)' },
                 revisedPath: { type: 'string', description: 'revised 대신 읽을 개정안 파일' },
                 outputPath: { type: 'string', description: '저장할 .hwpx 경로. 생략하면 요약만 반환한다.' },
                 title: { type: 'string', description: '문서 제목 (기본: 신구조문대비표)' },

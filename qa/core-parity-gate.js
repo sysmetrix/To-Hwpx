@@ -37,6 +37,7 @@ const FIXTURES = [
     'qa/fixtures/docx_image_test.docx',
     'qa/fixtures/sample.pptx',
     'tests/fixtures/office.odt',
+    'tests/fixtures/word.rtf',
     'qa/fixtures/sample.ipynb',
     'tests/fixtures/epub3.epub',
     'qa/fixtures/sample.pdf',

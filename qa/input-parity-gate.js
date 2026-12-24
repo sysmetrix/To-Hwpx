@@ -12,7 +12,7 @@ const epub = require('../tests/make-epub-fixtures.js');
 const { makeRichOdt, packOdt } = require('../tests/odt-samples.js');
 
 const DIRS = ['qa/fixtures', 'tests/fixtures', 'tests/fixtures/fidelity', 'samples'];
-const EXT = /\.(md|html|docx|odt|pptx|xlsx|ipynb|csv|txt|json|epub)$/;
+const EXT = /\.(md|html|docx|odt|rtf|pptx|xlsx|ipynb|csv|txt|json|epub)$/;
 
 /** 브라우저의 HTML 오류 복구 규칙까지 같은지 보는 입력. */
 const TRICKY = {
@@ -47,6 +47,9 @@ const bytesToText = (_, value) => (value instanceof Uint8Array ? { u8: Buffer.fr
 
     inputs.push(['odt LibreOffice 구조', 'odt', await makeRichOdt()], ['odt 깨진 XML', 'odt', await packOdt({ content: '<a>' })]);
 
+    // 코드 페이지마다 다른 글자 해독과 망가진 묶음
+    inputs.push(['rtf 코드 페이지와 깨진 묶음', 'rtf', Buffer.from("{\\rtf1\\ansi\\ansicpg949{\\fonttbl{\\f0\\fcharset0 A;}{\\f1\\fcharset128 B;}{\\f2\\fcharset134 C;}{\\f3\\fcharset136 D;}{\\f4\\fcharset204 E;}{\\f5\\fcharset2 Symbol;}}\\'b0\\'a1 {\\f1\\'83\\'5c\\'82\\'a0}{\\f2\\'c4\\'e3}{\\f3\\'a7\\'41}{\\f4\\'cf}{\\f5 abc\\'b3}\\u-10179?\\u-8704?\\par \\trowd\\cellx900 x\\cell\\row}} \\par{\\b", 'latin1')], ['rtf 아닌 파일', 'rtf', Buffer.from('PK')]);
+
     let failed = 0;
     const seen = {};
     await withConverter(async (_, { page }) => {
@@ -70,7 +73,7 @@ const bytesToText = (_, value) => (value instanceof Uint8Array ? { u8: Buffer.fr
             console.error(`FAIL  ${label}\n      웹  : …${web.slice(Math.max(0, at - 60), at + 120)}\n      Node: …${node.slice(Math.max(0, at - 60), at + 120)}`);
         }
     });
-    for (const ext of ['html', 'docx', 'odt', 'pptx', 'xlsx', 'ipynb', 'epub']) if (!seen[ext]) { failed++; console.error(`FAIL  ${ext} 표본이 없음`); }
+    for (const ext of ['html', 'docx', 'odt', 'rtf', 'pptx', 'xlsx', 'ipynb', 'epub']) if (!seen[ext]) { failed++; console.error(`FAIL  ${ext} 표본이 없음`); }
     console.log(`${inputs.length - failed}/${inputs.length} 같음 (${Object.entries(seen).map(([ext, n]) => `${ext} ${n}`).join(' · ')})`);
     if (failed) { console.error('입력 동등성 실패 — 웹앱과 명령줄이 같은 파일을 다르게 읽는다.'); process.exit(1); }
     console.log('INPUT PARITY: PASS');

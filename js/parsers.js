@@ -4678,6 +4678,7 @@ const PARSERS = {
     'docx':     { fn: parseDocx,  async: true,  label: 'DOCX',     accept: 'buffer' },
     'pptx':     { fn: parsePptx,  async: true,  label: 'PPTX',     accept: 'buffer' },
     'odt':      { fn: parseOdtLazy, async: true, label: 'ODT',     accept: 'buffer' },
+    'rtf':      { fn: parseRtfLazy, async: true, label: 'RTF',     accept: 'buffer' },
     'hwp':      { fn: parseHwp,   async: true,  label: 'HWP',      accept: 'buffer' },
     'hwpx':     { fn: parseHwp,   async: true,  label: 'HWPX',     accept: 'buffer' },
     'epub':     { fn: parseEpubLazy, async: true, label: 'EPUB',   accept: 'buffer' },
@@ -4702,6 +4703,18 @@ async function parsePdfLazy(buffer, docType = 'plain', options = {}) {
 async function parseOdtLazy(buffer, docType = 'plain') {
     const { parseOdt } = await import('./odt.js');
     return await parseOdt(buffer, docType);
+}
+
+/** RTF 지연 로드 — 같은 워드 문서 모형이라 DOCX로 바꿔 적은 뒤 DOCX 해석기에 넘긴다. */
+async function parseRtfLazy(buffer, docType = 'plain') {
+    const { rtfToDocx } = await import('./rtf.js');
+    const { docx, seen } = await rtfToDocx(buffer);
+    const ir = await parseDocx(docx, docType);
+    // 구조 감사는 원본 DOCX의 XML을 보는 것이다. 여기서 만든 XML의 값은 원본의 것이 아니다.
+    ir.audit = { sourceFormat: 'rtf' };
+    addNotice(ir, 'IMAGE_NOT_EMBEDDED', IMAGE_LOST_MESSAGE, seen.pictures);
+    addNotice(ir, 'HIDDEN_TEXT_SKIPPED', '원본에서 숨긴 글자는 옮기지 않았습니다. 필요하면 원본에서 숨김을 풀고 다시 변환해 주세요.', seen.hidden);
+    return ir;
 }
 
 /**

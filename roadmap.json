@@ -10,6 +10,30 @@
   },
   "phases": [
     {
+      "id": "phase-47",
+      "name": "RTF 입력",
+      "status": "done",
+      "versions": [
+        "4.23.13"
+      ],
+      "prs": [
+        217
+      ],
+      "goal": "Word·한글·워드패드가 저장한 RTF를 DOCX와 같은 품질로 옮긴다.",
+      "items": [
+        {
+          "title": "RTF → DOCX 구조 변환",
+          "status": "done",
+          "note": "워드가 같은 문서를 DOCX와 RTF로 저장한 표본에서 해석 결과를 견주어 글자 묶음과 반올림 말고는 같음을 확인했다."
+        },
+        {
+          "title": "한글이 저장한 RTF의 표 속의 표",
+          "status": "dropped",
+          "note": "한글이 저장할 때 이미 풀려 워드에서도 똑같이 어긋난다."
+        }
+      ]
+    },
+    {
       "id": "phase-46",
       "name": "웹·전자책·ODT의 수식",
       "status": "done",
@@ -1511,6 +1535,11 @@
     {
       "title": "수식이 많은 실제 전자책과 웹 문서",
       "why": "직접 만든 수식 11개만 한글에서 보았다. 교재의 긴 수식은 다를 수 있다.",
+      "where": "qa/release-qa.md"
+    },
+    {
+      "title": "메일 프로그램이나 업무 시스템이 내보낸 실제 RTF",
+      "why": "Word·한글·워드패드 방식의 표본만 보았다. 다른 프로그램은 RTF를 다르게 적을 수 있다.",
       "where": "qa/release-qa.md"
     }
   ],

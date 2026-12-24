@@ -811,6 +811,24 @@ DrawOPS는 pdf.js가 내보내지 않으므로 숫자로 적을 수밖에 없다
 - `npm run test:input`, `npm run test:input-parity`, `npm run test:golden`
 - LibreOffice가 저장한 실제 파일로는 아직 확인하지 못했다.
 
+## RTF
+
+관련 코드: `rtfToDocx()` in `js/rtf.js`(js/parsers.js의 `parseRtfLazy()`가 RTF를 만날 때만 불러온다)
+
+RTF를 IR로 바로 옮기지 않는다. 같은 워드 문서 모형이므로 DOCX의 XML로 바꿔 적어 `parseDocx()`에 넘긴다. 목록·병합·구역·머리글·각주·수식 규칙을 고칠 때는 DOCX 쪽만 고치면 RTF도 따라온다.
+
+- 글자: `\'hh`는 그 글자의 글꼴(`\fcharset`)이 정한 코드 페이지로 푼다. 두 바이트 글자의 뒤 바이트는 ASCII 글자로 올 수도 있다. `\uN` 뒤에는 `\ucN`만큼 대체 글자를 건너뛴다. 서양 글꼴의 바이트라도 문서의 코드 페이지로 온전히 풀리면 그쪽을 쓴다.
+- 스타일은 이름만 옮긴다. RTF의 글자는 서식을 스스로 모두 적으므로 스타일 서식을 물려받으면 두 번 적용된다. 스타일 이름표(styleId)에는 숫자를 쓰지 않는다. DOCX 해석기가 이름표의 숫자를 제목 수준으로 읽는다.
+- 본문과 같은 글자 크기는 적지 않고, 제목은 같아도 적는다. 적지 않으면 제목 기본 크기로 커진다.
+- 번호가 딸린 제목은 제목으로 남기고 `\listtext`의 글자를 앞에 붙인다. 워드패드의 `\pntext` 글머리표는 목록으로, 번호는 글자 그대로 옮긴다.
+- 표: 행마다 `\cellx`가 따로 있으므로 모든 행의 경계를 모아 격자를 만든다(20twip 안의 차이는 같은 경계). 칸 여백은 워드가 `clpadl`에 위쪽을, `clpadt`에 왼쪽을 적는다.
+- 한글이 저장한 RTF: 도형을 `\shpinst`가 아니라 `\shppict`에 적고, 스타일 이름의 글자 코드가 깨져 있으며(`\'FFFFFFB9`), 표 속의 표와 번호 모양은 이미 풀려 있다. 제목은 `\outlinelevel`로 알아본다.
+- 용지를 적지 않은 파일은 앱의 기본 용지(A4)를 쓴다. RTF 표준의 기본값은 레터지만 한국 문서에는 맞지 않는다.
+- 숨긴 글(`\v`)은 옮기지 않고 개수를 알린다. 지운 글(`\deleted`)은 버린다. 모르는 `\*` 묶음은 버린다.
+- 결과의 `audit.sourceFormat`은 `rtf`다. DOCX 구조 감사는 우리가 만든 XML을 세게 되므로 보여 주지 않는다.
+
+검증: `tests/fixtures/word.rtf`·`office.rtf`(Word 2024 저장), `hancom.rtf`(한글 2024 저장). 같은 문서의 DOCX와 RTF를 각각 변환해 IR을 견주면 차이가 글자 묶음과 1twip 반올림뿐이어야 한다. 표본을 새로 만들 때는 `\info`·`\atnauthor`의 이름을 지운다.
+
 ## PPTX
 
 관련 코드: `parsePptx()`, `parsePptxSlideItems()`, `collectPptxSpTreeItems()`, `pptxRuns()`, `pptxColor()`, `pptxCell()`, `extractPptxTable()`, `extractPptxImage()`, `extractPptxNotesText()` in `js/parsers.js`

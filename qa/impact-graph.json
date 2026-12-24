@@ -11,7 +11,8 @@
       "id": "docx-parser",
       "paths": [
         "js/parsers.js",
-        "js/odt.js"
+        "js/odt.js",
+        "js/rtf.js"
       ]
     },
     {
@@ -335,6 +336,7 @@
         "js/docx-audit.js",
         "js/parsers.js",
         "js/odt.js",
+        "js/rtf.js",
         "js/hwpx.js"
       ],
       "requiresChanged": [
@@ -490,6 +492,7 @@
       "whenChanged": [
         "js/parsers.js",
         "js/odt.js",
+        "js/rtf.js",
         "js/docx-audit.js",
         "js/xlsx-worker.js",
         "js/core/node-dom.js",

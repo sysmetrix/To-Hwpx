@@ -246,6 +246,13 @@ const CASES = [
     mustContain: ['오픈 문서 변환 시험', '보통 글', '넷째로 이어지는 항목', '둘째 문단', '각주 내용입니다', '글상자의 글', '쪽 나눔 뒤의 글', '머리글 시험'],
   },
   {
+    name: 'rtf-word',
+    file: 'word.rtf',
+    format: 'RTF',
+    minTables: 2,
+    mustContain: ['사업 개요', '따옴표', '번호 하나', '글머리 둘', '링크 글', 'R2C2', '안4', '각주 내용입니다', '두 단 오른쪽', '기관 이름'],
+  },
+  {
     name: 'pptx',
     file: 'sample.pptx',
     format: 'PPTX',
@@ -543,6 +550,12 @@ async function validateHwpxPackage(page, zip, testCase) {
       `${testCase.name}: 글자색이 바탕에 맞지 않음`);
     assert(['156082', '1F3864', 'C1E5F5'].every(color => headerXml.includes(`faceColor="#${color}"`)), `${testCase.name}: 칸 바탕색이 빠짐`);
     assert((sectionXml.match(/type="HYPERLINK"/g) || []).length === 3, `${testCase.name}: 링크 수가 다름`);
+  }
+  if (testCase.name === 'rtf-word') {
+    const lastXml = await zip.file('Contents/section1.xml').async('string');
+    assert(lastXml.includes('가로 둘째 쪽') && lastXml.includes('가로 머리글'), `${testCase.name}: 가로 구역의 글이나 머리글이 빠짐`);
+    assert(/<hp:cellSpan colSpan="1" rowSpan="2"\/>/.test(sectionXml) && /<hp:cellSpan colSpan="2" rowSpan="1"\/>/.test(sectionXml) && headerXml.includes('faceColor="#00B0F0"'), `${testCase.name}: 표 병합이나 칸 바탕색이 빠짐`);
+    assert(sectionXml.includes('type="HYPERLINK"') && /colCount="2"/.test(sectionXml) && !/비밀/.test(sectionXml), `${testCase.name}: 링크나 다단이 빠졌거나 숨긴 글이 새어 나옴`);
   }
   if (testCase.name === 'odt-office') {
     const secondXml = await zip.file('Contents/section1.xml').async('string');
@@ -1236,7 +1249,7 @@ async function validateCommercialUx(page) {
     'privacy: 분석 거부/철회 상태가 저장·반영되지 않음');
 
   const heroDropText = await page.locator('#drop-zone .drop-sub').textContent();
-  assert(heroDropText.includes('MD · PDF · DOCX · PPTX · XLSX · CSV · JSON · IPYNB · ODT · EPUB'),
+  assert(heroDropText.includes('MD · PDF · DOCX · PPTX · XLSX · CSV · JSON · IPYNB · ODT · RTF · EPUB'),
     'ux: 첫 화면 드롭존 입력 포맷 순서가 안내 기준과 다름');
   const expectedDropFormats = ['MD', 'PDF', 'DOCX', 'PPTX', 'XLSX', 'CSV', 'JSON', 'IPYNB'];
   const heroDropFormats = await page.locator('#drop-zone .drop-fmt-icons img').evaluateAll(
@@ -1272,7 +1285,7 @@ async function validateCommercialUx(page) {
     'ux: 관리자 모드에서 베타 배지가 표시되지 않음');
   await page.goto(`${baseUrl}?admin=0`, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => window.JSZip && window.marked && window.__appReady, null, { timeout: 30000 });
-  assert((await page.locator('#file-input').getAttribute('accept')).startsWith('.md,.markdown,.pdf,.docx,.pptx,.xlsx,.xls,.csv,.json,.ipynb,.odt,.epub'),
+  assert((await page.locator('#file-input').getAttribute('accept')).startsWith('.md,.markdown,.pdf,.docx,.pptx,.xlsx,.xls,.csv,.json,.ipynb,.odt,.rtf,.epub'),
     'ux: 파일 선택 accept 순서가 드롭존 입력 포맷 순서와 다름');
   const versionButtonText = (await page.locator('#open-changelog').textContent()).trim();
   assert(/^📋 v\d+\.\d+\.\d+$/.test(versionButtonText) && !versionButtonText.includes('업데이트 내역'),
@@ -1484,14 +1497,14 @@ async function validateCommercialUx(page) {
     'ux: 입력 포맷 섹션에 별도 상단 타이틀이 다시 노출됨');
   const tabTargets = await tabs.evaluateAll(els => els.map(e => e.dataset.target));
   assert(JSON.stringify(tabTargets) === JSON.stringify(
-    ['panel-dev-story', 'panel-basic', 'panel-ext', 'panel-support', 'panel-how']),
-    'ux: 포맷 탭 순서가 개발 배경/입력 포맷/예정 포맷/지원 현황/변환 과정이 아님');
+    ['panel-dev-story', 'panel-basic', 'panel-support', 'panel-how']),
+    'ux: 포맷 탭 순서가 개발 배경/입력 포맷/지원 현황/변환 과정이 아님');
   assert((await tabs.first().textContent()).trim() === '개발 배경',
     'ux: 첫 탭이 개발 배경이 아님');
   assert((await tabs.nth(1).textContent()).trim() === '입력 포맷',
     'ux: 입력 포맷 탭에 설명 문구가 섞여 있음');
-  assert((await tabs.nth(2).textContent()).trim() === '예정 포맷',
-    'ux: 예정 포맷 탭에 불필요한 이모지 또는 설명 문구가 섞여 있음');
+  assert((await tabs.nth(2).textContent()).trim() === '지원 현황',
+    'ux: 지원 현황 탭에 불필요한 이모지 또는 설명 문구가 섞여 있음');
   // 앞에서 입력 포맷을 열었으므로 개발 배경으로 전환한 뒤 재클릭 닫기도 검증한다.
   await tabs.first().click();
   assert(await page.locator('#panel-dev-story').isVisible(),
@@ -1511,8 +1524,8 @@ async function validateCommercialUx(page) {
     'ux: 입력 포맷 패널 리드문에 카드 선택 안내 문구가 없음');
   const basicCardOrder = await page.locator('#panel-basic .format-card').evaluateAll(cards =>
     cards.map(card => card.getAttribute('data-ext')));
-  assert(JSON.stringify(basicCardOrder) === JSON.stringify(['md', 'docx', 'pptx', 'html', 'csv', 'json', 'txt', 'hwp', 'ipynb', 'pdf', 'odt', 'epub']),
-    'ux: 입력 포맷 카드 순서가 MD/DOCX/PPTX/HTML/CSV/XLSX/JSON/TXT/HWP/IPYNB/PDF/ODT/EPUB 기준과 다름');
+  assert(JSON.stringify(basicCardOrder) === JSON.stringify(['md', 'docx', 'pptx', 'html', 'csv', 'json', 'txt', 'hwp', 'ipynb', 'pdf', 'odt', 'rtf', 'epub']),
+    'ux: 입력 포맷 카드 순서가 MD/DOCX/PPTX/HTML/CSV/XLSX/JSON/TXT/HWP/IPYNB/PDF/ODT/RTF/EPUB 기준과 다름');
   await tabs.nth(1).click();
   // HWP는 표·그림·글꼴을 옮기지만 글상자는 그대로가 아니다. 카드가 둘 다 말해야 한다.
   const hwpCard = page.locator('#panel-basic .format-card[data-ext="hwp"]');
@@ -1541,6 +1554,10 @@ async function validateCommercialUx(page) {
   assert(/개요 번호/.test(odtInfo) && /글상자와 도형은 글만/.test(odtInfo) && /바꾸지 못한 수식은 한 줄 글자로/.test(odtInfo) && /암호가 걸린 파일/.test(odtInfo) && !/RTF/.test(odtInfo),
     'ux: ODT 카드가 옮기는 것과 빠지는 것을 함께 알리지 않음');
   await page.keyboard.press('Escape');
+  await page.locator('#panel-basic .format-card[data-ext="rtf"]').click();
+  const rtfInfo = await page.locator('#format-modal').textContent();
+  assert(/표 속의 표/.test(rtfInfo) && /글상자는 글만/.test(rtfInfo) && /숨긴 글/.test(rtfInfo) && !/예정/.test(rtfInfo), 'ux: RTF 카드가 옮기는 것과 빠지는 것을 함께 알리지 않음');
+  await page.keyboard.press('Escape');
   const pdfCard = page.locator('#panel-basic .format-card[data-ext="pdf"]');
   assert(await pdfCard.getAttribute('aria-disabled') !== 'true', 'ux: 지원 중인 PDF 카드가 비활성 상태임');
   await pdfCard.click();
@@ -1553,18 +1570,14 @@ async function validateCommercialUx(page) {
   assert(/장\(파일\)마다 새 쪽/.test(epubInfo) && /각주로/.test(epubInfo) && /고칠 수 있는 한글 수식으로/.test(epubInfo) && !/수식은 글자만/.test(epubInfo) && /잠긴 책\(DRM\)은 변환할 수 없음/.test(epubInfo) && !/예정/.test(epubInfo),
     'ux: EPUB 카드가 옮기는 것과 잠긴 책 제한을 함께 알리지 않음');
   await page.keyboard.press('Escape');
+  assert(await page.locator('.format-card.coming-soon').count() === 0, 'ux: 지원 중인 포맷이 예정으로 남아 있음');
   await tabs.nth(2).click();
-  assert((await page.locator('#panel-ext > .section-sub').textContent()).includes('변환 품질 검증'),
-    'ux: 예정 포맷 패널 리드문 누락');
-  assert(await page.locator('#panel-ext .format-card').first().getAttribute('data-ext') === 'rtf',
-    'ux: 지원 중인 PDF·ODT가 예정 포맷에 남았거나 RTF 카드 순서가 잘못됨');
-  await tabs.nth(3).click();
   assert(!(await page.locator('#panel-support').textContent()).includes('PC / 모바일 브라우저'),
     'ux: 지원 현황에 포맷이 아닌 PC / 모바일 브라우저 행이 남아 있음');
   const supportOrder = await page.locator('#panel-support tbody tr').evaluateAll(rows =>
-    rows.slice(0, 13).map(row => row.cells[0].textContent.trim()));
+    rows.slice(0, 14).map(row => row.cells[0].textContent.trim()));
   assert(JSON.stringify(supportOrder) === JSON.stringify([
-    'MD (Markdown)', 'DOCX', 'PPTX', 'HTML', 'CSV', 'XLSX', 'JSON', 'TXT', 'HWP', 'IPYNB', 'PDF', 'ODT', 'EPUB',
+    'MD (Markdown)', 'DOCX', 'PPTX', 'HTML', 'CSV', 'XLSX', 'JSON', 'TXT', 'HWP', 'IPYNB', 'PDF', 'ODT', 'RTF', 'EPUB',
   ]), 'ux: 지원 현황 표 순서가 포맷 카드/안내 순서와 다름');
   assert((await page.locator('#panel-support tbody tr').nth(10).textContent()).includes('베타'),
     'ux: 지원 현황에서 PDF가 베타 입력으로 표시되지 않음');
