@@ -148,4 +148,17 @@ function makeRichOdt() {
   });
 }
 
-module.exports = { makeRichOdt, packOdt, contentXml, paragraph: p };
+/** 오른쪽에 띄운 로고, 왼쪽 쪽 전용 머리글, 빈 첫 쪽, 쪽 번호가 가운데인 바닥글. 그림은 Pictures/l.png */
+function headerStyles() {
+    const page = '<text:page-number text:select-page="current">3</text:page-number>';
+    const tabs = '<style:paragraph-properties><style:tab-stops><style:tab-stop style:position="8.5cm" style:type="center"/><style:tab-stop style:position="17cm" style:type="right"/></style:tab-stops></style:paragraph-properties>';
+    const more = 'style:parent-style-name="Standard"';
+    const band = name => `<style:${name}-style><style:header-footer-properties fo:min-height="0.5cm" fo:margin-${name === 'header' ? 'bottom' : 'top'}="0.5cm"/></style:${name}-style>`;
+    return `${HEAD}<office:document-styles ${XMLNS} office:version="1.3"><office:styles>${style('Standard', 'paragraph')}</office:styles><office:automatic-styles>${style('H', 'paragraph', tabs, more)}${style('R', 'paragraph', paraProps('fo:text-align="end"'), more)}`
+        + style('fr1', 'graphic', '<style:graphic-properties style:vertical-pos="top" style:vertical-rel="paragraph" style:horizontal-pos="right" style:horizontal-rel="paragraph"/>')
+        + `<style:page-layout style:name="L"><style:page-layout-properties fo:page-width="21cm" fo:page-height="29.7cm" fo:margin-top="1.5cm" fo:margin-bottom="1.5cm" fo:margin-left="2cm" fo:margin-right="2cm"/>${band('header')}${band('footer')}</style:page-layout></office:automatic-styles>`
+        + `<office:master-styles><style:master-page style:name="Standard" style:page-layout-name="L"><style:header>${p('기관명<draw:frame draw:style-name="fr1" text:anchor-type="paragraph" svg:width="3cm" svg:height="1cm"><draw:image xlink:href="Pictures/l.png"/></draw:frame>', 'H')}</style:header><style:header-left>${p('짝수 쪽', 'R')}</style:header-left><style:header-first>${p('', 'H')}</style:header-first>`
+        + `<style:footer>${p(`담당 부서<text:tab/>- ${page} -<text:tab/>연락처`, 'H')}</style:footer></style:master-page></office:master-styles></office:document-styles>`;
+}
+
+module.exports = { makeRichOdt, packOdt, contentXml, headerStyles, paragraph: p };

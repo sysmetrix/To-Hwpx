@@ -7,8 +7,8 @@
  * ===================================================================*/
 
 import {
-    addNotice, convertWebpToPng, docxBlockText, docxNumberText, emptyIR, groupDocxListItems, IMAGE_LOST_MESSAGE,
-    imageSizeHwp, isWebP, mergeSameRuns, normalizeHexColor, promoteHeading, sanitize, sniffImage, stripInvisibleWhiteRuns, uiYield, unpackMetafile,
+    addNotice, areaBuilder, convertWebpToPng, docxAreaHeight, docxBlockText, docxNumberText, docxSpecialPages, emptyIR, groupDocxListItems, IMAGE_LOST_MESSAGE,
+    imageSizeHwp, isWebP, mergeSameRuns, noteFirstPageBoxes, normalizeHexColor, placeDocxArea, promoteHeading, sanitize, sniffImage, stripInvisibleWhiteRuns, uiYield, unpackMetafile, withoutPageMark,
 } from './parsers.js';
 
 const ODF = 'urn:oasis:names:tc:opendocument:xmlns:';
@@ -48,6 +48,9 @@ function lengthHwp(raw) {
     const value = found && Number(found[1]) * { cm: 7200 / 2.54, mm: 7200 / 25.4, in: 7200, inch: 7200, pt: 100, pc: 1200, px: 75 }[found[2].toLowerCase()];
     return Number.isFinite(value) ? Math.round(value) : null;
 }
+
+/** 머리글에서 쪽 번호가 있던 자리 */
+const PAGE_MARK = '\uE000';
 
 const CJK = /[\u1100-\u11FF\u2E80-\u9FFF\uA960-\uA97F\uAC00-\uD7FF\uF900-\uFAFF\uFF00-\uFFEF]/;
 const positive = value => (value > 0 ? value : null);
@@ -394,6 +397,8 @@ class Reader {
                 this.inline(child, this.styles.text(format, attr(child, 'text:style-name')), /^(https?:|mailto:)/i.test(link) ? link : href, out);
             } else if (name === 'page-number' && this.onPageNumber) {
                 this.onPageNumber();
+                out.runs.push({ text: PAGE_MARK });
+                out.state.space = false;
             } else if (name === 'page-count' && this.onPageNumber) {
                 continue;
             } else if (name === 'ruby-text') {
@@ -433,6 +438,7 @@ class Reader {
         if (name !== 'frame') return;
         const place = this.styles.props('graphic', 'graphic', attr(el, 'draw:style-name') || '')['style:horizontal-pos'];
         const align = attr(el, 'text:anchor-type') !== 'as-char' && ['center', 'right'].includes(place) ? place : null;
+        const anchor = this.onPageNumber && attr(el, 'text:anchor-type') !== 'as-char' ? this.anchorOf(el) : null;
         const alt = sanitize(['desc', 'title'].map(tag => kids(el, tag)[0]?.textContent.trim()).find(Boolean) || '');
         const object = kids(el, 'object')[0] || kids(el, 'object-ole')[0];
         const formula = object && (kids(object, 'math')[0] || this.parts.math.get(packagePath(attr(object, 'xlink:href'))));
@@ -448,13 +454,25 @@ class Reader {
         if (box) { this.box(box, out, align); return; }
         const picture = this.picture(el, alt);
         if (picture) {
-            out.before.push(align ? { ...picture, align } : picture);
+            out.before.push({ ...picture, ...(align ? { align } : {}), ...(anchor ? { anchor } : {}) });
             if (object) this.seen.previews++;
             return;
         }
         if (alt) out.before.push({ type: 'para', text: `[${object ? '개체' : '이미지'}: ${alt}]` });
         if (object || !kids(el, 'image').length) this.seen.lostObjects++;
         else this.seen.lostPictures++;
+    }
+
+    /** 머리글에 띄워 놓은 그림의 기준과 자리. DOCX의 wp:anchor와 같은 모양이다. */
+    anchorOf(el) {
+        const props = this.styles.props('graphic', 'graphic', attr(el, 'draw:style-name') || '');
+        const axis = (name, offset) => {
+            const align = props[`style:${name}-pos`] || '';
+            const from = props[`style:${name}-rel`] || '';
+            return { from: from === 'page' ? 'page' : name === 'vertical' && from !== 'page-content' ? 'paragraph' : 'margin',
+                align: { middle: 'center', center: 'center', right: 'right', bottom: 'bottom', left: 'left', top: 'top' }[align] || '', offset: lengthHwp(attr(el, offset)) || 0 };
+        };
+        return { h: axis('horizontal', 'svg:x'), v: axis('vertical', 'svg:y'), behind: props['style:run-through'] === 'background' };
     }
 
     box(el, out, align = null) {
@@ -464,7 +482,8 @@ class Reader {
         const blocks = this.blocks(el);
         [this.body, this.boxAlign] = saved;
         if (blocks.some(block => docxBlockText(block).trim())) this.seen.boxes++;
-        out.after.push(...blocks);
+        // 머리글의 글상자는 상자의 자리가 글의 자리다.
+        out.after.push(...(this.onPageNumber && align ? blocks.map(block => ({ ...block, align })) : blocks));
         return blocks.length > 0;
     }
 
@@ -758,51 +777,93 @@ function groupListItems(blocks) {
 
 // ── 쪽과 구역 ───────────────────────────────────────────────────────
 
-function pageProps(master, styles, seen) {
+function pageProps(master, styles, seen, parts, shared) {
     const layout = styles.page.layouts.get(attr(master, 'style:page-layout-name'));
     const page = propertiesOf(layout, 'page-layout');
-    const area = (kind) => {
-        const node = kids(master, kind)[0];
-        if (!node || attr(node, 'style:display') === 'false') return { text: '', page: null, heightHwp: 0 };
-        const reader = new Reader(styles.page, { pictures: new Map(), math: new Map() });
-        let number = null;
-        reader.onPageNumber = () => { number = reader.paragraphAlign === 'right' ? 'right' : 'center'; };
-        let text = reader.blocks(node).map(docxBlockText).join(' ').replace(/\s+/g, ' ').trim();
+    const area = (kind, name = kind) => {
+        const node = kids(master, name)[0];
+        if (!node) return null;
+        if (attr(node, 'style:display') === 'false') return { text: '', blocks: null, hasPage: false, heightHwp: 0 };
+        const reader = new Reader(styles.page, parts, shared);
+        let side = null;
+        reader.onPageNumber = () => {};
         // 쪽 번호는 한글의 쪽 번호로 넣는다. "- 3 -", "3 / 10쪽"의 남은 장식은 지운다.
-        if (number) {
-            text = text.replace(/^[\s/|·•\-–—]+|[\s/|·•\-–—]+$/g, '');
-            if (/^(?:page|of|쪽|페이지|[\s/|·•\-–—])*$/i.test(text)) text = '';
+        const clean = slot => (text) => {
+            if (!text.includes(PAGE_MARK)) return text;
+            side = side || slot;
+            return withoutPageMark(text.replaceAll(PAGE_MARK, ''));
+        };
+        const builder = areaBuilder();
+        const paragraph = (raw, align) => {
+            // 탭으로 나눈 글이면 번호가 든 조각의 순서가 자리다.
+            const at = raw.split('\t').findIndex(part => part.includes(PAGE_MARK));
+            builder.paragraph(raw, align, clean(align === 'left' && at > 0 ? ['left', 'center', 'right'][Math.min(at, 2)] : align));
+        };
+        const alignOfBlock = block => (['center', 'right'].includes(block.align) ? block.align : 'left');
+        for (const block of reader.blocks(node)) {
+            if (block.type === 'image') builder.pictures([{ ...block, align: alignOfBlock(block) }]);
+            else if (block.type === 'table') for (const row of [block.header, ...block.rows]) {
+                builder.row(row.map((cell, i) => cell.blocks.map(item => ({
+                    align: alignOfBlock(item), pictures: item.type === 'image' ? [{ ...item, align: alignOfBlock(item) }] : [],
+                    text: item.type === 'image' ? '' : clean(row.length === 1 ? alignOfBlock(item) : i === 0 ? 'left' : i === row.length - 1 ? 'right' : 'center')(docxBlockText(item).replace(/\s+/g, ' ').trim()),
+                }))));
+            } else if (block.type === 'list') for (const item of block.items) paragraph(item.text, 'left');
+            else paragraph(docxBlockText(block), alignOfBlock(block));
         }
-        if (seen) seen.headerPictures = (seen.headerPictures || 0) + reader.seen.lostPictures + reader.seen.lostObjects;
+        const { text, blocks } = builder.done();
+        const found = { text, blocks, hasPage: !!side, side };
+        seen.headerPictures = (seen.headerPictures || 0) + reader.seen.lostPictures + reader.seen.lostObjects;
         const size = propertiesOf(kids(layout, `${kind}-style`)[0], 'header-footer');
         const spacing = lengthHwp(size[kind === 'header' ? 'fo:margin-bottom' : 'fo:margin-top']) || 0;
         const height = lengthHwp(size['svg:height']) || lengthHwp(size['fo:min-height']) || 0;
-        return { text, page: number, heightHwp: Math.max(height, text ? 1300 : 0) + spacing };
+        return { ...found, heightHwp: Math.max(height, docxAreaHeight(found)) + spacing };
     };
-    const header = area('header');
-    const footer = area('footer');
+    // 왼쪽 쪽(header-left)은 짝수 쪽이고, 첫 쪽(header-first)은 그 쪽 모양이 시작하는 쪽이다. 적지 않은 것은 보통 쪽과 같다.
+    const variants = { default: {}, first: {}, even: {} };
+    for (const kind of ['header', 'footer']) {
+        variants.default[kind] = area(kind);
+        variants.first[kind] = area(kind, `${kind}-first`) || variants.default[kind];
+        variants.even[kind] = area(kind, `${kind}-left`) || variants.default[kind];
+    }
+    const tallest = kind => Math.max(0, ...Object.values(variants).map(variant => variant[kind]?.heightHwp || 0));
     const width = lengthHwp(page['fo:page-width']);
     const height = lengthHwp(page['fo:page-height']);
-    const marginsHwp = { header: header.heightHwp, footer: footer.heightHwp };
+    const marginsHwp = { header: tallest('header'), footer: tallest('footer') };
     for (const side of ['left', 'right', 'top', 'bottom']) {
         const value = lengthHwp(page[`fo:margin-${side}`] ?? page['fo:margin']);
         if (value >= 0 && value !== null) marginsHwp[side] = value;
     }
     const columns = readColumns(kids(layout, 'page-layout-properties')[0]);
+    const pageSetup = width > 0 && height > 0
+        ? { widthHwp: Math.min(width, height), heightHwp: Math.max(width, height), orientation: width > height ? 'landscape' : 'portrait', marginsHwp } : null;
+    for (const variant of Object.values(variants)) for (const kind of ['header', 'footer']) {
+        if (variant[kind]) variant[kind] = { ...variant[kind], blocks: placeDocxArea(variant[kind].blocks, kind, pageSetup) };
+    }
+    const has = which => ['header', 'footer'].some(kind => kids(master, `${kind}-${which}`).length);
     return {
-        ...(width > 0 && height > 0 ? {
-            pageSetup: { widthHwp: Math.min(width, height), heightHwp: Math.max(width, height), orientation: width > height ? 'landscape' : 'portrait', marginsHwp },
-        } : {}),
-        ...(header.text ? { header: header.text } : {}),
-        ...(footer.text ? { footer: footer.text } : {}),
-        ...(header.page || footer.page ? { pageNumber: footer.page || header.page } : {}),
+        ...(pageSetup ? { pageSetup } : {}),
+        ...areaProps(variants.default),
+        ...docxSpecialPages(variants, has('first'), has('left'), false),
         ...(columns ? { columns } : {}),
+    };
+}
+
+/** 보통 쪽의 머리글·바닥글 → IR 값 */
+function areaProps({ header, footer }) {
+    return {
+        ...(header?.text ? { header: header.text } : {}),
+        ...(header?.blocks ? { headerBlocks: header.blocks } : {}),
+        ...(footer?.text ? { footer: footer.text } : {}),
+        ...(footer?.blocks ? { footerBlocks: footer.blocks } : {}),
+        ...(header?.hasPage || footer?.hasPage ? { pageNumber: (footer?.hasPage ? footer : header).side } : {}),
     };
 }
 
 /** 본문을 차례로 읽으며 쪽 나눔과 구역(마스터 쪽)을 IR에 적는다. */
 class Body {
-    constructor(ir, styles, seen) {
+    constructor(ir, styles, seen, parts, shared) {
+        this.parts = parts;
+        this.shared = shared;
         this.ir = ir;
         this.styles = styles;
         this.seen = seen;
@@ -816,7 +877,7 @@ class Body {
     find(name) { return this.styles.masters.find(node => attr(node, 'style:name') === name) || null; }
 
     propsOf(master) {
-        if (!this.pages.has(master)) this.pages.set(master, pageProps(master, this.styles, this.seen));
+        if (!this.pages.has(master)) this.pages.set(master, pageProps(master, this.styles, this.seen, this.parts, this.shared));
         return this.pages.get(master);
     }
 
@@ -863,7 +924,7 @@ class Body {
 
     /** 단이 있는 구획. 같은 쪽에서 단만 바꾼다. */
     columns(columns) {
-        const props = this.master ? this.propsOf(this.master) : {};
+        const { firstPage: _, ...props } = this.master ? this.propsOf(this.master) : {};
         if (!this.started) {
             this.start(null, { columns: { ...columns, balanced: true } });
             return;
@@ -871,15 +932,20 @@ class Body {
         this.ir.blocks.push({ type: 'section', ...props, ...(columns ? { columns: { ...columns, balanced: true } } : {}), continuous: true });
     }
 
-    /** 첫 쪽 전용 마스터로 끝까지 갔으면 나머지 쪽의 머리글을 쓴다(DOCX의 기본 머리글과 같은 규칙). */
+    /** 첫 쪽 전용 마스터로 끝까지 갔으면 나머지 쪽의 머리글을 쓰고, 그 마스터의 것은 첫 쪽에만 둔다. */
     finish() {
         const next = !this.turned && this.nextMaster();
         if (!next) return;
-        const { header, footer, pageNumber } = this.propsOf(next);
-        for (const [key, value] of Object.entries({ header, footer, pageNumber })) {
-            if (value) this.ir[key] = value;
+        const [own, rest] = [this.propsOf(this.master), this.propsOf(next)];
+        const keys = ['header', 'headerBlocks', 'footer', 'footerBlocks', 'pageNumber', 'evenPage'];
+        for (const key of keys) {
+            if (rest[key]) this.ir[key] = rest[key];
             else delete this.ir[key];
         }
+        const view = props => Object.fromEntries(['header', 'footer'].map(kind => [kind,
+            { text: props[kind] || '', blocks: props[`${kind}Blocks`] || null, ...(kind === 'footer' && props.pageNumber ? { hasPage: true, side: props.pageNumber } : {}) }]));
+        delete this.ir.firstPage;
+        Object.assign(this.ir, docxSpecialPages({ default: view(rest), first: view(own) }, true, false, true));
     }
 
     weigh(style, length) {
@@ -928,7 +994,8 @@ export async function parseOdt(arrayBuffer, docType = 'plain') {
     ir.schemaVersion = 2;
     const styles = createStyles(stylesDoc, contentDoc);
     const reader = new Reader(styles.content, await loadParts(contentDoc, pack));
-    const body = reader.body = new Body(ir, styles, reader.seen);
+    const pageParts = stylesDoc ? await loadParts(stylesDoc, pack) : { pictures: new Map(), math: new Map() };
+    const body = reader.body = new Body(ir, styles, reader.seen, pageParts, reader.shared);
     let count = 0;
     for (const node of kids(text)) {
         if (++count % 40 === 0) await uiYield();
@@ -958,7 +1025,8 @@ export async function parseOdt(arrayBuffer, docType = 'plain') {
     addNotice(ir, 'ODT_SHAPE_SKIPPED', '글이 없는 선·도형은 옮기지 않았습니다. 필요하면 원본에서 그림으로 바꿔 넣어 주세요.', seen.shapes);
     addNotice(ir, 'ODT_COMMENT_SKIPPED', '원본의 주석(메모)은 옮기지 않았습니다.', seen.comments);
     addNotice(ir, 'ODT_HIDDEN_SKIPPED', '원본에서 숨긴 글은 옮기지 않았습니다.', seen.hidden);
-    addNotice(ir, 'ODT_HEADER_PICTURE_SKIPPED', '머리글·바닥글의 그림은 옮기지 않았습니다. 한글에서 다시 넣어 주세요.', seen.headerPictures || 0);
+    noteFirstPageBoxes(ir);
+    addNotice(ir, 'ODT_HEADER_PICTURE_SKIPPED', '머리글·바닥글의 그림이나 개체 일부를 옮기지 못했습니다. 한글에서 다시 넣어 주세요.', seen.headerPictures || 0);
     addNotice(ir, 'ODT_HEADING_NOTE_MOVED', '제목에 달린 각주는 제목 바로 아래 문단으로 옮겼습니다.', seen.headingNotes);
     return ir;
 }

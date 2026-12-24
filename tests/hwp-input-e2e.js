@@ -149,7 +149,7 @@ const count = (text, pattern) => (text.match(pattern) || []).length;
             + para(0, `<hp:t>  </hp:t>${inlineTable(1, 0)}`) + para(0, inlineTable(0, 3000)) + para(0, `<hp:t>앞글 </hp:t>${inlineTable(1, 0)}`) + '</hs:sec>'));
         zip.file('version.xml', (await zip.file('version.xml').async('string')).replace(/application="[^"]*"/, 'application="다른 프로그램"'));
         const toc = await convert('목차.hwpx', await zip.generateAsync({ type: 'nodebuffer' }));
-        const tabId = /<hh:tabPr id="(\d+)"[^>]*><hh:tabItem pos="40000" type="RIGHT" leader="DASH"\/>/.exec(toc.header)?.[1];
+        const tabId = /<hh:tabPr id="(\d+)"[^>]*><hp:switch><hp:case [^>]*><hh:tabItem pos="40000" type="RIGHT" leader="DASH" unit="HWPUNIT"\/><\/hp:case><hp:default><hh:tabItem pos="80000" /.exec(toc.header)?.[1];
         const tabPara = /<hp:p [^>]*paraPrIDRef="(\d+)"[^>]*>(?:(?!<\/hp:p>)[\s\S])*목차 항목/.exec(toc.section)?.[1];
         assert(tabId && toc.header.includes(`<hh:paraPr id="${tabPara}" tabPrIDRef="${tabId}"`), '목차의 탭 자리와 점선 보존', JSON.stringify([tabId, tabPara]));
         assert(Number(/<hh:tabProperties itemCnt="(\d+)"/.exec(toc.header)[1]) === count(toc.header, /<hh:tabPr /g), '탭 설정 개수가 맞음');

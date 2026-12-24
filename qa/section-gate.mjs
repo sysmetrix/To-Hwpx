@@ -17,9 +17,12 @@ import { hwpxToIr } from '../js/core/hwpx-to-ir.js';
 import { parseInput, sourceRenderOptions } from '../js/core/node-input.js';
 import { checkIr } from '../js/core/prepare-ir.js';
 import { irToMarkdown, irToHtml } from '../js/core/ir-to-text.js';
-import { makeSectionDocx, makeHeaderDocx } from '../tests/make-section-docx.mjs';
+import { makeSectionDocx, makeHeaderDocx, picture, line, row, pageField } from '../tests/make-section-docx.mjs';
 
-const JSZip = createRequire(import.meta.url)('jszip');
+const require = createRequire(import.meta.url);
+const JSZip = require('jszip');
+const { makePng } = require('../tests/make-epub-fixtures.js');
+const { packOdt, contentXml, headerStyles } = require('../tests/odt-samples.js');
 let failed = 0;
 const check = (label, ok, detail = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${!ok && detail ? ` — ${detail}` : ''}`); if (!ok) failed++; };
 const text = block => (block.runs || []).map(run => run.text).join('') || block.text || '';
@@ -79,7 +82,8 @@ const cases = {
     꺼짐: [[{ pages: ['하나', '둘'], refs: { 'header.first': '무시', 'header.even': '무시' } }]],
     왼쪽번호: [[{ titlePg: ON, pages: ['하나', '둘'], refs: { 'footer.default': number('left') } }]],
 };
-const pageValues = ({ header, footer, pageNumber, firstPage, evenPage }) => JSON.stringify({ header, footer, pageNumber, firstPage, evenPage });
+// 맞춤과 그림(headerBlocks)은 아래에서 따로 본다. 되읽기는 글만 읽는다.
+const pageValues = ({ header, footer, pageNumber, firstPage, evenPage }) => JSON.stringify({ header, footer, pageNumber, firstPage, evenPage }, (key, value) => (/Blocks$/.test(key) ? undefined : value));
 const pageSections = doc => [doc, ...doc.blocks.filter(b => b.type === 'section')].map(pageValues);
 const made = {};
 for (const [name, args] of Object.entries(cases)) {
@@ -111,6 +115,43 @@ flagged.file('Contents/section0.xml', (await flagged.file('Contents/section0.xml
     .replace(/<hp:ctrl><hp:pageHiding [^>]*><\/hp:ctrl>/, '').replace('hideFirstHeader="0"', 'hideFirstHeader="1"').replace('hideFirstPageNum="0"', 'hideFirstPageNum="1"'));
 check('구역 설정의 첫 쪽 감추기도 읽음', pageSections((await hwpxToIr(await flagged.generateAsync({ type: 'nodebuffer' }), { parseXml, embedAssets: true })).ir)[0] === pageSections(made.표지.ir)[0]);
 
+// ── 머리글의 맞춤과 그림 ──
+const logo = { 'a.png': makePng(120, 40, [20, 108, 99]) };
+const two = ['첫째 쪽', '둘째 쪽'];
+const mm = n => n * 7200 / 25.4;
+const areaCases = {
+    로고: [[{ pages: two, refs: { 'header.default': { xml: line('', { jc: 'center', before: picture(1, 30, 10) }) + line('가운데 기관명', { jc: 'center' }), media: logo }, 'footer.default': { xml: line('대외비', { jc: 'right' }) } } }]],
+    띄움: [[{ pages: two, refs: { 'header.default': { xml: line('왼쪽 글', { before: picture(1, 30, 10, { h: ['margin', 'right'], v: ['page', 10] }) }), media: logo }, 'footer.default': { xml: line('꼬리', { before: picture(1, 15, 5, { h: ['page', 'center'], v: ['bottomMargin', 5] }) }), media: logo } } }]],
+    탭: [[{ pages: two, refs: { 'header.default': { xml: line('기관명\t문서 제목\t제1호', { tabs: true }) }, 'footer.default': { xml: line('담당 부서\t\t연락처', { tabs: true }) } } }]],
+    표: [[{ pages: two, refs: { 'header.default': { xml: row([line('', { before: picture(1, 30, 10) }), line('업무 보고', { jc: 'center' }), line('2026년', { jc: 'right' })]) + line(''), media: logo }, 'footer.default': { xml: pageField('보고서 ', 'center', '3') } } }]],
+    배경: [[{ titlePg: ON, pages: two, refs: { 'header.first': { xml: line('', { before: picture(1, 210, 297, { h: ['page', 0], v: ['page', 0], behind: true }) }), media: logo }, 'header.default': '보통 머리글' } }]],
+};
+const areaXml = {};
+for (const [name, args] of Object.entries(areaCases)) {
+    const parsed = await parseInput('a.docx', await makeHeaderDocx(...args));
+    const result = await irToHwpx(parsed, { options: sourceRenderOptions('a.docx') });
+    made[name] = { ir: parsed, ...result };
+    areaXml[name] = await (await JSZip.loadAsync(result.bytes)).file('Contents/section0.xml').async('string');
+    check(`${name}: 구조 검증과 IR 검사`, result.validation.pass && checkIr(parsed).length === 0, [...result.validation.issues, ...checkIr(parsed)].join(' / '));
+    // 탭은 되읽을 때 그대로 남고, 해석기의 header 글에서는 빈칸 하나다.
+    const again = (await hwpxToIr(result.bytes, { parseXml, embedAssets: true })).ir;
+    check(`${name}: 되읽은 머리말의 글이 같음`, pageValues(again).replace(/(\\t)+/g, ' ') === pageValues(parsed), `${pageValues(again)} ≠ ${pageValues(parsed)}`);
+}
+const area = (name, key = 'headerBlocks', page = made[name].ir) => (page[key] || []).map(b => `${b.type}:${b.align || ''}:${b.text || ''}`).join('|');
+check('로고와 가운데 글', area('로고') === 'image:center:|para:center:가운데 기관명' && area('로고', 'footerBlocks') === 'para:right:대외비', `${area('로고')} / ${area('로고', 'footerBlocks')}`);
+const placed = made.띄움.ir.headerBlocks?.find(b => b.place)?.place;
+check('띄운 로고의 자리(오른쪽 여백에 맞춤, 위 10mm)', placed && Math.abs(placed.xHwp - mm(210 - 20 - 30)) < 60 && Math.abs(placed.yHwp - mm(10)) < 20, JSON.stringify(placed));
+check('탭으로 나눈 세 자리', /TAB|<hp:tab/i.test(areaXml.탭) && made.탭.ir.header === '기관명 문서 제목 제1호' && area('탭') === 'para:left:기관명\t문서 제목\t제1호', area('탭'));
+const headXml = await (await JSZip.loadAsync(made.탭.bytes)).file('Contents/header.xml').async('string');
+check('탭 자리를 한글과 같은 두 값으로 적음', /xmlns:hp=/.test(headXml.slice(0, 400)) && [...headXml.matchAll(/<hh:tabItem pos="(\d+)"[^>]*unit="HWPUNIT"\/><\/hp:case><hp:default><hh:tabItem pos="(\d+)"/g)].filter(m => m[2] === String(m[1] * 2)).length >= 2);
+check('저장된 옛 쪽 번호를 글에 남기지 않음', made.표.ir.footer === '보고서' && made.표.ir.pageNumber === 'center' && !/보고서 3/.test(areaXml.표), JSON.stringify(made.표.ir.footer));
+check('첫 쪽 배경은 글 뒤에', made.배경.ir.firstPage?.headerBlocks?.[0]?.place?.behind === true && /textWrap="BEHIND_TEXT"/.test(areaXml.배경));
+check('머리글 그림이 빠지지 않음', ['로고', '띄움', '표', '배경'].every(name => /<hp:pic /.test(areaXml[name])));
+check('잘못된 headerBlocks를 거절', checkIr({ blocks: [], headerBlocks: [{ type: 'table' }, { type: 'image' }], firstPage: { footerBlocks: '글' } }).length === 3);
+const odtArea = await parseInput('a.odt', await packOdt({ content: contentXml('<text:p>본문</text:p>'), styles: headerStyles(), files: { 'Pictures/l.png': logo['a.png'] } }));
+check('ODT: 오른쪽 로고, 왼쪽 쪽과 첫 쪽 머리글', area('odt', 'headerBlocks', odtArea).includes('image:right:') && odtArea.header === '기관명' && odtArea.evenPage?.header === '짝수 쪽' && area('', 'headerBlocks', odtArea.evenPage || {}).startsWith('para:right') && odtArea.firstPage?.header === ''
+    && area('', 'footerBlocks', odtArea) === 'para:left:담당 부서\t\t연락처' && odtArea.pageNumber === 'center', JSON.stringify(odtArea, (k, v) => (k === 'data' ? 0 : v)).slice(0, 600));
+
 if (process.argv.includes('--hancom')) {
     const hancomPages = async (hwpx) => {
         const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tohwpx-pages-'));
@@ -135,6 +176,10 @@ if (process.argv.includes('--hancom')) {
     await shows('짝없음', ['홀수머리-1-하나', '둘', '홀수머리-3-셋']);
     await shows('구역', ['첫머리첫꼬리-1-가첫', '보통머리-2-가둘', '새머리-3-나첫', '새머리-4-나둘', '첫머리첫꼬리-5-다첫', '새머리-6-다둘라첫']);
     await shows('왼쪽번호', ['하나', '-2-둘']);
+    await shows('로고', ['가운데기관명대외비첫째쪽', '가운데기관명대외비둘째쪽']);
+    await shows('탭', ['기관명문서제목제1호담당부서연락처첫째쪽', '기관명문서제목제1호담당부서연락처둘째쪽']);
+    await shows('표', ['업무보고2026년보고서-1-첫째쪽', '업무보고2026년보고서-2-둘째쪽']);
+    await shows('배경', ['첫째쪽', '보통머리글둘째쪽']);
 
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tohwpx-section-'));
     fs.writeFileSync(path.join(dir, 'a.hwpx'), bytes);
