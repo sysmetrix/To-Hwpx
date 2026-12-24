@@ -306,10 +306,38 @@ async function main() {
     // 엑셀이 저장한 파일: 테마 색, 병합, 직접 정한 열 너비
     ir = await parse('style.xlsx', fs.readFileSync(path.join(ROOT, 'tests/fixtures/style.xlsx')));
     const styled = ir.blocks.find(b => b.type === 'table');
-    check(styled.header.every(cell => cell.bg === '1F3864' && cell.color === '#FFFFFF') && styled.rows[2][0].bg === '83CBEB' && !styled.rows[2][0].color && styled.rows[2][0].colSpan === 2
-      && styled.rows[1][1] === '30,000', 'XLSX 칸 색과 어두운 칸의 흰 글자', JSON.stringify(styled));
+    check(styled.header.every(cell => cell.bg === '1F3864' && cell.runs[0].color === '#FFFFFF' && cell.runs[0].bold) && styled.rows[2][0].bg === '83CBEB' && !styled.rows[2][0].color && styled.rows[2][0].colSpan === 2
+      && styled.rows[1][1] === '30,000', 'XLSX 칸 색과 원본의 흰 글자', JSON.stringify(styled));
     const [w1, w2, w3, w4] = styled.columnWidthsHwp;
     check(styled.columnWidthsHwp.length === 4 && w2 > w3 && w3 > w1 && w1 > w4 && Math.abs(w2 / w3 - 30.7 / 12.7) < 0.01, 'XLSX 열 너비 비율', JSON.stringify(styled.columnWidthsHwp));
+
+    // 엑셀이 저장한 파일: 글자 서식, 맞춤, 부분 서식, 링크
+    const lookBook = fs.readFileSync(path.join(ROOT, 'tests/fixtures/text-style.xlsx'));
+    ir = await parse('text-style.xlsx', lookBook);
+    const looks = ir.blocks[0];
+    const lookRow = label => looks.rows.find(row => (row[0].text ?? row[0]) === label);
+    check(looks.header.map(cell => cell.align).join() === 'center,center,center,left' && looks.header[0].runs[0].color === '#FFFFFF', 'XLSX 머리행의 맞춤과 글자 색', JSON.stringify(looks.header));
+    check(lookRow('굵게')[1].runs[0].bold && lookRow('기울임과 밑줄')[1].runs[0].italic && lookRow('기울임과 밑줄')[3].runs[0].underline && lookRow('취소선')[1].runs[0].strike
+      && lookRow('굵게')[2] === '1000' && lookRow('굵게')[3] === '숫자는 오른쪽', 'XLSX 굵게·기울임·밑줄·취소선, 서식 없는 칸은 글만', JSON.stringify(looks.rows.slice(0, 3)));
+    check(lookRow('글자 색').slice(1).map(cell => cell.color).join() === '#FF0000,#C00000,#104862', 'XLSX 직접 고른 색과 테마 색', JSON.stringify(lookRow('글자 색')));
+    check(lookRow('맞춤').slice(1).map(cell => cell.align).join() === 'center,left,right', 'XLSX 가로 맞춤', JSON.stringify(lookRow('맞춤')));
+    check(!lookRow('어두운 바탕')[1].color && lookRow('어두운 바탕')[3].color === '#FFFF00' && lookRow('일부만')[3] === '흰 글자', 'XLSX 바탕 없는 흰 글자는 검게', JSON.stringify([lookRow('어두운 바탕'), lookRow('일부만')[3]]));
+    check(JSON.stringify(lookRow('일부만')[1].runs) === '[{"text":"보통 "},{"text":"빨강","color":"#FF0000"},{"text":" "},{"text":"굵게","bold":true,"underline":true},{"text":" 끝"}]', 'XLSX 한 칸의 부분 서식', JSON.stringify(lookRow('일부만')[1]));
+    check(lookRow('링크')[1].runs[0].href === 'https://example.com/a?b=1&c=2' && lookRow('링크')[3].runs[0].href === 'mailto:a@example.com' && !lookRow('문서 안 링크')[1].runs[0].href, 'XLSX 웹·메일 링크만', JSON.stringify(lookRow('링크')));
+    // 서식 표가 없는 파일도 표는 옮긴다.
+    const plainBook = await JSZip.loadAsync(lookBook);
+    plainBook.remove('xl/styles.xml');
+    for (const [part, tag] of [['[Content_Types].xml', /<Override[^>]*styles[^>]*>/], ['xl/_rels/workbook.xml.rels', /<Relationship [^>]*styles[^>]*>/]]) {
+        plainBook.file(part, (await plainBook.file(part).async('string')).replace(tag, ''));
+    }
+    ir = await parse('plain.xlsx', await plainBook.generateAsync({ type: 'nodebuffer' }));
+    check(ir.blocks[0]?.rows.length === 11 && (ir.blocks[0].rows[0][1].text ?? ir.blocks[0].rows[0][1]) === '굵은 글', 'XLSX 서식 표가 없어도 표를 옮김', JSON.stringify(ir.blocks[0]?.rows[0]));
+
+    // 구형 XLS는 글자 색을 알 수 없다. 어두운 칸의 글자는 흰색으로 추정한다.
+    const XLSX = require('../js/vendor/xlsx-0.20.3.full.min.js');
+    const oldBook = XLSX.read(lookBook, { cellStyles: true });
+    ir = await parse('old.xls', XLSX.write(oldBook, { type: 'buffer', bookType: 'biff8' }));
+    check(ir.blocks[0]?.rows.length === 11 && ir.blocks[0].rows.flat().every(cell => !cell.runs && !cell.align), 'XLS는 글자 서식 없이 표만', JSON.stringify(ir.blocks[0]?.rows.slice(0, 2)));
 
     // 엑셀이 저장한 파일: 표와 차트·그림이 있는 시트, 그림만 있는 시트, 차트 시트, 숨긴 시트
     const objectBook = fs.readFileSync(path.join(ROOT, 'tests/fixtures/object.xlsx'));

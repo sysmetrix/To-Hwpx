@@ -26,7 +26,7 @@ node scripts/tohwpx.mjs 문서.json --json-ir -o 문서.hwpx
 | `heading` | `level` 1~6, `text` 또는 `runs`. 한글의 개요로 들어간다 |
 | `para` | `text` 또는 `runs` |
 | `list` | `items`: 글자 또는 `{text, runs, level(0부터), ordered, marker, task, checked}` |
-| `table` | `header`(선택), `rows`. 칸은 글자 또는 `{text, runs, colSpan, rowSpan, blocks}` |
+| `table` | `header`(선택), `rows`. 칸은 글자 또는 `{text, runs, colSpan, rowSpan, align, blocks}`. `align`(`left`·`center`·`right`)이 없으면 머리행은 가운데, 숫자는 오른쪽, 글은 왼쪽 |
 | `quote` | `text`·`runs` 또는 `blocks` |
 | `code` | `text`, `lang`(선택) |
 | `image` | `data`(base64 PNG·JPG·GIF·BMP·EMF·WMF), `alt`. `binName`·`mimeType`·`widthHwp`·`heightHwp`는 생략하면 채운다 |
