@@ -20,6 +20,7 @@ const TRICKY = {
     'html 색·링크·취소선': ['html', '<p style="color:rgb(1,2,3)">가<a href="https://e.com/?a=1&b=2" title="t">나</a><font color=red>다</font><del>라</del><u>마</u></p>'],
     'html 깨진 문서': ['html', '</p><td>칸<frameset><p><<>&amp&;<!-- 주석 <p> --><![CDATA[x]]><div><p></div>'],
     'html 빈 문서': ['html', ''],
+    'html 그림': ['html', '<h1><img src=a.png>제목</h1><p>가<img src="b.png" width=10 style="height: 5px">나<ol><li>둘<img src=c.png>셋<ul><li>넷</ul></ol><figure><picture><source srcset="d.png 1x, e.png 2x"><img alt="마"></picture><figcaption>설명</figure><table><tr><td><a href="https://e.com"><img src=//f.com/f.png></a><td><img width=1 height=1 src=g.png>글</table><svg><text>벡터</text></svg><noscript><img src=h.png></noscript><pre><img src=i.png>코드</pre>'],
     'md 안의 HTML': ['md', '# 가\n\n<table><tr><td>1<td>2</table>\n\n<div>둘<br><b>셋</b></div>\n\n<p align="center">넷</p>\n'],
 };
 

@@ -21,6 +21,9 @@ const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+const PNG_WIDE = Buffer.from(PNG);
+PNG_WIDE.writeUInt32BE(8, 16);
+PNG_WIDE.writeUInt32BE(4, 20);
 
 let failed = 0;
 function check(ok, name, detail = '') {
@@ -164,7 +167,40 @@ async function main() {
     // ── HTML · TXT ──
     ir = await parse('a.html', '<p>첫 줄<br>둘째 줄</p><table><tr><td>칸<br>아래</td></tr></table><img src="x.png">');
     check(ir.blocks[0].runs.map(run => run.text).join('') === '첫 줄\n둘째 줄' && /칸\\n아래/.test(JSON.stringify(ir.blocks)), 'HTML <br> 유지', JSON.stringify(ir.blocks));
-    check(codes(ir).includes('HTML_IMAGE_SKIPPED'), 'HTML 그림 누락을 알림', JSON.stringify(ir.notices));
+    check(ir.assetWarnings?.length === 1 && has(ir, '불러오지 못했습니다'), 'HTML 불러오지 못한 그림을 알림', JSON.stringify(ir));
+
+    // 크기만 바꾼 PNG 머리로 표시 크기와 순서를 본다
+    const png = (width, height) => { const bytes = Buffer.from(PNG); bytes.writeUInt32BE(width, 16); bytes.writeUInt32BE(height, 20); return `data:image/png;base64,${bytes.toString('base64')}`; };
+    const outline = blocks => blocks.map(b => (b.type === 'image' ? `[${b.alt}${b.widthHwp / 75}x${b.heightHwp / 75}]`
+      : b.type === 'list' ? `목록(${b.items.map(item => `${item.marker ?? ''}${item.text}`).join()})`
+        : b.type === 'table' ? `표(${[b.header, ...b.rows].flat().map(cell => (cell.blocks ? outline(cell.blocks) : cell.text)).join()})`
+          : b.type === 'quote' ? `인용(${outline(b.blocks)})` : b.type === 'blank' ? '_' : b.text ?? b.runs.map(run => run.text).join(''))).join('|');
+    ir = await parse('image.html', `<p>앞 <img src="${png(200, 100)}" alt="가"> 뒤</p><h2><img src="${png(20, 20)}" alt="표식">제목</h2>
+      <p><img src="${png(200, 100)}" width="100" height="400"><img src="${png(200, 100)}" width="80" style="max-width:9px;width:60px;height:auto"><img src="${png(200, 100)}" width="50%"></p>
+      <figure><img src="${png(40, 40)}"><figcaption>그림 1. <b>설명</b></figcaption></figure>
+      <ol><li>하나</li><li>둘<img src="${png(30, 30)}">뒷글<ul><li>안쪽</li></ul></li><li>셋</li></ol>
+      <blockquote><a href="https://example.com"><img src="${png(50, 50)}"></a></blockquote>
+      <table><tr><th>이름</th><th>사진</th></tr><tr><td>갑</td><td><img src="${png(60, 60)}" alt="얼굴">글</td></tr><tr><td><p>을</p></td><td><img src="없음.png" alt="빠짐"></td></tr></table>`);
+    check(outline(ir.blocks).replace(/ — .*?png/g, '…') === '앞|[가200x100]|뒤|[표식20x20]|제목|[100x50]|[60x30]|[200x100]|[40x40]|그림 1. 설명|목록(1하나,2둘)|[30x30]|뒷글|목록(안쪽,3셋)|인용([50x50])|표(이름,사진,갑,[얼굴60x60]|글,을,[이미지: 빠짐]…)',
+      'HTML 그림의 순서·표시 크기·설명·목록·인용·표 칸', outline(ir.blocks));
+    check(ir.blocks.find(b => b.runs?.some(run => run.text === '설명')).align === 'center' && codes(ir).join() === 'HTML_IMAGE_LINK_SKIPPED' && /불러오지 못했/.test(ir.blocks.at(-1).rows[1][1].text), 'HTML 그림 설명은 가운데, 그림 링크 누락은 알림', JSON.stringify(ir.notices));
+
+    ir = await parse('pick.htm', `<img src="https://track.example/p.gif" width="1" height="1"><img src="${png(1, 1)}"><img>
+      <picture><source srcset="a.avif" type="image/avif"><source srcset="${png(10, 10)} 1x, ${png(20, 20)} 2x"><img alt="고름"></picture>
+      <img alt="너비" srcset="${png(300, 10)} 300w, ${png(600, 10)} 600w"><img alt="늦게" src="${png(1, 1)}" data-src="${png(70, 70)}">
+      <img alt="벡터" src="data:image/svg+xml;base64,PHN2Zy8+"><svg><text>도표 글</text></svg><nav><img src="menu.png"></nav><pre>코드<img src="x.png"></pre>`);
+    check(outline(ir.blocks).startsWith('[고름10x10]|[너비533.3333333333334x8.89333333333')
+      && /\[늦게70x70\]\|\[이미지: 벡터\] — [^|]*\|도표 글\|코드$/.test(outline(ir.blocks)), 'HTML srcset·늦게 불러오는 그림을 고르고 1픽셀 그림은 버림', outline(ir.blocks));
+    check(codes(ir).join() === 'HTML_IMAGE_SKIPPED,HTML_SVG_SKIPPED' && ir.notices.every(n => n.count === 1) && ir.assetWarnings.length === 1 && !ir.externalImageCount, 'HTML SVG와 자리 없는 그림을 알림', JSON.stringify([ir.notices, ir.assetWarnings]));
+
+    await page.route('https://img.example/**', route => (route.request().url().endsWith('ok.png')
+      ? route.fulfill({ contentType: 'image/png', headers: { 'access-control-allow-origin': '*' }, body: PNG_WIDE })
+      : route.fulfill({ contentType: 'image/png', headers: { 'access-control-allow-origin': 'https://other.example' }, body: PNG_WIDE })));
+    ir = await parse('remote.html', '<img src="//img.example/ok.png" alt="열림"><img src="https://img.example/closed.png" alt="막힘">');
+    await page.unroute('https://img.example/**');
+    check(outline(ir.blocks).startsWith('[열림8x4]|[이미지: 막힘]') && /CORS/.test(ir.assetWarnings[0].reason) && ir.externalImageCount === 2, 'HTML 원격 그림은 접근이 허용된 것만', JSON.stringify(ir));
+    ir = await parse('table.md', `표\n\n<table><tr><td><img src="${png(60, 60)}">칸</td></tr></table>\n`);
+    check(outline(ir.blocks).includes('표([60x60]|칸)') && !ir.notices, 'MD 안의 HTML 표에 든 그림', JSON.stringify(ir));
     ir = await parse('a.txt', '3. 셋째\n4. 넷째\n\n2026. 12. 24.');
     check(/"3\.?"|:3[,}]|3\. 셋째/.test(JSON.stringify(ir.blocks)) && has(ir, '2026. 12. 24.'), 'TXT 번호와 날짜 원문 유지', JSON.stringify(ir.blocks));
 

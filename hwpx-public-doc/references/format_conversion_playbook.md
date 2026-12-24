@@ -454,7 +454,7 @@ DrawOPS는 pdf.js가 내보내지 않으므로 숫자로 적을 수밖에 없다
 - 상대경로·CORS 차단·지원하지 않는 형식은 전체 변환을 실패시키지 않고 alt/주소가 포함된 fallback 문단과 `assetWarnings`로 남긴다.
 - 원격 이미지는 이미지 원본 서버에 브라우저가 직접 요청한다. 원본 MD/HWPX는 전송하지 않지만 개인정보 안내에 이 예외를 명시한다. 네트워크 대기는 최대 4개까지 병렬 처리하되 결과의 원문 순서, `imageN` 이름 순서, 이미지별 8MB·문서 합계 20MB 판정은 원문 순서대로 확정한다.
 - 목록 항목은 `text`와 `runs`를 함께 보존하며 marker 뒤에 `buildParaRuns()`로 출력한다. `flattenMdList()`에서 `plainMdText()`만 남기면 목록 링크 URL이 다시 사라진다.
-- Markdown 표 셀은 평문이면 기존 문자열 IR을 유지하고, bold/italic/code/strike가 있으면 `{text,runs}` 셀로 승격해 인라인 서식을 보존한다. 내부 링크·이미지는 아직 표시 텍스트 중심이며, 활성 링크나 그림까지 확장할 때는 공용 cell run 계약을 별도로 설계한다.
+- Markdown 표 셀은 평문이면 기존 문자열 IR을 유지하고, bold/italic/code/strike가 있으면 `{text,runs}` 셀로 승격해 인라인 서식을 보존한다. 내부 링크·이미지는 아직 표시 텍스트 중심이며(단 Markdown에 섞은 HTML 표의 그림은 v4.23.2부터 HTML 파서가 옮긴다), 활성 링크나 그림까지 확장할 때는 공용 cell run 계약을 별도로 설계한다.
 - 이미지 URL 자리에 `[URL](URL)`이 중첩된 입력은 실제 URL을 자동 추출한다. 올바른 원문은 `![대체 텍스트](https://.../image.jpg)`이다.
 - CORS로 바이너리를 읽을 수 없는 원격 이미지는 정적 브라우저 앱에서 임베딩할 수 없다. 이 경우 실패 이유와 클릭 가능한 `원본 이미지 열기` 링크를 남긴다.
 
@@ -495,7 +495,15 @@ DrawOPS는 pdf.js가 내보내지 않으므로 숫자로 적을 수밖에 없다
 
 - CSS 레이아웃, 반응형 배치, 클래스 기반 디자인은 보존하지 않는다.
 - `script`, `style`, `head`, `nav`, `footer`, `aside` 등 비본문 요소는 건너뛴다.
-- 이미지, SVG, 외부 리소스는 안내상 제외 가능으로 둔다.
+- (v4.23.2) 그림은 Markdown과 같은 길을 탄다. `parseHtml()`이 `image-source`를 만들고 `resolveMarkdownAssets()`가 그림으로 바꾼다. 용량·시간 제한, CORS, CLI의 문서 폴더 제한과 인터넷 차단이 모두 같다.
+  - `extractInlineParts()`가 글과 그림을 순서대로 나눈다. 그림이 없는 HTML의 결과는 예전과 한 글자도 다르지 않아야 한다.
+  - 제목 글은 나누지 않는다(글 앞의 그림은 위, 나머지는 아래). 목록 항목에는 그림 자리가 없어 그림에서 목록을 끊는다. 번호는 항목의 `marker`가 들고 있어 이어진다.
+  - 그림이 든 칸은 DOCX처럼 `cell.blocks`로 만든다. 칸 폭보다 크면 렌더러가 줄인다.
+  - 표시 크기는 style의 px, 없으면 width/height 속성이다. `widthPx/heightPx`로 넘기고 두 값의 비율이 원본과 다르면 그 안에 들어가게 맞춘다. %는 따르지 않는다.
+  - 주소는 `src` → `srcset` → `<picture>`의 `<source>`(AVIF·SVG 제외) 순서다. 늦게 불러오는 그림은 `src`에 임시 그림이 있으므로 `data-src`를 먼저 쓴다.
+  - 1x1 그림은 버린다. 크기가 태그에 적혀 있으면 요청도 하지 않는다. `nav`, `footer`, `noscript` 안의 그림은 글과 마찬가지로 읽지 않는다.
+  - 알림: `HTML_IMAGE_SKIPPED`(코드 상자처럼 놓을 자리가 없는 그림), `HTML_SVG_SKIPPED`(그린 SVG, 글자는 남긴다), `HTML_IMAGE_LINK_SKIPPED`(그림에 걸린 링크). 불러오지 못한 그림은 대체 문구와 `assetWarnings`로 남는다.
+- CSS 배경 그림, `<video>`·`<canvas>`·`<object>`는 읽지 않으며 따로 알리지 않는다.
 - 직접 입력에서 HTML 버튼은 HTML 소스 코드를 붙여넣는 용도다. 입력 형식은 버튼 UI로 고르며 내부 값은 `#paste-format`과 `tohwpx_pasteFormat`에 동기화한다. 웹 화면에서 복사해 태그 없이 들어온 일반 텍스트는 MD나 TXT로 붙여넣도록 탭 안내 패널에서 안내하며, HTML 파서도 태그 없는 텍스트를 빈 문서 대신 문단으로 보존한다.
 - HTML 변경 후에는 Markdown fallback 경로도 같이 깨지지 않았는지 확인한다.
 

@@ -1,6 +1,18 @@
 {
-  "current": "4.23.1",
+  "current": "4.23.2",
   "versions": [
+    {
+      "version": "4.23.2",
+      "date": "2026-12-25",
+      "user": [
+        "HTML 문서의 그림을 옮깁니다. 문서에 든 그림과 접근이 허용된 인터넷 그림을 원래 순서와 크기로 넣고, 그림 설명도 남깁니다.",
+        "표 칸 안의 그림도 옮깁니다. 가져오지 못한 그림과 SVG는 개수를 알려 드립니다."
+      ],
+      "dev": [
+        "parseHtml()이 img를 image-source로 내고 resolveMarkdownAssets()가 함께 푼다. 용량·CORS·폴더 밖 거절 규칙은 Markdown과 같다.",
+        "표 칸은 cell.blocks로 그림을 담는다. Markdown과 IPYNB에 섞인 HTML 표에도 적용된다."
+      ]
+    },
     {
       "version": "4.23.1",
       "date": "2026-12-25",

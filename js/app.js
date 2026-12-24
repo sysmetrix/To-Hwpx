@@ -1029,8 +1029,8 @@ function updateFormatExpectation(ext, waiting = false) {
     const FORMAT_CHIPS = {
         md:       { ok: ['제목·문단·목록', '표·코드·링크', '이미지·각주'],  warn: ['접근 차단 이미지', '복잡한 HTML'] },
         markdown: { ok: ['제목·문단·목록', '표·코드·링크', '이미지·각주'],  warn: ['접근 차단 이미지', '복잡한 HTML'] },
-        html:     { ok: ['제목·문단·목록', '병합 표·인라인 서식'],           warn: ['CSS 레이아웃', '이미지·SVG'] },
-        htm:      { ok: ['제목·문단·목록', '표·strong/em'],                  warn: ['CSS 레이아웃', '이미지·SVG'] },
+        html:     { ok: ['제목·문단·목록', '병합 표·인라인 서식', '그림'],   warn: ['CSS 레이아웃', '접근 차단 그림·SVG'] },
+        htm:      { ok: ['제목·문단·목록', '병합 표·인라인 서식', '그림'],   warn: ['CSS 레이아웃', '접근 차단 그림·SVG'] },
         docx:     { ok: ['OOXML 감사·안전 복구', '구역별 용지·다단·표 격자'], warn: ['글상자 위치·테두리, 스마트아트 모양', 'Word와 한컴의 페이지 나눔 차이'] },
         pptx:     { ok: ['슬라이드 순서의 글·목록', '굵게·글자색·링크', '표와 칸 색·그림·차트·발표자 노트'],  warn: ['슬라이드 배치·디자인·밝은 글자색', '스마트아트 모양, 끼워 넣은 개체'] },
         txt:      { ok: ['전체 텍스트', '문단·줄바꿈'],                       warn: ['제목·표·서식 없음'] },
@@ -1404,7 +1404,7 @@ const FORMAT_INFO = {
             'GFM 각주([^id] 참조 + [^id]: 정의) → HWPX 각주 컨트롤 변환',
             'YAML frontmatter title: 필드를 문서 제목으로 자동 반영',
         ],
-        limits: ['상대경로·CORS 차단 이미지는 대체 문구와 원본 링크로 보존', '표 안의 HTML 그림은 제외하고 결과에 알림', '복잡한 인라인 HTML과 사용자 정의 스타일은 제외 가능', '페이지 단위 레이아웃은 새 HWPX 기본 흐름으로 재구성'],
+        limits: ['상대경로·CORS 차단 이미지는 대체 문구와 원본 링크로 보존', 'Markdown 표 칸의 그림은 설명 글만 남김(HTML 표의 그림은 옮김)', '복잡한 인라인 HTML과 사용자 정의 스타일은 제외 가능', '페이지 단위 레이아웃은 새 HWPX 기본 흐름으로 재구성'],
     },
     html: {
         icon: '🌐', svgIcon: 'icons/brand/html5.svg', name: 'HTML 문서',
@@ -1415,9 +1415,10 @@ const FORMAT_INFO = {
             'h1~h6, p, ul/ol, table, blockquote, strong/em, code 등 문서형 태그 중심 지원',
             '밑줄, 취소선, 일부 글자색처럼 텍스트에 붙은 인라인 서식 일부 보존',
             '들여쓴 중첩 목록과 표의 rowspan/colspan 병합 구조 보존',
+            '본문과 표 칸의 그림을 원래 순서와 표시 크기로 옮기고 그림 설명(figcaption)도 보존 — 문서에 삽입된 그림과 접근이 허용된 인터넷 그림(PNG/JPEG/GIF/BMP/WebP)',
             '일반적으로 HTML 변환은 CSS 화면 배치보다 본문 의미 구조 보존이 우선',
         ],
-        limits: ['웹 화면의 시각 배치와 CSS 레이아웃은 복제하지 않음', '이미지·SVG 미지원', 'script·style·nav·footer 등 비본문 요소 무시'],
+        limits: ['웹 화면의 시각 배치와 CSS 레이아웃은 복제하지 않음', 'SVG 그림·CSS 배경 그림·그림에 걸린 링크는 옮기지 않음', '상대 경로·접근 차단 그림은 대체 문구로 남기고 결과에 알림', 'script·style·nav·footer 등 비본문 요소 무시'],
     },
     docx: {
         icon: '📘', svgIcon: 'icons/brand/microsoftword.svg', name: 'Word 문서 (DOCX)',
@@ -1604,7 +1605,7 @@ const FONT_DOWNLOADS = [
 const QUALITY_FORMATS = ['md', 'html', 'docx', 'pptx', 'txt', 'csv', 'json', 'ipynb', 'hwp'];
 const FORMAT_QUALITY_METRICS = {
     md:    { conversion: 94, success: 97, risk: '낮음',     next: '표 셀 run 계약(표 안 링크·이미지)과 상대경로 이미지 묶음 업로드 지원을 추가하면 고급 문서 보존률이 오른다.' },
-    html:  { conversion: 68, success: 88, risk: '중간',     next: 'CSS 중 일부(color/background/text-align)만 안전 allowlist로 승격하고, img/src data URL부터 그림 IR로 연결한다.' },
+    html:  { conversion: 68, success: 88, risk: '중간',     next: 'CSS 중 일부(color/background/text-align)만 안전 allowlist로 승격하고, 상대 경로 그림을 HTML과 함께 올리는 방법을 더한다.' },
     docx:  { fileDiagnostic: true, risk: '파일별', next: '변환 전에 OOXML 결함을 진단·정규화하고, 결과 카드의 문단·표·행·셀·줄바꿈 수와 한컴 PDF 전수 렌더로 품질을 판정한다.' },
     pptx:  { conversion: 48, success: 83, risk: '높음',     next: '슬라이드 배경색/테마, 도형(텍스트 상자 외)의 순서 보존을 단계적으로 추가하면 보존률이 오른다.' },
     txt:   { conversion: 88, success: 97, risk: '낮음',     next: '표처럼 보이는 탭/공백 열을 선택적으로 표 IR로 승격하는 실험을 관리자 모드에서 검증한다.' },
@@ -1771,7 +1772,7 @@ function renderQualityPanel() {
         <section class="quality-plan">
             <h3>검토 의견과 계획</h3>
             <ol>
-                <li>단기: HTML 이미지 data URL, 직접 입력 미리보기, 관리자 품질 리포트를 분리 배포해 UI 회귀 시 부분 롤백 가능하게 유지합니다.</li>
+                <li>단기: HTML 그림, 직접 입력 미리보기, 관리자 품질 리포트를 분리 배포해 UI 회귀 시 부분 롤백 가능하게 유지합니다.</li>
                 <li>중기: 표 셀 run 계약, XLSX 다중 시트, DOCX 목록 번호를 공통 IR 확장으로 설계합니다.</li>
                 <li>장기: 포맷별 fixture 수를 늘려 추정 지표를 실제 테스트 통과율로 대체하고, 한컴 수동 확인 항목을 릴리스 체크리스트에 연결합니다.</li>
             </ol>
@@ -4792,19 +4793,19 @@ function getConversionSummaryForExt(ext) {
         },
         md: {
             preserved: '제목, 문단, 목록, 표, 코드블록, 클릭 가능한 본문·표 안 링크, PNG/JPEG/GIF/BMP/WebP 이미지, GFM 각주, YAML frontmatter 제목',
-            lossy: '상대경로·접근 차단 이미지의 실제 그림, 표 안의 그림, 복잡한 HTML, 사용자 정의 스타일, 페이지 배치',
+            lossy: '상대경로·접근 차단 이미지의 실제 그림, Markdown 표 칸의 그림, 복잡한 HTML, 사용자 정의 스타일, 페이지 배치',
         },
         markdown: {
             preserved: '제목, 문단, 목록, 표, 코드블록, 클릭 가능한 본문·표 안 링크, PNG/JPEG/GIF/BMP/WebP 이미지, GFM 각주, YAML frontmatter 제목',
-            lossy: '상대경로·접근 차단 이미지의 실제 그림, 표 안의 그림, 복잡한 HTML, 사용자 정의 스타일, 페이지 배치',
+            lossy: '상대경로·접근 차단 이미지의 실제 그림, Markdown 표 칸의 그림, 복잡한 HTML, 사용자 정의 스타일, 페이지 배치',
         },
         html: {
-            preserved: 'h1-h6, p, 줄바꿈, 중첩 ul/ol, 병합 표와 표 안 링크·서식, strong/em/u/s, 일부 글자색과 태그 없는 일반 텍스트, 원본 우선 서식 정책',
-            lossy: '웹 화면 배치, CSS 레이아웃, 이미지, SVG, 스크립트, 외부 리소스',
+            preserved: 'h1-h6, p, 줄바꿈, 중첩 ul/ol, 병합 표와 표 안 링크·서식, strong/em/u/s, 일부 글자색과 태그 없는 일반 텍스트, 본문·표 칸의 그림과 그림 설명, 원본 우선 서식 정책',
+            lossy: '웹 화면 배치, CSS 레이아웃, 상대 경로·접근 차단 그림의 실제 그림, SVG·CSS 배경 그림, 그림에 걸린 링크, 스크립트',
         },
         htm: {
-            preserved: 'h1-h6, p, ul/ol, table, strong/em 중심 구조',
-            lossy: 'CSS 레이아웃, 이미지, SVG, 스크립트, 외부 리소스',
+            preserved: 'h1-h6, p, ul/ol, table, strong/em 중심 구조, 본문·표 칸의 그림과 그림 설명',
+            lossy: 'CSS 레이아웃, 상대 경로·접근 차단 그림의 실제 그림, SVG·CSS 배경 그림, 그림에 걸린 링크, 스크립트',
         },
         docx: {
             preserved: 'OOXML 결함 안전 복구, 원본 용지·여백·기본 글자 크기·줄 간격, 본문·제목·목록, 표 폭·열 비율·셀 다중 문단·병합, 수동 줄바꿈, 링크·인라인 서식·강조색·이미지, 각주·미주, 가나다·원문자·로마자 번호, 구역별 용지·다단·머리글·바닥글·쪽 번호, 쪽 나눔, 워드 수식, 글상자의 글, 차트와 스마트아트의 글',
@@ -6235,6 +6236,7 @@ function irBlocksToHtml(blocks) {
             case 'list':  h += irListToHtml(b); break;
             case 'table': h += irTableToHtml(b); break;
             case 'quote': h += `<blockquote>${irBlocksToHtml(b.blocks)}</blockquote>`; break;
+            case 'image-source':   // 직접 입력 미리보기는 그림을 불러오기 전이다
             case 'image': h += `<p class="ir-image">🖼 [이미지${b.alt ? ': ' + escHtml(b.alt) : ''}]</p>`; break;
             case 'chart': h += '<p class="ir-image">📊 [차트: 한글에서 열면 그려집니다]</p>'; break;
             default: if (b.text) h += `<p>${escHtml(b.text)}</p>`;

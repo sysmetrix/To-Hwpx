@@ -68,7 +68,7 @@ const RENDER_OPTION_SCHEMA = {
     pageNumber: { type: 'string', enum: ['none', 'center', 'right'], description: '아래쪽 쪽 번호 위치 (기본 none)' },
 };
 
-const IMAGE_DIR = { type: 'string', description: 'Markdown의 상대 경로 그림을 찾을 폴더. 이 폴더 안의 그림만 읽는다. 인터넷 그림은 내려받지 않는다.' };
+const IMAGE_DIR = { type: 'string', description: 'Markdown(안에 넣은 HTML 포함)의 상대 경로 그림을 찾을 폴더. 이 폴더 안의 그림만 읽는다. 인터넷 그림은 내려받지 않는다.' };
 
 const NOTE_LIST = { type: 'array', items: { type: 'object', properties: { code: { type: 'string' }, count: { type: 'number' }, message: { type: 'string' } }, required: ['code', 'count', 'message'] } };
 const CREATED_SCHEMA = {

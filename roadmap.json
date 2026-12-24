@@ -10,6 +10,25 @@
   },
   "phases": [
     {
+      "id": "phase-36",
+      "name": "HTML 그림",
+      "status": "done",
+      "versions": [
+        "4.23.2"
+      ],
+      "prs": [
+        206
+      ],
+      "goal": "웹 문서의 그림을 빠뜨리지 않는다.",
+      "items": [
+        {
+          "title": "본문과 표 칸의 그림, 그림 설명",
+          "status": "done",
+          "note": "한글 2024 PDF로 확인했다. SVG, CSS 배경 그림, 그림에 걸린 링크는 옮기지 않는다."
+        }
+      ]
+    },
+    {
       "id": "phase-35",
       "name": "파워포인트 글자 서식과 표 색",
       "status": "done",
