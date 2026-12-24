@@ -46,9 +46,11 @@ node tests/docx-real-convert.js "원본.docx" && node tests/docx-fidelity-score.
 
 ## 수식 (v4.22.4)
 
-- 대상은 Markdown(`$…$`, `$$…$$`, `\\(…\\)`, `\\[…\\]`)과 IPYNB의 Markdown 셀이다. DOCX 수식(OMML)은 아직 옮기지 않는다.
+- 대상은 Markdown(`$…$`, `$$…$$`, `\\(…\\)`, `\\[…\\]`)과 IPYNB의 Markdown 셀이다. DOCX 수식(OMML)은 v4.22.14부터 옮긴다.
 - run 계약: `{text: 'LaTeX 원문', equation: '한글 수식 스크립트'}`. 렌더러는 `equation`만 보고 수식 개체를 만들고, 원문은 개체 설명(`수식: …`)에 남겨 되읽을 때 복원한다.
 - `js/equation.js`는 모르는 명령이 하나라도 있으면 변환하지 않는다. 일부만 바뀐 수식은 틀린 수식이므로 원문 글자로 남기고 `EQUATION_KEPT_AS_TEXT`로 알린다.
+- 워드 수식은 `ommlToRun()`이 OMML → LaTeX → 한글 수식으로 바꾼다. 낱말 대응표를 하나만 두려는 것이다. 모르는 구조(왼쪽 첨자, 묶음 괄호 등)는 `a/b`, `√(x+1)` 같은 한 줄 글자로 남긴다. 분수가 "ab"로 붙으면 다른 뜻이 되기 때문이다.
+- `estimateEquationSize()`의 폭이 실제보다 좁으면 뒤 글자와 겹친다. 한글은 파일을 열 때 폭을 다시 계산하지 않는다. 낱말을 추가하면 뒤에 글자를 붙여 한글에서 확인한다.
 - `$5`, `$10` 같은 금액과 한글이 섞인 `$…$`는 수식으로 보지 않는다(`looksLikeInlineMath`).
 - 낱말을 추가하면 한글에서 그려지는지 확인한다. `forall`은 한글 2024에서 "for"와 "all"로 갈라져 `∀` 글자를 직접 쓴다.
 
@@ -654,6 +656,8 @@ DrawOPS는 pdf.js가 내보내지 않으므로 숫자로 적을 수밖에 없다
 - 각주 텍스트
 - 주석(`word/comments.xml`, v4.10.28~) — `w:commentReference`를 만나면 `run.footnote`와 같은 필드에 `[주석] 작성자: 내용`으로 삽입해 기존 각주 렌더 경로를 그대로 재사용한다. `commentRangeStart/End`(하이라이트 범위)는 다루지 않고 앵커 위치만 사용한다.
 - 기본(`w:type="default"`) 머리글/바닥글과 쪽 번호 필드(첫 쪽·짝수 쪽 전용은 옮기지 않는다)
+- (v4.22.14) 글상자(`w:txbxContent`)의 문단과 표는 글상자가 달린 문단 바로 뒤로 꺼낸다(`hoistDocxTextBoxes()`). 새 표로 감싸지 않는다. 표 수가 입력과 달라지기 때문이다. `mc:Fallback`은 같은 내용의 구형 사본이라 먼저 지운다. 머리글·바닥글도 같다. `TEXT_BOX_FLATTENED`로 알린다.
+- (v4.22.14) 차트와 스마트아트는 옮기지 못하고 `DOCX_OBJECT_SKIPPED`로 알린다.
 - (v4.22.2) 미주는 각주로 옮긴다. 가나다·원문자·로마자 번호와 끊겼다 이어지는 번호, 콘텐츠 컨트롤(`w:sdt`) 안 본문, 한 문단의 여러 그림을 보존한다
 
 주의:

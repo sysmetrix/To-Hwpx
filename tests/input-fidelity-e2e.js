@@ -17,7 +17,7 @@ const { listenOnSafePort } = require('./listen');
 const ROOT = path.resolve(__dirname, '..');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.wasm': 'application/wasm' };
-const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"';
+const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" xmlns:v="urn:schemas-microsoft-com:vml"';
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
@@ -33,12 +33,16 @@ function rels(items) {
     .map(([id, type, target]) => `<Relationship Id="${id}" Type="${REL}/${type}" Target="${target}"/>`).join('')}</Relationships>`;
 }
 
-async function buildDocx() {
+async function buildDocx({ boxesAndMath = false } = {}) {
   const p = (body, pPr = '') => `<w:p>${pPr ? `<w:pPr>${pPr}</w:pPr>` : ''}${body}</w:p>`;
   const t = text => `<w:r><w:t xml:space="preserve">${text}</w:t></w:r>`;
   const num = (id, level = 0) => `<w:numPr><w:ilvl w:val="${level}"/><w:numId w:val="${id}"/></w:numPr>`;
   const pic = (id, n) => `<w:r><w:drawing><wp:inline><wp:extent cx="360000" cy="360000"/><wp:docPr id="${n}" name="p${n}"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:blipFill><a:blip r:embed="${id}"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
   const tc = (text, merge = '') => `<w:tc><w:tcPr><w:tcW w:w="2400" w:type="dxa"/>${merge}</w:tcPr>${p(t(text))}</w:tc>`;
+  const box = inner => `<w:r><mc:AlternateContent><mc:Choice Requires="wps"><w:drawing><wps:wsp><wps:txbx><w:txbxContent>${inner}</w:txbxContent></wps:txbx></wps:wsp></w:drawing></mc:Choice><mc:Fallback><w:pict><v:textbox><w:txbxContent>${inner}</w:txbxContent></v:textbox></w:pict></mc:Fallback></mc:AlternateContent></w:r>`;
+  const mr = text => `<m:r><m:t>${text}</m:t></m:r>`;
+  const math = inner => `<m:oMath>${inner}</m:oMath>`;
+  const frac = (a, b) => `<m:f><m:num>${mr(a)}</m:num><m:den>${mr(b)}</m:den></m:f>`;
   const body = [
     p(t('추진 계획'), '<w:pStyle w:val="Title"/>'),
     p(t('가나다 첫째'), num(1)), p(t('가나다 둘째'), num(1)),
@@ -47,6 +51,10 @@ async function buildDocx() {
     `<w:sdt><w:sdtContent>${p(t('콘텐츠 컨트롤 본문'))}</w:sdtContent></w:sdt>`,
     p(`${t('미주가 있는 문장')}<w:r><w:endnoteReference w:id="2"/></w:r>`),
     p(pic('rId4', 1) + pic('rId5', 2)),
+    ...(!boxesAndMath ? [] : [p(t('상자가 달린 문단') + box(p(t('첫 상자 글')) + p(t('상자 둘째 줄') + box(p(t('상자 속 상자'))))) + box(p(t('다음 상자')))),
+    p(t('분수 ') + math(frac('a', 'b'))),
+    p(t('못 바꾼 식 ') + math(`<m:sPre><m:sub>${mr('n')}</m:sub><m:sup>${mr('2')}</m:sup><m:e>${frac('p', 'q+1')}</m:e></m:sPre>`)),
+    p(`<m:oMathPara>${math(`<m:rad><m:radPr><m:degHide m:val="1"/></m:radPr><m:deg/><m:e>${mr('x≤π')}</m:e></m:rad>`)}</m:oMathPara>`)]),
     `<w:tbl><w:tblGrid><w:gridCol w:w="2400"/><w:gridCol w:w="2400"/></w:tblGrid>
       <w:tr>${tc('세로병합', '<w:vMerge w:val="restart"/>')}${tc('나')}</w:tr>
       <w:tr>${tc('', '<w:vMerge/>')}${tc('다')}</w:tr></w:tbl>`,
@@ -140,11 +148,19 @@ async function main() {
 
     // ── DOCX ──
     const docx = await buildDocx();
-    ir = await parse('a.docx', docx);
+    ir = await parse('a.docx', await buildDocx({ boxesAndMath: true }));
     const flat = JSON.stringify(ir.blocks);
     check(/"나\."/.test(flat) && /"다\."/.test(flat), 'DOCX 가나다 번호와 끊겼다 이어지는 번호', flat.slice(0, 900));
     check(has(ir, '콘텐츠 컨트롤 본문'), 'DOCX 콘텐츠 컨트롤 안 본문');
     check(has(ir, '미주 내용입니다'), 'DOCX 미주');
+    const lines = ir.blocks.map(b => b.text || (b.runs || []).map(run => run.text).join(''));
+    const at = lines.indexOf('상자가 달린 문단');
+    check(lines.slice(at, at + 5).join('|') === '상자가 달린 문단|첫 상자 글|상자 둘째 줄|상자 속 상자|다음 상자' && flat.split('첫 상자 글').length === 2,
+      'DOCX 글상자의 글을 순서대로 한 번만', lines.join('|'));
+    const scripts = ir.blocks.flatMap(b => b.runs || []).filter(run => run.equation).map(run => run.equation);
+    check(scripts.join('|') === '{{a} over {b}}|sqrt {x leq pi}' && ir.blocks.some(b => b.align === 'center' && b.runs?.some(run => run.equation)), 'DOCX 수식을 한글 수식으로', scripts.join('|'));
+    check(has(ir, '_n^2(p/(q+1))'), 'DOCX 바꾸지 못한 수식은 뜻이 남는 한 줄 글자로', lines.join('|'));
+    check(['TEXT_BOX_FLATTENED', 'EQUATION_KEPT_AS_TEXT'].every(code => codes(ir).includes(code)), 'DOCX 글상자·수식 알림', JSON.stringify(ir.notices));
     check(ir.blocks.filter(b => b.type === 'image').length === 2, 'DOCX 한 문단의 그림 2개', flat.slice(0, 900));
     check(JSON.stringify(ir).includes('기본머리글') && !JSON.stringify(ir).includes('첫쪽전용머리글'), 'DOCX 기본 머리글 선택');
 

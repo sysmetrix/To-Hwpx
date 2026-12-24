@@ -36,6 +36,17 @@ class DomNode {
         this.parentNode.childNodes = this.parentNode.childNodes.filter(node => node !== this);
         this.parentNode = null;
     }
+    get nextSibling() {
+        const siblings = this.parentNode?.childNodes || [];
+        return siblings[siblings.indexOf(this) + 1] || null;
+    }
+    insertBefore(node, reference) {
+        if (!reference) return this.appendChild(node);
+        node.remove();
+        node.parentNode = this;
+        this.childNodes.splice(this.childNodes.indexOf(reference), 0, node);
+        return node;
+    }
     appendChild(node) {
         node.remove();
         node.parentNode = this;
