@@ -151,6 +151,15 @@ const CONTAINER_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
     <ocf:rootfile full-path="Contents/content.hpf" media-type="application/hwpml-package+xml"/>
   </ocf:rootfiles>
 </ocf:container>`;
+/** 구역 파일이 둘 이상이면 한글이 저장한 문서처럼 구역을 하나씩 등록한다. */
+const containerRdf = sectionCount => {
+    const pkg = 'http://www.hancom.co.kr/hwpml/2016/meta/pkg#';
+    const parts = [['Contents/header.xml', 'HeaderFile'], ...Array.from({ length: sectionCount }, (_, i) => [`Contents/section${i}.xml`, 'SectionFile'])];
+    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">` +
+        parts.map(([name, type]) => `<rdf:Description rdf:about=""><ns0:hasPart xmlns:ns0="${pkg}" rdf:resource="${name}"/></rdf:Description>` +
+            `<rdf:Description rdf:about="${name}"><rdf:type rdf:resource="${pkg}${type}"/></rdf:Description>`).join('') +
+        `<rdf:Description rdf:about=""><rdf:type rdf:resource="${pkg}Document"/></rdf:Description></rdf:RDF>`;
+};
 const CONTAINER_RDF = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"></rdf:RDF>`;
 const MANIFEST_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -181,7 +190,8 @@ function buildPreviewText(ir, limit = 1000) {
  * 그림(hc:img@binaryItemIDRef)이 참조하는 id = 여기 opf:item@id (binName에서 확장자 제외).
  * (한컴 호환 라이브러리 hwpxlib SimplePicture.hwpx 기준)
  */
-function buildContentHpf(imageBlocks = [], { title = '', summary = '', keywords = '' } = {}) {
+function buildContentHpf(imageBlocks = [], { title = '', summary = '', keywords = '' } = {}, sectionCount = 1) {
+    const sections = Array.from({ length: sectionCount }, (_, i) => `section${i}`);
     // 한글의 [문서 정보]에 보이는 값이다(한글 2024에서 Comments·Keywords로 읽히는 것을 확인). 본문에는 넣지 않는다.
     const info = [['description', summary], ['keyword', keywords]].filter(([, value]) => value)
         .map(([name, value]) => `<opf:meta name="${name}" content="text">${xmlEsc(value)}</opf:meta>`).join('');
@@ -196,9 +206,9 @@ function buildContentHpf(imageBlocks = [], { title = '', summary = '', keywords 
   <opf:metadata><opf:title>${xmlEsc(title)}</opf:title><opf:language>ko</opf:language>${info}</opf:metadata>
   <opf:manifest>
     <opf:item id="header" href="Contents/header.xml" media-type="application/xml"/>
-${items ? items + '\n' : ''}    <opf:item id="section0" href="Contents/section0.xml" media-type="application/xml"/>
+${items ? items + '\n' : ''}${sections.map(id => `    <opf:item id="${id}" href="Contents/${id}.xml" media-type="application/xml"/>`).join('\n')}
   </opf:manifest>
-  <opf:spine><opf:itemref idref="section0" linear="yes"/></opf:spine>
+  <opf:spine>${sections.map(id => `<opf:itemref idref="${id}" linear="yes"/>`).join('')}</opf:spine>
 </opf:package>`;
 }
 
@@ -334,7 +344,9 @@ const PAGE_NUMBER_POSITIONS = Object.freeze({
  * 머리말·꼬리말·쪽 번호 컨트롤. 구역 첫 문단의 run 안에 넣어야 한글이 표시한다.
  * (예전에는 header.xml의 hh:masterPage에 넣어 어디에도 나오지 않았다.)
  */
-function buildPageFurniture({ header = '', footer = '', pageNumber = 'none' }, contentWidthHwp, marginsHwp, context) {
+function buildPageFurniture({ header = '', footer = '', pageNumber = 'none' }, contentWidthHwp, marginsHwp, context, previous = null) {
+    // 한글은 앞 구역의 머리말·꼬리말·쪽 번호를 이어 쓴다. 뒤 구역에서 없앴으면 빈 것으로 덮어야 사라진다.
+    const changed = (now, before) => (previous ? now !== (before || '') : !!now);
     const area = (tag, id, text, height, vertAlign) => {
         const pid = nextParaId(context);
         const para = `<hp:p id="${pid}" paraPrIDRef="9" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">${textRuns(text, '0', context)}</hp:p>`;
@@ -343,9 +355,11 @@ function buildPageFurniture({ header = '', footer = '', pageNumber = 'none' }, c
             `</hp:${tag}></hp:ctrl>`;
     };
     const position = PAGE_NUMBER_POSITIONS[pageNumber];
-    return (header.trim() ? area('header', 1, header.trim(), marginsHwp.header, 'TOP') : '') +
-        (footer.trim() ? area('footer', 2, footer.trim(), marginsHwp.footer, 'BOTTOM') : '') +
-        (position ? `<hp:ctrl><hp:pageNum pos="${position}" formatType="DIGIT" sideChar="-"/></hp:ctrl>` : '');
+    const wasNumbered = !!(previous && PAGE_NUMBER_POSITIONS[previous.pageNumber]);
+    return (changed(header.trim(), previous?.header) ? area('header', 1, header.trim(), marginsHwp.header, 'TOP') : '') +
+        (changed(footer.trim(), previous?.footer) ? area('footer', 2, footer.trim(), marginsHwp.footer, 'BOTTOM') : '') +
+        (!position && wasNumbered ? '<hp:ctrl><hp:pageNum pos="NONE" formatType="DIGIT" sideChar="-"/></hp:ctrl>' : '') +
+        (position && !(previous && previous.pageNumber === pageNumber) ? `<hp:ctrl><hp:pageNum pos="${position}" formatType="DIGIT" sideChar="-"/></hp:ctrl>` : '');
 }
 
 
@@ -474,7 +488,7 @@ function buildHeaderXml(fontName, basePt, customBfMap = new Map(), imageBlocks =
       </hh:paraPr>`;
 
     return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<hh:head xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head" xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core" version="1.4" secCnt="1">
+<hh:head xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head" xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core" version="1.4" secCnt="${options.sectionCount || 1}">
   <hh:beginNum page="1" footnote="1" endnote="1" pic="1" tbl="1" equation="1"/>
   <hh:refList>
     <hh:fontfaces itemCnt="7">
@@ -1590,7 +1604,7 @@ function buildTable(header, rows, contentWidthHwp = 48000, customBfMap = new Map
  * 페이지 설정(secPr) XML
  * HWPX 스키마 기준 secPr는 paragraph 네임스페이스이며 hp:run 내부에 위치한다.
  */
-function buildSecPr(marginsHwp, paperKey, landscape = false, pageSetup = null) {
+function buildSecPr(marginsHwp, paperKey, landscape = false, pageSetup = null, pageStart = 0) {
     const paperBase = resolvePaperSize(paperKey, pageSetup);
     // HWPX는 기본 용지 폭/높이를 유지하고 landscape enum으로 회전한다.
     // 가로에서 폭/높이까지 교환하면 한컴에서 이중 회전되어 페이지는 세로, 콘텐츠만 가로 폭이 된다.
@@ -1600,7 +1614,7 @@ function buildSecPr(marginsHwp, paperKey, landscape = false, pageSetup = null) {
         `tabStopVal="4000" tabStopUnit="HWPUNIT" outlineShapeIDRef="1" memoShapeIDRef="0" ` +
         `textVerticalWidthHead="0" masterPageCnt="0">` +
         `<hp:grid lineGrid="0" charGrid="0" wonggojiFormat="0"/>` +
-        `<hp:startNum pageStartsOn="BOTH" page="0" pic="0" tbl="0" equation="0"/>` +
+        `<hp:startNum pageStartsOn="BOTH" page="${pageStart}" pic="0" tbl="0" equation="0"/>` +
         `<hp:visibility hideFirstHeader="0" hideFirstFooter="0" hideFirstMasterPage="0" ` +
         `border="SHOW_ALL" fill="SHOW_ALL" hideFirstPageNum="0" hideFirstEmptyLine="0" showLineNumber="0"/>` +
         `<hp:lineNumberShape restartType="0" countBy="0" distance="0" startNumber="0"/>` +
@@ -1624,19 +1638,50 @@ function buildSecPr(marginsHwp, paperKey, landscape = false, pageSetup = null) {
         `</hp:secPr>`;
 }
 
-function buildSectionBootstrap(secPrXml, contentWidthHwp, context, pageFurnitureXml = '') {
+const COLUMN_RATIO_TOTAL = 32768;
+
+/** IR의 단 설정을 쓸 수 있는 값으로 고른다. 1단이면 null. */
+function normalizeColumns(columns, contentWidthHwp) {
+    const count = Math.min(10, Math.floor(Number(columns?.count) || 1));
+    if (count < 2) return null;
+    const gap = Math.max(0, Math.round(Number(columns.gapHwp) || 0));
+    const sizes = Array.isArray(columns.sizes) && columns.sizes.length === count && columns.sizes.every(size => size.width > 0)
+        ? columns.sizes : null;
+    const narrowest = sizes ? Math.min(...sizes.map(size => size.width)) : Math.floor((contentWidthHwp - gap * (count - 1)) / count);
+    // 용지에 들어가지 않는 단은 만들지 않는다.
+    if (narrowest < 2000) return null;
+    return { count, gap, sizes, line: !!columns.line, balanced: !!columns.balanced, width: narrowest };
+}
+
+/** 단 정의. 너비가 다른 단은 hwpxlib MultiColumn.hwpx처럼 모든 너비와 간격의 합이 32768인 비율로 적는다. */
+function buildColPr(columns) {
+    if (!columns) return `<hp:ctrl><hp:colPr id="" type="NEWSPAPER" layout="LEFT" colCount="1" sameSz="1" sameGap="0"/></hp:ctrl>`;
+    const { count, gap, sizes, line, balanced } = columns;
+    const total = (sizes || []).reduce((sum, size) => sum + size.width + (size.gap || 0), 0);
+    const ratio = value => Math.round((value || 0) * COLUMN_RATIO_TOTAL / total);
+    const inner = (sizes ? sizes.map(size => `<hp:colSz width="${ratio(size.width)}" gap="${ratio(size.gap)}"/>`).join('') : '') +
+        (line ? '<hp:colLine type="SOLID" width="0.12 mm" color="#000000"/>' : '');
+    return `<hp:ctrl><hp:colPr id="" type="${balanced ? 'BALANCED_NEWSPAPER' : 'NEWSPAPER'}" layout="LEFT" colCount="${count}" ` +
+        `sameSz="${sizes ? 0 : 1}" sameGap="${sizes ? 0 : gap}"${inner ? `>${inner}</hp:colPr>` : '/>'}</hp:ctrl>`;
+}
+
+function buildSectionBootstrap(secPrXml, contentWidthHwp, context, pageFurnitureXml = '', columns = null) {
     const pid = nextParaId(context);
     return `<hp:p id="${pid}" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
         `<hp:run charPrIDRef="0">${secPrXml}` +
-        `<hp:ctrl><hp:colPr id="" type="NEWSPAPER" layout="LEFT" colCount="1" sameSz="1" sameGap="0"/></hp:ctrl>${pageFurnitureXml}` +
+        `${buildColPr(columns)}${pageFurnitureXml}` +
         `</hp:run><hp:run charPrIDRef="0"><hp:t></hp:t></hp:run>` +
         `<hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="1000" textheight="1000" ` +
-        `baseline="850" spacing="600" horzpos="0" horzsize="${contentWidthHwp}" flags="393216"/></hp:linesegarray></hp:p>`;
+        `baseline="850" spacing="600" horzpos="0" horzsize="${columns?.width || contentWidthHwp}" flags="393216"/></hp:linesegarray></hp:p>`;
 }
 
 /**
  * IR → section0.xml 전체 문자열
  * [v4] 참조 앱(md-to-hwpx)처럼 첫 bootstrap 문단에 secPr를 배치한다.
+ *
+ * `{type:'section'}` 블록은 그 자리부터 용지·단·머리말이 바뀐다는 뜻이다.
+ * 새 쪽에서 시작하면 구역 파일을 나누고, 이어지면(continuous) 단 정의만 바꾼다.
+ * @returns {Promise<string[]>} 구역 파일 순서대로의 XML
  */
 async function buildSection(ir, marginsHwp, paperKey, landscape = false, customBfMap = new Map(), customCharMap = new Map(), options = {}, customQuoteMap = new Map(), govParaMap = new Map()) {
     const context = options.renderContext;
@@ -1661,14 +1706,55 @@ async function buildSection(ir, marginsHwp, paperKey, landscape = false, customB
     const imageBlocks = collectImageBlocks(ir.blocks || []);
 
     const pageSetup = options.preserveSourcePageSetup ? ir.pageSetup : null;
-    const contentWidthHwp = getContentWidthHwp(marginsHwp, paperKey, landscape, pageSetup);
-    const parts = [];
-    const pageFurniture = buildPageFurniture({
-        header: String(ir.header || ''), footer: String(ir.footer || ''),
+    const furnitureOf = source => ({
+        header: String(source.header || '').trim(), footer: String(source.footer || '').trim(),
         // 사용자가 고르지 않았으면 원본 문서의 쪽 번호를 따른다.
-        pageNumber: PAGE_NUMBER_POSITIONS[options.pageNumber] ? options.pageNumber : ir.pageNumber,
-    }, contentWidthHwp, Object.assign({}, DEFAULT_MARGINS_HWP, marginsHwp || {}), context);
-    parts.push(buildSectionBootstrap(buildSecPr(marginsHwp, paperKey, landscape, pageSetup), contentWidthHwp, context, pageFurniture));
+        pageNumber: PAGE_NUMBER_POSITIONS[options.pageNumber] ? options.pageNumber : (PAGE_NUMBER_POSITIONS[source.pageNumber] ? source.pageNumber : 'none'),
+    });
+    const pageStartOf = source => Math.max(0, Math.min(9999, Math.floor(Number(source.pageStart) || 0)));
+    // contentWidthHwp는 글이 들어가는 폭이다. 다단이면 한 단의 폭이라 표와 그림이 단을 넘지 않는다.
+    let pageWidthHwp = getContentWidthHwp(marginsHwp, paperKey, landscape, pageSetup);
+    let sectionMargins = Object.assign({}, DEFAULT_MARGINS_HWP, marginsHwp || {});
+    let columns = normalizeColumns(ir.columns, pageWidthHwp);
+    let contentWidthHwp = columns?.width || pageWidthHwp;
+    let furniture = furnitureOf(ir);
+    const parts = [];
+    const sectionStarts = [0];
+    parts.push(buildSectionBootstrap(buildSecPr(marginsHwp, paperKey, landscape, pageSetup, pageStartOf(ir)), pageWidthHwp, context,
+        buildPageFurniture(furniture, pageWidthHwp, sectionMargins, context), columns));
+
+    // 다음 문단에 붙일 컨트롤과 쪽·단 나눔. 빈 문단을 새로 만들면 없던 줄이 생긴다.
+    let pendingCtrl = '';
+    const startSection = (block) => {
+        const setup = options.preserveSourcePageSetup ? block.pageSetup : null;
+        const isLandscape = setup?.orientation ? setup.orientation === 'landscape' : landscape;
+        const nextFurniture = furnitureOf(block);
+        if (!block.continuous) {
+            if (pendingCtrl) parts.push(buildBlankPara('0', context).replace(/<hp:p [^>]*>/, open => open + pendingCtrl));
+            const nextMargins = setup?.marginsHwp ? Object.assign({}, sectionMargins, setup.marginsHwp) : marginsHwp;
+            pageWidthHwp = getContentWidthHwp(nextMargins, paperKey, isLandscape, setup || pageSetup);
+            sectionMargins = Object.assign({}, DEFAULT_MARGINS_HWP, nextMargins || {});
+            columns = normalizeColumns(block.columns, pageWidthHwp);
+            pendingCtrl = `<hp:run charPrIDRef="0">${buildSecPr(nextMargins, paperKey, isLandscape, setup || pageSetup, pageStartOf(block))}${buildColPr(columns)}`;
+            sectionStarts.push(parts.length);
+        } else {
+            columns = normalizeColumns(block.columns, pageWidthHwp);
+            pendingCtrl = `${pendingCtrl.replace(/<\/hp:run>$/, '') || '<hp:run charPrIDRef="0">'}${buildColPr(columns)}`;
+        }
+        pendingCtrl += `${buildPageFurniture(nextFurniture, pageWidthHwp, sectionMargins, context, furniture)}</hp:run>`;
+        furniture = nextFurniture;
+        contentWidthHwp = columns?.width || pageWidthHwp;
+    };
+    /** parts[from]의 첫 문단에 밀린 컨트롤과 쪽·단 나눔을 붙인다. */
+    const attach = (from, breakBefore) => {
+        if (from >= parts.length || (!pendingCtrl && !breakBefore)) return;
+        parts[from] = parts[from].replace(/^<hp:p [^>]*>/, (open) => {
+            const marked = breakBefore === 'page' ? open.replace('pageBreak="0"', 'pageBreak="1"')
+                : breakBefore === 'column' ? open.replace('columnBreak="0"', 'columnBreak="1"') : open;
+            return marked + pendingCtrl;
+        });
+        pendingCtrl = '';
+    };
 
     // ── 상단 제목 블록 / 표지 / 문서 제목 ─────────────────────────────────
     //   basic/unit/annual 은 모두 한 표(buildCoverTable)로: 상단 띠 / 제목 흰칸 /
@@ -1763,6 +1849,8 @@ async function buildSection(ir, marginsHwp, paperKey, landscape = false, customB
             _lastYield = Date.now();
         }
         const bt = block.type;
+        if (bt === 'section') { startSection(block); continue; }
+        const partStart = parts.length;
 
         if (bt === 'heading') {
             const { charId, paraId } = headingIds(block.level);
@@ -1813,11 +1901,13 @@ async function buildSection(ir, marginsHwp, paperKey, landscape = false, customB
                 if (item.task) marker = item.checked ? '▣ ' : '□ ';
                 else if (ordered) marker = orderedMarker(item.marker != null ? item.marker : (++autoNum));
                 else marker = bullets[level];
+                const itemStart = parts.length;
                 if (item.runs && item.runs.length) {
                     parts.push(buildParaRuns([{ text: marker }, ...item.runs], listParaId, customCharMap, options));
                 } else if (item.text) {
                     parts.push(buildPara(marker + item.text, '0', listParaId, context));
                 }
+                if (item.breakBefore) attach(itemStart, item.breakBefore);
                 for (const codeBlock of (item.codeBlocks || [])) {
                     parts.push(buildCodeBlock(codeBlock, '  ', contentWidthHwp, context));
                 }
@@ -1845,12 +1935,14 @@ async function buildSection(ir, marginsHwp, paperKey, landscape = false, customB
         } else if (block.text) {
             parts.push(buildPara(block.text, '0', '0', context));
         }
+        attach(partStart, block.breakBefore);
     }
+    if (pendingCtrl) { parts.push(buildBlankPara('0', context)); attach(parts.length - 1); }
 
-    return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
+    return sectionStarts.map((start, i) => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
         `<hs:sec xmlns:hs="${NS_HS}" xmlns:hp="${NS_HP}" xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core">` +
-        parts.join('') +
-        `</hs:sec>`;
+        parts.slice(start, sectionStarts[i + 1]).join('') +
+        `</hs:sec>`);
 }
 
 
@@ -2077,16 +2169,17 @@ export async function buildHwpx(ir, fontName = '휴먼명조', fontSize = 12, ma
         return String(customCharMap.get(key));
     };
 
-    const section0Xml = await buildSection(ir, marginsHwp, paperSize, landscape, customBfMap, customCharMap, buildOptions, customQuoteMap, govParaMap);
+    const sectionXmls = await buildSection(ir, marginsHwp, paperSize, landscape, customBfMap, customCharMap, buildOptions, customQuoteMap, govParaMap);
+    buildOptions.sectionCount = sectionXmls.length;
     const headerXml   = buildHeaderXml(fontName, effectiveFontSize, customBfMap, imageBlocks, customCharMap, effectiveLineSpacing, buildOptions, customQuoteMap, govParaMap);
 
     // 이미지가 있을 때 manifest를 동적으로 생성하여 BinData 파일 선언
-    const manifestXml = imageBlocks.length
+    const manifestXml = imageBlocks.length || sectionXmls.length > 1
         ? `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <odf:manifest xmlns:odf="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" version="1.2">
   <odf:file-entry odf:full-path="/" odf:media-type="application/hwp+zip"/>
   <odf:file-entry odf:full-path="Contents/header.xml" odf:media-type="application/xml"/>
-  <odf:file-entry odf:full-path="Contents/section0.xml" odf:media-type="application/xml"/>
+${sectionXmls.map((_, i) => `  <odf:file-entry odf:full-path="Contents/section${i}.xml" odf:media-type="application/xml"/>`).join('\n')}
 ${imageBlocks.map(img => `  <odf:file-entry odf:full-path="BinData/${img.binName}" odf:media-type="${img.mimeType}"/>`).join('\n')}
 </odf:manifest>`
         : MANIFEST_XML;
@@ -2096,11 +2189,11 @@ ${imageBlocks.map(img => `  <odf:file-entry odf:full-path="BinData/${img.binName
     zip.file('version.xml',           VERSION_XML);
     zip.file('settings.xml',          SETTINGS_XML);
     zip.file('META-INF/container.xml', CONTAINER_XML);
-    zip.file('META-INF/container.rdf', CONTAINER_RDF);
+    zip.file('META-INF/container.rdf', sectionXmls.length > 1 ? containerRdf(sectionXmls.length) : CONTAINER_RDF);
     zip.file('META-INF/manifest.xml',  manifestXml);
     zip.file('Contents/header.xml',    headerXml);
-    zip.file('Contents/section0.xml',  section0Xml);
-    zip.file('Contents/content.hpf',   buildContentHpf(imageBlocks, ir));
+    sectionXmls.forEach((xml, i) => zip.file(`Contents/section${i}.xml`, xml));
+    zip.file('Contents/content.hpf',   buildContentHpf(imageBlocks, ir, sectionXmls.length));
     zip.file('Preview/PrvText.txt',    buildPreviewText(ir));
     zip.file('Preview/PrvImage.png',   MIN_PNG_B64, { base64: true });
 
@@ -2157,16 +2250,28 @@ export async function validateHwpx(input, expectedMarginsMm = null) {
         if (!files[req]) issues.push('필수 파일 누락: ' + req);
     }
 
+    const sectionNames = Object.keys(files).filter(name => /^Contents\/section\d+\.xml$/.test(name))
+        .sort((x, y) => Number(x.match(/\d+/)[0]) - Number(y.match(/\d+/)[0]));
     if (files['Contents/section0.xml']) {
         const xml = await files['Contents/section0.xml'].async('string');
         // 대형 문서(수 MB의 section0.xml)는 아래 정규식 스캔·DOMParser 파싱이 전부 동기라
         // 브라우저가 "응답 없음"을 띄울 수 있으므로, 그 앞에서 이벤트 루프에 한 번 양보한다.
         await new Promise(resolve => setTimeout(resolve, 0));
-        metrics.paragraphs = (xml.match(/<hp:p\b/g) || []).length;
-        metrics.tables = (xml.match(/<hp:tbl\b/g) || []).length;
-        metrics.rows = (xml.match(/<hp:tr>/g) || []).length;
-        metrics.cells = (xml.match(/<hp:tc\b/g) || []).length;
-        metrics.lineBreaks = (xml.match(/<hp:lineBreak\/>/g) || []).length;
+        // 뒤 구역은 용지와 단이 저마다 달라 여백은 비교하지 않고, 구조와 개수만 함께 본다.
+        const rest = await Promise.all(sectionNames.slice(1).map(name => files[name].async('string')));
+        const countAll = re => [xml, ...rest].reduce((sum, part) => sum + (part.match(re) || []).length, 0);
+        metrics.sections = 1 + rest.length;
+        rest.forEach((part, i) => {
+            const name = sectionNames[i + 1].slice('Contents/'.length);
+            if (!/^[^]{0,1200}?<hs:sec\b[^>]*><hp:p [^>]*><hp:run [^>]*><hp:secPr\b/.test(part)) issues.push(`${name}: 첫 문단에 구역 설정 없음`);
+            const parsed = checkXmlWellFormed(part);
+            if (parsed && !parsed.wellFormed) issues.push(`${name} XML 파싱 오류`);
+        });
+        metrics.paragraphs = countAll(/<hp:p\b/g);
+        metrics.tables = countAll(/<hp:tbl\b/g);
+        metrics.rows = countAll(/<hp:tr>/g);
+        metrics.cells = countAll(/<hp:tc\b/g);
+        metrics.lineBreaks = countAll(/<hp:lineBreak\/>/g);
         if (!xml.includes('hancom.co.kr/hwpml/2011/section'))   issues.push('section0.xml: section 네임스페이스 없음');
         if (!xml.includes('hancom.co.kr/hwpml/2011/paragraph')) issues.push('section0.xml: paragraph 네임스페이스 없음');
         // DOMParser의 전체 문서 파싱이 대형 XML에서 가장 무거운 단일 동기 작업이므로 직전에 한 번 더 양보한다.
@@ -2231,7 +2336,14 @@ export async function validateHwpx(input, expectedMarginsMm = null) {
             });
             const pageDirection = (pagePrMatch[1].match(/\blandscape="([^"]+)"/) || [])[1] || 'WIDELY';
             const effectivePageWidth = pageDirection === 'NARROWLY' ? pageAttrs.height : pageAttrs.width;
-            const expectedContentWidth = effectivePageWidth - marginAttrs.left - marginAttrs.right;
+            const bodyWidth = effectivePageWidth - marginAttrs.left - marginAttrs.right;
+            const colTag = /<hp:colPr\b[^>]*>(?:<hp:colSz\b[^>]*>)*/.exec(xml.slice(Math.max(0, secPrIdx)))?.[0] || '';
+            const colAttr = name => Number((new RegExp(`\\b${name}="(\\d+)"`).exec(colTag) || [])[1] || 0);
+            const colSizes = [...colTag.matchAll(/<hp:colSz width="(\d+)"/g)].map(m => Number(m[1]));
+            // 너비가 다른 단은 비율만 적혀 있어 반올림 오차 없이 되돌릴 수 없다. 그때는 적힌 값을 받아들인다.
+            const expectedContentWidth = colAttr('colCount') < 2 ? bodyWidth
+                : colSizes.length ? null
+                    : Math.floor((bodyWidth - colAttr('sameGap') * (colAttr('colCount') - 1)) / colAttr('colCount'));
             // secPrIdx부터만 잘라서 찾는다 — 대형 문서에서 문서 처음부터 통째로 훑지 않게 함.
             const lineSegMatch = secPrIdx === -1 ? null
                 : xml.slice(secPrIdx).match(/^<hp:secPr\b[\s\S]*?<hp:lineseg\b([^>]+?)\/>/);
@@ -2243,7 +2355,7 @@ export async function validateHwpx(input, expectedMarginsMm = null) {
                     lineAttrs[key] = Number(value);
                     return '';
                 });
-                if (lineAttrs.horzsize !== expectedContentWidth) {
+                if (expectedContentWidth !== null && lineAttrs.horzsize !== expectedContentWidth) {
                     issues.push(`section0.xml: 본문 폭 불일치 (${lineAttrs.horzsize} ≠ ${expectedContentWidth})`);
                 }
             }
@@ -2252,7 +2364,7 @@ export async function validateHwpx(input, expectedMarginsMm = null) {
 
     if (files['Contents/header.xml'] && files['Contents/section0.xml']) {
         const header  = await files['Contents/header.xml'].async('string');
-        const section = await files['Contents/section0.xml'].async('string');
+        const section = (await Promise.all(sectionNames.map(name => files[name].async('string')))).join('');
         // IDRef 교차 검증(matchAll 여러 번)도 대형 문서에서는 무거우므로 한 번 더 양보한다.
         await new Promise(resolve => setTimeout(resolve, 0));
         const defChar  = new Set([...header.matchAll(/charPr\s+id="(\d+)"/g)].map(m => m[1]));

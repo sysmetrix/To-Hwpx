@@ -663,6 +663,15 @@ DrawOPS는 pdf.js가 내보내지 않으므로 숫자로 적을 수밖에 없다
 - 고충실도 하네스는 표·행·셀 exact, 문단 97% 이상, 줄바꿈 입력 이상, 페이지 크기·방향·여백 exact, 잘못된 리터럴 부재를 검사한다.
 - 릴리스 후보는 `qa/hwp-export-pdf.ps1`로 한컴 PDF를 만들고 `qa/render-pdf-contact-sheets.py`로 모든 페이지를 렌더한다. 이미지/색/병합/머리글/각주(주석 포함), 빈 페이지·잘림·누락은 contact sheet와 한컴에서 수동 확인한다.
 
+### 구역·다단·쪽 나눔 (v4.22.9)
+
+- 중간 구역의 설정은 그 구역 **마지막 문단**의 `w:pPr/w:sectPr`에, 마지막 구역의 설정은 본문 끝에 있다. `w:type`은 그 구역이 **어떻게 시작하는지**를 뜻한다. 앞 문단에서 읽은 값을 다음 구역에 쓰면 한 칸씩 밀린다.
+- IR은 `{type:'section', pageSetup, columns, header, footer, pageNumber, pageStart, continuous}` 블록으로 경계를 나타낸다. 첫 구역 값은 최상위에 둔다. 달라진 것이 없는 이어지는 구역은 블록을 만들지 않는다(목록이 끊긴다).
+- 참조가 없는 구역은 앞 구역의 머리글을 이어 쓴다. IR에는 이어진 결과를 적고, Renderer가 달라진 것만 기록한다.
+- `w:br type="page|column"`이 문단 맨 앞이나 맨 뒤에 있으면 `breakBefore`가 된다. 예전에는 빈 줄 하나로 바뀌었다. 글 사이에 낀 것은 지금도 줄바꿈이다.
+- 첫 쪽·짝수 쪽 전용 머리글은 옮기지 않는다.
+- 검증: `npm run test:section`. 한글에서 보이는 것까지는 `node qa/section-gate.mjs --hancom`.
+
 ## PPTX
 
 관련 코드: `parsePptx()`, `parsePptxSlideItems()`, `collectPptxSpTreeItems()`, `extractPptxTable()`, `extractPptxImage()`, `extractPptxNotesText()` in `js/parsers.js`

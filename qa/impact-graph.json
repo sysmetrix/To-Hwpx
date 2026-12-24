@@ -314,6 +314,7 @@
       ],
       "tests": [
         "npm run test:docx",
+        "npm run test:section",
         "npm run test:golden",
         "npm run test:roundtrip"
       ]

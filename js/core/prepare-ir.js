@@ -14,7 +14,7 @@ import { resolveMarkdownAssets, sniffRasterImage, imageSizeHwp } from '../parser
 
 export const LIMITS = Object.freeze({ textBytes: 20 * 1024 * 1024, fileBytes: 100 * 1024 * 1024, blocks: 50000 });
 
-const BLOCK_TYPES = ['heading', 'para', 'list', 'table', 'code', 'quote', 'image', 'image-source', 'hr', 'blank'];
+const BLOCK_TYPES = ['heading', 'para', 'list', 'table', 'code', 'quote', 'image', 'image-source', 'hr', 'blank', 'section'];
 const GENERIC_TITLES = new Set(['제목 없음', '텍스트 문서', '스프레드시트', 'JSON 문서']);
 
 /** @returns {string[]} 사람이 고칠 수 있게 위치를 적은 오류 목록. 비어 있으면 정상. */

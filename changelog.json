@@ -1,6 +1,19 @@
 {
-  "current": "4.22.8",
+  "current": "4.22.9",
   "versions": [
+    {
+      "version": "4.22.9",
+      "date": "2026-12-24",
+      "user": [
+        "워드 문서의 구역을 그대로 옮깁니다. 세로·가로가 섞인 용지, 구역마다 다른 머리글·바닥글·쪽 번호, 두 단 이상으로 나눈 글이 한글에서도 유지됩니다.",
+        "워드의 쪽 나눔이 빈 줄로 바뀌던 문제를 고쳤습니다."
+      ],
+      "dev": [
+        "IR에 section 블록과 breakBefore·columns·pageStart 추가. hwpx.js가 구역 파일을 나누고 이어지는 구역은 colPr만 바꿈.",
+        "hwpxToIr가 구역·단·쪽 나눔을 되읽음. validateHwpx가 모든 구역의 참조와 개수를 검사.",
+        "npm run test:section 추가 및 test:release 편입. --hancom으로 한글 PDF까지 확인."
+      ]
+    },
     {
       "version": "4.22.8",
       "date": "2026-12-24",

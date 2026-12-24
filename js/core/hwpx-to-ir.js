@@ -489,12 +489,19 @@ export async function hwpxToIr(input, options = {}) {
         || previewText.trim().split(/\r?\n/)[0];
 
     const paragraphs = sectionDocs.flatMap(doc => childElements(descendants(doc, 'sec')[0] || doc.documentElement, 'p'));
+    const layout = readSectionLayout(sectionDocs, paragraphs);
     const blocks = [];
     const stats = { paragraphs: 0, tables: 0, images: 0, links: 0, lineBreaks: 0 };
 
+    const pendingBreaks = [];
     let textBoxes = 0, objects = 0;
     for (const p of paragraphs) {
         stats.paragraphs++;
+        if (layout.has(p)) blocks.push(layout.get(p));
+        const blockStart = blocks.length;
+        const breakBefore = p.getAttribute('pageBreak') === '1' ? 'page' : p.getAttribute('columnBreak') === '1' ? 'column' : null;
+        // 이 문단에서 나온 첫 블록이 정해진 뒤에 붙인다.
+        if (breakBefore) pendingBreaks.push([blockStart, breakBefore]);
         const paraId = Number(p.getAttribute('paraPrIDRef') ?? 0);
         const role = roles[paraId] || { kind: 'para' };
 
@@ -566,6 +573,8 @@ export async function hwpxToIr(input, options = {}) {
         if (hasObjects) pushObjects();
     }
 
+    for (const [index, kind] of pendingBreaks) if (blocks[index]) blocks[index].breakBefore = kind;
+
     // 렌더러는 문서 제목을 가운데 굵은 문단으로 찍는다. 되읽을 때는 제목으로 돌려놓는다.
     const first = blocks.find(block => block.type !== 'blank');
     if (own && first?.type === 'para' && first.align === 'center' && first.text.trim() === title && first.runs.every(run => run.bold)) {
@@ -576,13 +585,13 @@ export async function hwpxToIr(input, options = {}) {
     // 머리말·꼬리말은 구역 문단 안의 컨트롤이다. 첫 번째 것만 문서 전체 값으로 쓴다.
     const furniture = {};
     for (const area of ['header', 'footer']) {
-        const el = sectionDocs.flatMap(doc => descendants(doc, area))[0];
+        const el = descendants(sectionDocs[0], area)[0] || (layout.size ? null : sectionDocs.flatMap(doc => descendants(doc, area))[0]);
         const text = el ? readNoteText(el) : '';
         if (text) furniture[area] = text;
     }
 
     return {
-        ir: { title, doc_type: 'plain', ...furniture, blocks },
+        ir: { title, doc_type: 'plain', ...furniture, ...layout.first, blocks },
         stats,
         notices: [
             [stats.nestedTables, 'NESTED_TABLE_FLATTENED', '표 안의 표는 글자로 풀어 읽었습니다.'],
@@ -594,6 +603,67 @@ export async function hwpxToIr(input, options = {}) {
     };
 }
 
+/** 단 정의 → IR columns. 한 단이면 null. */
+function readColumns(root, bodyWidth) {
+    const el = descendants(root, 'colPr')[0];
+    const count = Number(el?.getAttribute('colCount')) || 1;
+    if (count < 2) return null;
+    const sizes = childElements(el, 'colSz').map(size => ({
+        width: Math.round(Number(size.getAttribute('width')) * bodyWidth / 32768),
+        gap: Math.round(Number(size.getAttribute('gap')) * bodyWidth / 32768),
+    }));
+    return {
+        count, gapHwp: Number(el.getAttribute('sameGap')) || 0,
+        ...(sizes.length === count ? { sizes } : {}),
+        ...(childElements(el, 'colLine').length ? { line: true } : {}),
+        ...(el.getAttribute('type') === 'BALANCED_NEWSPAPER' ? { balanced: true } : {}),
+    };
+}
+
+/**
+ * 둘째 구역부터의 용지·단·머리말과 구역 안의 단 변경을 `section` 블록으로 만든다.
+ * 구역이 하나이고 한 단이면 비어 있어, 보통 문서의 IR은 달라지지 않는다.
+ * @returns {Map<object, object> & {first?:object}} 문단 → 그 앞에 넣을 블록
+ */
+function readSectionLayout(sectionDocs, paragraphs) {
+    const layout = new Map();
+    const topLevel = new Set(paragraphs);
+    const state = { header: '', footer: '', pageNumber: '' };   // 한글은 뒤 구역에서 바꾸기 전까지 이어 쓴다
+    let bodyWidth = 0;
+    const POSITIONS = { BOTTOM_CENTER: 'center', BOTTOM_RIGHT: 'right' };
+    for (const [index, doc] of sectionDocs.entries()) {
+        for (const p of childElements(descendants(doc, 'sec')[0] || doc.documentElement, 'p')) {
+            if (!topLevel.has(p)) continue;
+            const ctrls = childElements(p, 'run').flatMap(run => childElements(run, 'ctrl'));
+            const secPr = childElements(p, 'run').flatMap(run => childElements(run, 'secPr'))[0];
+            const direct = name => ctrls.flatMap(ctrl => childElements(ctrl, name))[0];
+            for (const name of ['header', 'footer']) if (direct(name)) state[name] = readNoteText(direct(name));
+            if (direct('pageNum')) state.pageNumber = POSITIONS[direct('pageNum').getAttribute('pos')] || '';
+            const furniture = Object.fromEntries(Object.entries(state).filter(([, value]) => value));
+
+            let pageSetup;
+            if (secPr) {
+                const page = descendants(secPr, 'pagePr')[0];
+                const margin = page && childElements(page, 'margin')[0];
+                if (page && margin) {
+                    const marginsHwp = Object.fromEntries(['left', 'right', 'top', 'bottom', 'header', 'footer'].map(side => [side, Number(margin.getAttribute(side)) || 0]));
+                    const landscape = page.getAttribute('landscape') === 'NARROWLY';
+                    pageSetup = { widthHwp: Number(page.getAttribute('width')), heightHwp: Number(page.getAttribute('height')), orientation: landscape ? 'landscape' : 'portrait', marginsHwp };
+                    bodyWidth = (landscape ? pageSetup.heightHwp : pageSetup.widthHwp) - marginsHwp.left - marginsHwp.right;
+                }
+            }
+            const colPr = ctrls.find(ctrl => childElements(ctrl, 'colPr').length);
+            const columns = colPr ? readColumns(colPr, bodyWidth) : null;
+            const pageStart = secPr ? Number(descendants(secPr, 'startNum')[0]?.getAttribute('page')) || 0 : 0;
+            const extra = { ...(columns ? { columns } : {}), ...(pageStart ? { pageStart } : {}) };
+            if (secPr && index === 0) layout.first = { ...extra, ...(sectionDocs.length > 1 ? { pageSetup, ...(state.pageNumber ? { pageNumber: state.pageNumber } : {}) } : {}) };
+            else if (secPr) layout.set(p, { type: 'section', pageSetup, ...furniture, ...extra });
+            else if (colPr) layout.set(p, { type: 'section', continuous: true, ...furniture, ...extra });
+        }
+    }
+    return layout;
+}
+
 /**
  * 연속한 list-item / code-line을 원래 블록 모양(list, code)으로 다시 묶는다.
  * 왕복 비교에서 "구조"를 보려면 이 단계가 필요하다.
@@ -603,7 +673,7 @@ export function coalesceBlocks(blocks) {
     for (const b of blocks) {
         const last = out[out.length - 1];
         if (b.type === 'list-item') {
-            const item = { text: b.text, level: b.level, runs: b.runs };
+            const item = { text: b.text, level: b.level, runs: b.runs, ...(b.breakBefore ? { breakBefore: b.breakBefore } : {}) };
             if (b.task) { item.task = true; item.checked = !!b.checked; }
             if (b.marker != null) item.marker = b.marker;
             item.ordered = !!b.ordered;

@@ -31,6 +31,9 @@ node scripts/tohwpx.mjs 문서.json --json-ir -o 문서.hwpx
 | `code` | `text`, `lang`(선택) |
 | `image` | `data`(base64 PNG·JPG·GIF·BMP), `alt`. `binName`·`mimeType`·`widthHwp`·`heightHwp`는 생략하면 채운다 |
 | `hr`, `blank` | 구분선, 빈 줄 |
+| `section` | 이 자리부터 새 구역. `columns`, `header`, `footer`, `pageNumber`(`center`·`right`), `pageStart`(시작 쪽 번호). 새 쪽에서 시작하고, `continuous: true`면 같은 쪽에서 단만 바꾼다. 앞 구역 값을 이어받지 않으므로 계속 쓸 머리말은 다시 적는다 |
+
+어느 블록이든 `breakBefore: "page"`(쪽 나눔) 또는 `"column"`(단 나눔)을 붙일 수 있다. 첫 구역의 `columns`·`header`·`footer`·`pageNumber`·`pageStart`는 최상위에 적는다. `columns`는 `{count, gapHwp, line, sizes: [{width, gap}], balanced}`이고 길이 단위는 1/7200인치다(1mm ≈ 283).
 
 합친 칸에 가려지는 자리는 행에서 뺀다. 칸 안에 문단·목록·표를 넣으려면 `blocks`를 쓴다.
 

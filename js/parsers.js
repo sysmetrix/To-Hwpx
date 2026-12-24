@@ -1361,11 +1361,51 @@ function docxTwipToHwp(raw, fallback = null) {
     return Number.isFinite(number) ? Math.round(number * 5) : fallback;
 }
 
-/** 최종 w:sectPr의 페이지 크기·방향·여백을 공통 IR pageSetup으로 변환한다. */
-function extractDocxPageSetup(body) {
-    if (!body) return null;
-    const sectionProperties = Array.from(body.getElementsByTagNameNS(DOCX_NS, 'sectPr'));
-    const sectPr = sectionProperties.at(-1);
+/** 구역의 단 설정(w:cols). 한 단이면 null. */
+function extractDocxColumns(sectPr) {
+    const cols = docxDirectChildren(sectPr, 'cols')[0];
+    if (!cols) return null;
+    const equal = !/^(0|false|off)$/i.test(docxAttr(cols, 'equalWidth', '1'));
+    const sizes = equal ? [] : docxDirectChildren(cols, 'col')
+        .map(col => ({ width: docxTwipToHwp(docxAttr(col, 'w', '')) || 0, gap: docxTwipToHwp(docxAttr(col, 'space', '0')) || 0 }));
+    const count = sizes.length || Number(docxAttr(cols, 'num', '1')) || 1;
+    if (count < 2) return null;
+    return {
+        count,
+        gapHwp: docxTwipToHwp(docxAttr(cols, 'space', '720'), 3600),
+        ...(sizes.length ? { sizes } : {}),
+        ...(/^(1|true|on)$/i.test(docxAttr(cols, 'sep', '0')) ? { line: true } : {}),
+    };
+}
+
+/**
+ * 문단 맨 앞·맨 뒤의 쪽 나눔과 단 나눔을 떼어 낸다. 글 사이에 낀 것은 줄바꿈으로 남는다.
+ * 떼지 않으면 쪽 나눔이 빈 줄 하나로 바뀐다.
+ * @returns {{before:string|null, after:string|null, removed:number}}
+ */
+function takeDocxBreaks(pNode) {
+    const kindOf = br => ({ page: 'page', column: 'column' })[docxAttr(br, 'type', '')] || null;
+    const breaks = Array.from(pNode.getElementsByTagNameNS(DOCX_NS, 'br')).filter(kindOf);
+    const pPr = docxDirectChildren(pNode, 'pPr')[0];
+    const always = pPr && docxDirectChildren(pPr, 'pageBreakBefore')[0];
+    const found = { before: always && !/^(0|false|off)$/i.test(docxAttr(always, 'val', '1')) ? 'page' : null, after: null, removed: 0 };
+    if (!breaks.length) return found;
+    const content = Array.from(pNode.getElementsByTagNameNS(DOCX_NS, '*'))
+        .filter(el => ['t', 'tab', 'drawing', 'pict', 'object', 'cr', 'br', 'footnoteReference', 'endnoteReference'].includes(el.localName)
+            && !(el.localName === 't' && !el.textContent.trim()) && nearestDocxRunParent(el));
+    const take = (br, side) => { found[side] = kindOf(br); found.removed++; br.remove(); };
+    while (content.length && breaks.includes(content[0])) take(content.shift(), content.length ? 'before' : 'after');
+    while (content.length && breaks.includes(content.at(-1))) take(content.pop(), 'after');
+    return found;
+}
+
+/** w:pPr 안의 탭 정의(w:tabs/w:tab)는 글자가 아니다. */
+function nearestDocxRunParent(el) {
+    return el.parentNode?.localName !== 'tabs';
+}
+
+/** 구역 하나(w:sectPr)의 페이지 크기·방향·여백을 공통 IR pageSetup으로 변환한다. */
+function extractDocxPageSetup(sectPr) {
     if (!sectPr) return null;
     const pgSz = sectPr.getElementsByTagNameNS(DOCX_NS, 'pgSz')[0];
     const pgMar = sectPr.getElementsByTagNameNS(DOCX_NS, 'pgMar')[0];
@@ -1520,6 +1560,7 @@ function groupDocxListItems(blocks) {
                 level: lvl,
                 ordered: b.ordered || false,
                 marker: b.marker ?? null,
+                ...(b.breakBefore ? { breakBefore: b.breakBefore } : {}),
                 task: false, checked: false, codeBlocks: [],
             });
         }
@@ -1916,14 +1957,15 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
         } catch (_) {}
     }
 
-    // 머리글/바닥글: 첫 구역이 참조하는 기본(default) 것을 쓴다. 관계 파일 순서로 고르면
-    // 첫 쪽 전용이나 짝수 쪽용이 뽑힐 수 있다.
-    const furniture = async (kind) => {
-        const refs = Array.from(xmlDoc.getElementsByTagNameNS(DOCX_NS, `${kind}Reference`));
+    // 머리글/바닥글: 구역이 참조하는 기본(default) 것을 쓴다. 관계 파일 순서로 고르면
+    // 첫 쪽 전용이나 짝수 쪽용이 뽑힐 수 있다. 참조가 없는 구역은 앞 구역 것을 이어 쓴다(null).
+    const furniture = async (sectPr, kind, isFirst) => {
+        const refs = sectPr ? docxDirectChildren(sectPr, `${kind}Reference`) : [];
+        if (!refs.length && !isFirst) return null;
         const ref = refs.find(el => docxAttr(el, 'type', 'default') === 'default') || refs[0];
         const relId = ref ? (ref.getAttributeNS(DOCX_NS_R, 'id') || ref.getAttribute('r:id') || '') : '';
         const target = relsMap[relId]?.target
-            || Object.values(relsMap).find(rel => rel.type.endsWith(`/${kind}`))?.target;
+            || (isFirst && !hasFurnitureRefs && Object.values(relsMap).find(rel => rel.type.endsWith(`/${kind}`))?.target);
         const f = target && zip.file('word/' + target);
         if (!f) return null;
         try {
@@ -1934,16 +1976,60 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
             return { text: hasPage && !/[^\s\d/|·•\-–—]/.test(text) ? '' : text, hasPage, right: !!doc.querySelector && /<w:jc[^>]*w:val="(?:right|end)"/.test(new XMLSerializer().serializeToString(doc)) };
         } catch (_) { return null; }
     };
-    const header = await furniture('header');
-    const footer = await furniture('footer');
-    if (header?.text) ir.header = header.text;
-    if (footer?.text) ir.footer = footer.text;
-    if (header?.hasPage || footer?.hasPage) ir.pageNumber = (footer?.hasPage ? footer : header).right ? 'right' : 'center';
 
     // w:body 직계 자식 순회 (단락: w:p, 표: w:tbl)
     const body = xmlDoc.getElementsByTagNameNS(DOCX_NS, 'body')[0];
     if (!body) return ir;
-    ir.pageSetup = extractDocxPageSetup(body);
+    const hasFurnitureRefs = ['header', 'footer'].some(kind => xmlDoc.getElementsByTagNameNS(DOCX_NS, `${kind}Reference`).length);
+
+    // 구역: 중간 구역의 설정은 그 구역 마지막 문단에, 마지막 구역의 설정은 본문 끝에 있다.
+    const sectPrs = [...docxUnwrappedChildren(body, 'p').map(docxSectPrOf).filter(Boolean), docxDirectChildren(body, 'sectPr').at(-1) || null];
+    const sections = [];
+    let area = { header: null, footer: null };
+    for (const [i, sectPr] of sectPrs.entries()) {
+        area = {
+            header: await furniture(sectPr, 'header', i === 0) || area.header,
+            footer: await furniture(sectPr, 'footer', i === 0) || area.footer,
+        };
+        const { header, footer } = area;
+        const pgNum = sectPr && docxDirectChildren(sectPr, 'pgNumType')[0];
+        const columns = sectPr && extractDocxColumns(sectPr);
+        const pageStart = pgNum ? Number(docxAttr(pgNum, 'start', '')) || 0 : 0;
+        const typeEl = sectPr && docxDirectChildren(sectPr, 'type')[0];
+        sections.push({
+            startsNewPage: !typeEl || docxAttr(typeEl, 'val', 'nextPage') !== 'continuous',
+            props: {
+                pageSetup: extractDocxPageSetup(sectPr),
+                ...(header?.text ? { header: header.text } : {}),
+                ...(footer?.text ? { footer: footer.text } : {}),
+                ...(header?.hasPage || footer?.hasPage ? { pageNumber: (footer?.hasPage ? footer : header).right ? 'right' : 'center' } : {}),
+                ...(columns ? { columns } : {}),
+                ...(pageStart ? { pageStart } : {}),
+            },
+        });
+    }
+    // Word는 다음 구역이 같은 쪽에 이어지면 단의 길이를 고르게 맞춘다.
+    sections.forEach(({ props }, i) => {
+        if (props.columns && sections[i + 1] && !sections[i + 1].startsNewPage) props.columns.balanced = true;
+    });
+    Object.assign(ir, sections[0].props);
+    let sectionIndex = 0;
+    const nextSection = () => {
+        const before = sections[sectionIndex].props;
+        const { props, startsNewPage } = sections[++sectionIndex];
+        // 용지가 달라지면 Word도 새 쪽에서 시작한다.
+        const continuous = !startsNewPage && JSON.stringify(props.pageSetup) === JSON.stringify(before.pageSetup);
+        if (continuous && JSON.stringify(props) === JSON.stringify(before)) return;
+        ir.blocks.push({ type: 'section', ...props, ...(continuous ? { continuous } : {}) });
+        if (!continuous) pendingBreak = null;
+    };
+    let pendingBreak = null;
+    let removedBreaks = 0;
+    const pushBlocks = (blocks) => {
+        const list = blocks.filter(Boolean);
+        if (list.length && pendingBreak) { list[0].breakBefore = pendingBreak; pendingBreak = null; }
+        ir.blocks.push(...list);
+    };
 
     const imageCounter = { value: 1 };
     const docxContext = {
@@ -1963,14 +2049,21 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
         const localName = node.localName || '';
 
         if (localName === 'p') {
-            ir.blocks.push(...await extractDocxParagraphImages(node, docxContext));
+            const breaks = takeDocxBreaks(node);
+            removedBreaks += breaks.removed;
+            pendingBreak = breaks.before || pendingBreak;
+            pushBlocks(await extractDocxParagraphImages(node, docxContext));
             const block = extractDocxParagraph(node, stylesMap, footnotesMap, relsMap, numberingInfo, commentsMap, styleColorMap, styleFormatMap);
-            if (block) ir.blocks.push(wrapDocxCalloutBlock(block, node));
+            if (block) pushBlocks([wrapDocxCalloutBlock(block, node)]);
+            pendingBreak = breaks.after || pendingBreak;
+            if (docxSectPrOf(node)) nextSection();
         } else if (localName === 'tbl') {
-            const block = await extractDocxTable(node, docxContext);
-            if (block) ir.blocks.push(block);
+            pushBlocks([await extractDocxTable(node, docxContext)]);
         }
     }
+
+    // 쪽·단 나눔으로 옮긴 것은 줄바꿈이 아니다. 입력과 출력의 줄바꿈 수를 같은 기준으로 센다.
+    if (removedBreaks) ir.audit.metrics.lineBreaks -= removedBreaks;
 
     addNotice(ir, 'IMAGE_NOT_EMBEDDED', IMAGE_LOST_MESSAGE, imageCounter.lost || 0);
 
@@ -1992,6 +2085,12 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
     stripInvisibleWhiteRuns(ir.blocks);
 
     return ir;
+}
+
+/** 문단에 붙은 구역 설정(w:pPr/w:sectPr). 이 문단이 그 구역의 끝이다. */
+function docxSectPrOf(pNode) {
+    const pPr = docxDirectChildren(pNode, 'pPr')[0];
+    return (pPr && docxDirectChildren(pPr, 'sectPr')[0]) || null;
 }
 
 /** 문단마다 글자를 이어 붙인다. run 사이에 공백을 넣으면 한 낱말이 쪼개진다. */
