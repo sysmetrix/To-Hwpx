@@ -210,6 +210,11 @@ function childCount(xml, container, child) {
         else if (!zip.file(href)) badImages.push(`${ref}:${href} 파일 없음`);
         else if (!packageManifest.includes(`full-path="${href}"`)) badImages.push(`${ref}:${href} manifest 없음`);
     }
+    // 차트는 id가 아니라 경로로 가리킨다: hp:chart → content.hpf item → Chart/ 파일
+    const chartRefs = [...section.matchAll(/<hp:chart\b[^>]*\bchartIDRef="([^"]+)"/g)].map(m => m[1]);
+    for (const ref of chartRefs) {
+        if (![...imageItems.values()].includes(ref) || !zip.file(ref) || !packageManifest.includes(`full-path="${ref}"`)) badImages.push(`차트 ${ref}: 파일이나 등록 없음`);
+    }
     const c7 = badImages.length === 0;
 
     // ⑧ 하이퍼링크 필드 무결성: begin/end 쌍과 안전한 Path 프로토콜 확인

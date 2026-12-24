@@ -191,6 +191,7 @@ async function main() {
     check(has(ir, '[차트] 연도별 실적') && JSON.stringify(charts[0]?.header) === '["항목","달성률","금액"]'
       && JSON.stringify(charts[0].rows) === '[["2025 / 상","42.8%","1234567"],["2025 / 하","","4.4"],["2026 / 상","100.0%","-3"]]', 'DOCX 차트를 표시 형식대로 값 표로', JSON.stringify(charts[0]));
     check(JSON.stringify([charts[1]?.header, charts[1]?.rows]) === '[["X 값","측정"],[["2025-12-09","1,234.50"]]]', 'DOCX 분산형 차트의 날짜와 쉼표', JSON.stringify(charts[1]));
+    check(ir.blocks.filter(b => b.type === 'chart').map(b => `${b.widthHwp}x${b.heightHwp}`).join() === '2835x2835,2835x2835' && ir.blocks[0].type === 'chart', 'DOCX 차트를 원본 크기의 한글 차트로', JSON.stringify(ir.blocks.map(b => b.type)));
     const chartList = ir.blocks.find(b => b.type === 'list');
     check(JSON.stringify(chartList?.items.map(item => [item.text, item.level])) === '[["대표",0],["첫 부서",1],["둘째 부서",1]]', 'DOCX 스마트아트를 상하 관계대로', JSON.stringify(chartList));
     const objectNotice = code => ir.notices?.find(n => n.code === code)?.count;

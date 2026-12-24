@@ -88,6 +88,12 @@ const count = (text, pattern) => (text.match(pattern) || []).length;
         const again = await convert('다시.hwpx', table.bytes);
         assert(count(again.section, /<hp:tbl /g) === 3 && count(again.section, /<hp:pic /g) === 2, 'HWPX를 넣어도 표·그림 보존');
 
+        // 한글 차트: 오피스 차트로 만든 문서를 다시 넣어도 차트가 남고, 값 표를 두 번 만들지 않는다.
+        const slides = await convert('차트.pptx', fs.readFileSync(path.join(ROOT, 'tests/fixtures/office.pptx')));
+        const charted = await convert('차트.hwpx', slides.bytes);
+        assert([slides, charted].every(result => count(result.section, /<hp:chart /g) === 1 && count(result.section, /<hp:tbl /g) === 1 && result.files.includes('Chart/chart1.xml')), '차트를 한글 차트로 만들고 다시 넣어도 보존');
+        assert(!charted.ir.notices?.some(notice => notice.code === 'OBJECT_SKIPPED'), '옮긴 차트를 빠졌다고 알리지 않음', JSON.stringify(charted.ir.notices));
+
         // 목차: 탭 자리와 점선은 문단의 탭 설정에 있고, 글자처럼 놓은 표는 여백과 앞 빈칸만큼 밀려 있다.
         const zip = await JSZip.loadAsync(numbering.bytes);
         const cell = col => `<hp:tc name="" header="0" hasMargin="0" protect="0" editable="0" dirty="0" borderFillIDRef="1"><hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="CENTER" linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0"><hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>칸${col}</hp:t></hp:run></hp:p></hp:subList><hp:cellAddr colAddr="${col}" rowAddr="0"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="8000" height="1000"/><hp:cellMargin left="0" right="0" top="0" bottom="0"/></hp:tc>`;

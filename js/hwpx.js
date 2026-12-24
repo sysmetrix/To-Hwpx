@@ -192,7 +192,7 @@ function buildPreviewText(ir, limit = 1000) {
  * 그림(hc:img@binaryItemIDRef)이 참조하는 id = 여기 opf:item@id (binName에서 확장자 제외).
  * (한컴 호환 라이브러리 hwpxlib SimplePicture.hwpx 기준)
  */
-function buildContentHpf(imageBlocks = [], { title = '', summary = '', keywords = '' } = {}, sectionCount = 1) {
+function buildContentHpf(imageBlocks = [], { title = '', summary = '', keywords = '' } = {}, sectionCount = 1, chartCount = 0) {
     const sections = Array.from({ length: sectionCount }, (_, i) => `section${i}`);
     // 한글의 [문서 정보]에 보이는 값이다(한글 2024에서 Comments·Keywords로 읽히는 것을 확인). 본문에는 넣지 않는다.
     const info = [['description', summary], ['keyword', keywords]].filter(([, value]) => value)
@@ -202,7 +202,7 @@ function buildContentHpf(imageBlocks = [], { title = '', summary = '', keywords 
         const ext = String(img.binName).split('.').pop().toLowerCase();
         const mt  = 'image/' + (ext === 'jpeg' ? 'jpg' : ext);
         return `    <opf:item id="${id}" href="BinData/${img.binName}" media-type="${mt}" isEmbeded="1"/>`;
-    }).join('\n');
+    }).concat(Array.from({ length: chartCount }, (_, i) => `    <opf:item id="chart${i + 1}" href="Chart/chart${i + 1}.xml" media-type="application/xml"/>`)).join('\n');
     return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <opf:package xmlns:opf="http://www.idpf.org/2007/opf/" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core" xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head" xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hpf="http://www.hancom.co.kr/schema/2011/hpf" version="" unique-identifier="" id="">
   <opf:metadata><opf:title>${xmlEsc(title)}</opf:title><opf:language>ko</opf:language>${info}</opf:metadata>
@@ -315,18 +315,37 @@ function buildImageRun(imgBlock, imgIndex, contentWidthHwp = 48000, options = {}
         `</hp:p>`;
 }
 
-/** 본문·인용구·표 셀에 포함된 최종 image IR을 문서 순서대로 수집한다. */
-function collectImageBlocks(blocks, out = []) {
+/**
+ * chart IR 블록 → 한글 차트 개체. 차트 XML은 Chart/chartN.xml에 두고 경로로 가리킨다.
+ * 한글이 저장하는 모양대로 hp:switch로 감싼다. 차트를 모르는 옛 한글은 이 부분을 건너뛴다.
+ */
+function buildChartPara(block, contentWidthHwp, options) {
+    const number = (options.renderContext.charts || []).indexOf(block) + 1;
+    if (!number) return '';
+    const scale = Math.min(1, contentWidthHwp / block.widthHwp);
+    const w = Math.round(block.widthHwp * scale);
+    const h = Math.round(block.heightHwp * scale);
+    const paraId = block.align === 'center' ? '12' : block.align === 'right' ? '13' : '0';
+    return `<hp:p id="${nextParaId(options.renderContext)}" paraPrIDRef="${paraId}" styleIDRef="${OUTLINE_LEVELS[paraId] || 0}" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0">` +
+        `<hp:switch><hp:case hp:required-namespace="http://www.hancom.co.kr/hwpml/2016/ooxmlchart">` +
+        `<hp:chart id="${1700000000 + number}" zOrder="0" numberingType="PICTURE" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" chartIDRef="Chart/chart${number}.xml">` +
+        `<hp:sz width="${w}" widthRelTo="ABSOLUTE" height="${h}" heightRelTo="ABSOLUTE" protect="0"/>` +
+        `<hp:pos treatAsChar="1" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="COLUMN" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/>` +
+        `<hp:outMargin left="0" right="0" top="0" bottom="0"/></hp:chart></hp:case></hp:switch></hp:run></hp:p>`;
+}
+
+/** 본문·인용구·표 셀에 포함된 최종 image(또는 chart) IR을 문서 순서대로 수집한다. */
+function collectImageBlocks(blocks, out = [], type = 'image') {
     for (const block of (blocks || [])) {
-        if (block?.type === 'image') out.push(block);
-        else if (block?.type === 'quote') collectImageBlocks(block.blocks || [], out);
+        if (block?.type === type) out.push(block);
+        else if (block?.type === 'quote') collectImageBlocks(block.blocks || [], out, type);
         else if (block?.type === 'table') {
             const tableRows = (block.header?.length ? [block.header] : []).concat(block.rows || []);
             for (const row of tableRows) {
-                for (const cell of (row || [])) collectImageBlocks(cellBlocks(cell), out);
+                for (const cell of (row || [])) collectImageBlocks(cellBlocks(cell), out, type);
             }
         } else if (block?.type === 'list') {
-            for (const item of (block.items || [])) collectImageBlocks(item.codeBlocks || [], out);
+            for (const item of (block.items || [])) collectImageBlocks(item.codeBlocks || [], out, type);
         }
     }
     return out;
@@ -1522,6 +1541,8 @@ function buildCellBlockContent(blocks, fallback, context) {
             } else if (type === 'image') {
                 const imageIndex = imageBlocks.indexOf(block);
                 if (imageIndex >= 0) parts.push(buildImageRun(block, imageIndex, cellContentWidth, options));
+            } else if (type === 'chart') {
+                parts.push(buildChartPara(block, cellContentWidth, options));
             } else if (type === 'quote') {
                 appendBlocks(block.blocks || [], true);
             } else if (type === 'hr') {
@@ -1915,6 +1936,8 @@ async function buildSection(ir, marginsHwp, paperKey, landscape = false, customB
             } else if (qType === 'image') {
                 const imgIndex = imageBlocks.indexOf(quoteBlock);
                 if (imgIndex >= 0) parts.push(buildImageRun(quoteBlock, imgIndex, contentWidthHwp, options));
+            } else if (qType === 'chart') {
+                parts.push(buildChartPara(quoteBlock, contentWidthHwp, options));
             } else if (qType === 'hr') {
                 parts.push(showHorizontalRules ? buildHrPara(contentWidthHwp, context) : buildBlankPara('0', context));
             } else if (qType === 'quote') {
@@ -2020,6 +2043,9 @@ async function buildSection(ir, marginsHwp, paperKey, landscape = false, customB
             if (imgIndex >= 0) {
                 parts.push(buildImageRun(block, imgIndex, contentWidthHwp, options));
             }
+
+        } else if (bt === 'chart') {
+            parts.push(buildChartPara(block, contentWidthHwp, options));
 
         } else if (block.text) {
             parts.push(buildPara(block.text, '0', '0', context));
@@ -2276,8 +2302,10 @@ export async function buildHwpx(ir, fontName = '휴먼명조', fontSize = 12, ma
     };
     scanCharProps(ir.blocks || []);
 
-    // 이미지 블록 수집
+    // 이미지·차트 블록 수집
     const imageBlocks = collectImageBlocks(ir.blocks || []);
+    const charts = collectImageBlocks(ir.blocks || [], [], 'chart');
+    renderContext.charts = charts;
 
     // 본문을 조립하다 이모지를 만나면 "같은 서식 + 이모지 글꼴" charPr을 그때 등록한다.
     // 그래서 본문을 먼저 만들고, 글자 모양 목록이 확정된 뒤 header.xml을 만든다.
@@ -2302,13 +2330,13 @@ export async function buildHwpx(ir, fontName = '휴먼명조', fontSize = 12, ma
     const headerXml   = buildHeaderXml(fontName, effectiveFontSize, customBfMap, imageBlocks, customCharMap, effectiveLineSpacing, buildOptions, customQuoteMap, govParaMap, renderContext.paraShapes);
 
     // 이미지가 있을 때 manifest를 동적으로 생성하여 BinData 파일 선언
-    const manifestXml = imageBlocks.length || sectionXmls.length > 1
+    const manifestXml = imageBlocks.length || charts.length || sectionXmls.length > 1
         ? `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <odf:manifest xmlns:odf="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" version="1.2">
   <odf:file-entry odf:full-path="/" odf:media-type="application/hwp+zip"/>
   <odf:file-entry odf:full-path="Contents/header.xml" odf:media-type="application/xml"/>
 ${sectionXmls.map((_, i) => `  <odf:file-entry odf:full-path="Contents/section${i}.xml" odf:media-type="application/xml"/>`).join('\n')}
-${imageBlocks.map(img => `  <odf:file-entry odf:full-path="BinData/${img.binName}" odf:media-type="${img.mimeType}"/>`).join('\n')}
+${imageBlocks.map(img => `  <odf:file-entry odf:full-path="BinData/${img.binName}" odf:media-type="${img.mimeType}"/>`).concat(charts.map((_, i) => `  <odf:file-entry odf:full-path="Chart/chart${i + 1}.xml" odf:media-type="application/xml"/>`)).join('\n')}
 </odf:manifest>`
         : MANIFEST_XML;
 
@@ -2321,7 +2349,8 @@ ${imageBlocks.map(img => `  <odf:file-entry odf:full-path="BinData/${img.binName
     zip.file('META-INF/manifest.xml',  manifestXml);
     zip.file('Contents/header.xml',    headerXml);
     sectionXmls.forEach((xml, i) => zip.file(`Contents/section${i}.xml`, xml));
-    zip.file('Contents/content.hpf',   buildContentHpf(imageBlocks, ir, sectionXmls.length));
+    zip.file('Contents/content.hpf',   buildContentHpf(imageBlocks, ir, sectionXmls.length, charts.length));
+    charts.forEach((chart, i) => zip.file(`Chart/chart${i + 1}.xml`, chart.xml));
     zip.file('Preview/PrvText.txt',    buildPreviewText(ir));
     zip.file('Preview/PrvImage.png',   MIN_PNG_B64, { base64: true });
 

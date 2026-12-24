@@ -144,6 +144,16 @@ await check('스킬: 덮어쓰기 거절, 제목 없는 글, IR 오류 위치', 
     assert(!fs.existsSync(at('ir.hwpx')));
 });
 
+await check('IR의 차트: 안전한 차트만 받고 바깥 참조를 걷는다', async () => {
+    const C = 'xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+    const make = xml => { fs.writeFileSync(at('차트.json'), JSON.stringify({ title: '', blocks: [{ type: 'chart', xml }] })); return cli('차트.json', '--json-ir', '-o', '차트.hwpx', '-f'); };
+    const good = make(`<c:chartSpace ${C}><c:chart><c:plotArea/></c:chart><c:externalData r:id="rId1"><c:autoUpdate val="0"/></c:externalData></c:chartSpace>`);
+    assert.equal(good.code, 0, good.err);
+    const part = await (await JSZip.loadAsync(fs.readFileSync(at('차트.hwpx')))).file('Chart/chart1.xml').async('string');
+    assert(part.includes('plotArea') && !part.includes('externalData'), part);
+    for (const bad of ['<svg/>', `<!DOCTYPE x><c:chartSpace ${C}/>`, `<c:chartSpace ${C}><c:legacyDrawingHF r:id="rId2"/></c:chartSpace>`]) assert.equal(make(bad).code, 1, bad);
+});
+
 await check('한글이 저장한 문서: 쓰지 않는 취소선·밑줄을 서식으로 읽지 않음', async () => {
     const zip = await JSZip.loadAsync(fs.readFileSync(at('보고.hwpx')));
     zip.file('version.xml', (await zip.file('version.xml').async('string')).replace(/buildNumber="\d+"/, 'buildNumber="9"'));

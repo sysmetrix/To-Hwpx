@@ -19,7 +19,7 @@
  * ===================================================================*/
 
 import { auditAndNormalizeDocxXml } from './docx-audit.js';
-import { chartToBlocks, diagramToBlocks } from './docx-objects.js';
+import { chartToBlocks, diagramToBlocks, chartBlock, themeColors } from './docx-objects.js';
 import { latexToHwpScript, looksLikeInlineMath, ommlToRun } from './equation.js';
 
 'use strict';
@@ -1869,8 +1869,8 @@ async function extractDocxImage(pNode, relsMap, zip, counter) {
     };
 }
 
-/** 차트는 값 표로, 스마트아트는 글 목록으로 바꾼다. 읽지 못하면 null. */
-async function extractOfficeObject(drawing, zip, partOf) {
+/** 차트는 한글 차트와 값 표로, 스마트아트는 글 목록으로 바꾼다. 읽지 못하면 null. */
+async function extractOfficeObject(drawing, zip, partOf, colors) {
     const graphic = Array.from(drawing.getElementsByTagName('*')).find(el => el.localName === 'graphicData');
     const kind = /\/(chart|diagram)$/.exec(docxAttr(graphic, 'uri', ''))?.[1];
     const ref = kind && Array.from(graphic.childNodes).find(node => node.nodeType === 1);
@@ -1879,9 +1879,22 @@ async function extractOfficeObject(drawing, zip, partOf) {
     const file = part && zip.file(part);
     if (!file) return null;
     try {
-        const doc = new DOMParser().parseFromString(await file.async('string'), 'application/xml');
-        return kind === 'chart' ? chartToBlocks(doc) : diagramToBlocks(doc);
+        const xml = await file.async('string');
+        const doc = new DOMParser().parseFromString(xml, 'application/xml');
+        if (kind === 'diagram') return diagramToBlocks(doc);
+        // EMU ÷ 127 = HWPUNIT
+        const size = Array.from(drawing.getElementsByTagName('*')).find(el => ['extent', 'ext'].includes(el.localName) && el.getAttribute('cx'));
+        const hwp = name => Math.round((Number(size?.getAttribute(name)) || 0) / 127);
+        return chartToBlocks(doc, chartBlock(xml, { widthHwp: hwp('cx'), heightHwp: hwp('cy'), colors }));
     } catch (_) { return null; }
+}
+
+/** 테마 파일의 색. 없거나 읽지 못하면 빈 값이며 그때는 한글의 기본 색을 쓴다. */
+async function readThemeColors(zip, part) {
+    const file = part && zip.file(part);
+    if (!file) return {};
+    try { return themeColors(new DOMParser().parseFromString(await file.async('string'), 'application/xml')); }
+    catch (_) { return {}; }
 }
 
 /** 한 문단에 그림이 여러 개 있어도 모두 옮긴다. 정렬은 문단 정렬을 따른다. */
@@ -1895,8 +1908,9 @@ async function extractDocxParagraphImages(pNode, context) {
         const object = await extractOfficeObject(drawing, context.zip, rId => {
             const target = context.relsMap?.[rId]?.target;
             return target && (target.startsWith('/') ? target.slice(1) : `word/${target}`);
-        });
+        }, context.themeColors);
         if (object) {
+            if (['center', 'right', 'left'].includes(align)) object.filter(block => block.type === 'chart').forEach(block => { block.align = align; });
             context.imageCounter.objects = [...(context.imageCounter.objects || []), ...object];
             context.imageCounter.converted = (context.imageCounter.converted || 0) + 1;
             blocks.push(...object);
@@ -2200,6 +2214,7 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
         commentsMap,
         zip,
         imageCounter,
+        themeColors: await readThemeColors(zip, 'word/theme/theme1.xml'),
     };
     let bodyNodeCount = 0;
     for (const node of docxUnwrappedChildren(body)) {
@@ -2226,7 +2241,7 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
     addNotice(ir, 'IMAGE_NOT_EMBEDDED', IMAGE_LOST_MESSAGE, imageCounter.lost || 0);
     addNotice(ir, 'TEXT_BOX_FLATTENED', '글상자의 글을 본문 문단으로 옮겼습니다. 글상자의 위치와 테두리는 옮기지 않으니 글의 순서를 확인해 주세요.', textBoxes);
     addNotice(ir, 'EQUATION_KEPT_AS_TEXT', '한글 수식으로 바꾸지 못한 수식은 한 줄 글자로 남겼습니다. 원본과 견주어 확인해 주세요.', keptMath);
-    addNotice(ir, 'DOCX_OBJECT_FLATTENED', '차트는 값 표로, 스마트아트는 글 목록으로 옮겼습니다. 모양이 필요하면 워드에서 그림으로 바꿔 넣은 뒤 다시 변환해 주세요.', imageCounter.converted || 0);
+    addNotice(ir, 'DOCX_OBJECT_FLATTENED', '차트는 한글 차트와 값 표로, 스마트아트는 글 목록으로 옮겼습니다. 차트의 글꼴과 간격은 조금 다를 수 있습니다. 필요 없는 쪽은 한글에서 지우세요.', imageCounter.converted || 0);
     addNotice(ir, 'DOCX_OBJECT_SKIPPED', '옮기지 못한 차트나 스마트아트가 있습니다. 워드에서 그림으로 바꿔 넣은 뒤 다시 변환해 주세요.', lostObjects - (imageCounter.converted || 0));
     // 차트에서 만든 표까지 세어야 다른 표가 사라졌을 때 가려지지 않는다.
     for (const table of (imageCounter.objects || []).filter(block => block.type === 'table')) {
@@ -2962,7 +2977,13 @@ async function readPptxInheritedStyles(zip, slideDir, relsMap, cache) {
             const dir = layoutPath.replace(/\/[^/]+$/, '');
             const rels = await read(`${dir}/_rels/${layoutPath.split('/').pop()}.rels`);
             const master = rels && Array.from(rels.getElementsByTagName('Relationship')).find(rel => (rel.getAttribute('Type') || '').endsWith('/slideMaster'));
-            return [await read(layoutPath), await read(master && resolvePptxRelPath(dir, master.getAttribute('Target')))].filter(Boolean);
+            const masterPath = master && resolvePptxRelPath(dir, master.getAttribute('Target'));
+            const docs = [await read(layoutPath), await read(masterPath)].filter(Boolean);
+            const masterDir = (masterPath || '').replace(/\/[^/]+$/, '');
+            const masterRels = masterPath && await read(`${masterDir}/_rels/${masterPath.split('/').pop()}.rels`);
+            const theme = masterRels && Array.from(masterRels.getElementsByTagName('Relationship')).find(rel => (rel.getAttribute('Type') || '').endsWith('/theme'));
+            docs.colors = await readThemeColors(zip, theme && resolvePptxRelPath(masterDir, theme.getAttribute('Target')));
+            return docs;
         };
         cache.layouts.set(layoutPath, await load().catch(() => []));
     }
@@ -3033,7 +3054,7 @@ async function collectPptxSpTreeItems(container, zip, relsMap, slideDir, imageCo
                 if (table) items.push({ kind: 'table', table });
                 continue;
             }
-            const blocks = await extractOfficeObject(child, zip, rId => relsMap[rId] && resolvePptxRelPath(slideDir, relsMap[rId]));
+            const blocks = await extractOfficeObject(child, zip, rId => relsMap[rId] && resolvePptxRelPath(slideDir, relsMap[rId]), relsMap.inherited.colors);
             // 끼워 넣은 엑셀·워드 개체는 미리 보기 그림을 함께 저장한다.
             const preview = !blocks && Array.from(child.getElementsByTagName('p:pic')).pop();
             const image = preview && await extractPptxImage(preview, relsMap, zip, slideDir, imageCounterRef);
@@ -3224,7 +3245,7 @@ async function parsePptx(arrayBuffer, docType = 'plain') {
         if (notesText) ir.blocks.push({ type: 'para', text: `[발표자 노트] ${notesText}` });
     }
     addNotice(ir, 'IMAGE_NOT_EMBEDDED', IMAGE_LOST_MESSAGE, imageCounterRef.lost || 0);
-    addNotice(ir, 'PPTX_OBJECT_FLATTENED', '차트는 값 표로, 스마트아트는 글 목록으로 옮겼습니다. 모양이 필요하면 파워포인트에서 그림으로 바꿔 넣은 뒤 다시 변환해 주세요.', imageCounterRef.converted || 0);
+    addNotice(ir, 'PPTX_OBJECT_FLATTENED', '차트는 한글 차트와 값 표로, 스마트아트는 글 목록으로 옮겼습니다. 차트의 글꼴과 간격은 조금 다를 수 있습니다. 필요 없는 쪽은 한글에서 지우세요.', imageCounterRef.converted || 0);
     addNotice(ir, 'PPTX_OBJECT_SKIPPED', '옮기지 못한 차트나 끼워 넣은 개체가 있습니다. 파워포인트에서 그림으로 바꿔 넣은 뒤 다시 변환해 주세요.', imageCounterRef.lostObjects || 0);
 
     return ir;

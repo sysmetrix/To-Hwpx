@@ -230,6 +230,14 @@ HWPX 출처 문서에는 `[HML_SOURCE_REQUIRED]`로 거부된다. UI에 형식 �
 - 한글은 쓰지 않는 서식도 요소로 적는다. `<hh:strikeout shape="3D"/>`와 `<hh:underline type="NONE"/>`은 서식이 없다는 뜻이다. 요소가 있는지만 보면 본문 전체가 취소선으로 읽힌다.
 - 문단·글자 모양의 번호는 파일마다 다르다. 우리 렌더러의 번호 규약을 남의 파일에 적용하면 엉뚱한 제목과 목록이 생긴다.
 
+## 9. 차트 (v4.22.25, 한글 2024에서 확인)
+
+- 한글의 차트는 오피스와 같은 차트 XML(`c:chartSpace`)이다. `Chart/chartN.xml`에 두고 `content.hpf`의 item으로 등록한 뒤 본문의 `hp:chart@chartIDRef`에 **id가 아니라 경로**(`Chart/chart1.xml`)를 적는다.
+- 본문에서는 `hp:switch > hp:case[required-namespace=".../2016/ooxmlchart"]`로 감싼다. 한글이 저장한 파일은 `hp:default`에 옛 버전용 OLE 사본을 함께 둔다. 읽을 때 둘을 따로 세면 개수가 두 배가 된다.
+- 테마 파일이 없으므로 `accent1` 같은 색 이름은 한글의 기본 색으로 그려진다. 원본 테마의 RGB로 바꿔 넣는다.
+- `c:externalData`, `c:userShapes`, 그림 채우기, 링크는 원본 묶음 안의 다른 파일을 가리키므로 뺀다.
+- 막대·누적·가로 막대·꺾은선·원·도넛·분산·영역·방사·거품 차트를 확인했다. 폭포 같은 `chartex`는 쓸 수 없다.
+
 ## 8. 구역과 다단 (v4.22.9, 한글 2024에서 확인)
 
 - 새 쪽에서 시작하는 구역은 `Contents/section1.xml`처럼 파일을 나눈다. `header.xml`의 `secCnt`, `content.hpf`의 item과 spine, `manifest.xml`, `container.rdf`에 모두 등록한다.

@@ -478,6 +478,9 @@ async function validateHwpxPackage(page, zip, testCase) {
   }
   if (testCase.name === 'pptx-office') {
     assert((sectionXml.match(/<hc:img\b/g) || []).length === 2, `${testCase.name}: 그림과 새 차트의 미리 보기 그림이 모두 들어가지 않음`);
+    const chartXml = await zip.file('Chart/chart1.xml')?.async('string');
+    assert(/<hp:case hp:required-namespace="[^"]*ooxmlchart"><hp:chart [^>]*chartIDRef="Chart\/chart1\.xml"/.test(sectionXml) && contentHpf.includes('href="Chart/chart1.xml"')
+      && chartXml && !/externalData|schemeClr val="accent|\sr:id=/.test(chartXml), `${testCase.name}: 한글 차트가 연결되지 않았거나 바깥 참조·테마 색 이름이 남음`);
   }
   if (testCase.name === 'pptx') {
     assert((sectionXml.match(/<hc:img\b/g) || []).length === 1,
@@ -1455,7 +1458,7 @@ async function validateCommercialUx(page) {
   await page.keyboard.press('Escape');
   await page.locator('#panel-basic .format-card[data-ext="docx"]').click();
   const docxInfo = await page.locator('#format-modal').textContent();
-  assert(/워드 수식/.test(docxInfo) && /글상자는 글만 본문으로/.test(docxInfo) && /차트는 값 표로/.test(docxInfo) && /차트·스마트아트의 모양은 빠짐/.test(docxInfo),
+  assert(/워드 수식/.test(docxInfo) && /글상자는 글만 본문으로/.test(docxInfo) && /한글 차트와 값 표로/.test(docxInfo) && /스마트아트의 모양은 빠짐/.test(docxInfo),
     'ux: DOCX 카드가 글상자·수식·차트를 어떻게 다루는지 알리지 않음');
   await page.keyboard.press('Escape');
   const pdfCard = page.locator('#panel-basic .format-card[data-ext="pdf"]');

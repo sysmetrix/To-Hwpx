@@ -352,6 +352,7 @@ const IR_SCHEMA_DOC = {
             data: 'base64 문자열(PNG·JPG·GIF·BMP). binName·mimeType·크기는 생략하면 자동으로 채운다',
             widthHwp: 'number(선택)', heightHwp: 'number(선택)', alt: 'string(그림 설명, 권장)',
         },
+        chart: { type: 'chart', xml: 'string — 오피스 차트 XML(c:chartSpace). 바깥 파일을 가리키면 거절한다. 값 표를 함께 넣기를 권장', widthHwp: 'number(선택)', heightHwp: 'number(선택)' },
         hr: { type: 'hr' },
         blank: { type: 'blank' },
     },

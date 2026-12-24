@@ -10,11 +10,12 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { chartBlock } from '../docx-objects.js';
 import { resolveMarkdownAssets, sniffRasterImage, imageSizeHwp } from '../parsers.js';
 
 export const LIMITS = Object.freeze({ textBytes: 20 * 1024 * 1024, fileBytes: 100 * 1024 * 1024, blocks: 50000 });
 
-const BLOCK_TYPES = ['heading', 'para', 'list', 'table', 'code', 'quote', 'image', 'image-source', 'hr', 'blank', 'section'];
+const BLOCK_TYPES = ['heading', 'para', 'list', 'table', 'code', 'quote', 'image', 'image-source', 'chart', 'hr', 'blank', 'section'];
 const GENERIC_TITLES = new Set(['제목 없음', '텍스트 문서', '스프레드시트', 'JSON 문서']);
 
 /** @returns {string[]} 사람이 고칠 수 있게 위치를 적은 오류 목록. 비어 있으면 정상. */
@@ -68,6 +69,7 @@ export function checkIr(ir) {
             }
             if (block.type === 'quote' && block.blocks !== undefined) blocks(block.blocks, `${here}.blocks`);
             if (block.type === 'image' && !block.data) fail(`${here}.data`, '그림 데이터(base64)가 없습니다.');
+            if (block.type === 'chart' && !chartBlock(block.xml)) fail(`${here}.xml`, '오피스 차트 XML(c:chartSpace)이 아니거나 바깥 파일을 가리킵니다.');
         });
     };
     blocks(ir.blocks, 'blocks');
@@ -81,6 +83,7 @@ function reviveImages(ir) {
     const visit = (list, at) => (list || []).forEach((block, i) => {
         if (block.type === 'quote') visit(block.blocks, `${at}[${i}].blocks`);
         if (block.type === 'table') [block.header, ...(block.rows || [])].forEach(row => (row || []).forEach(value => visit(value?.blocks, `${at}[${i}] 칸의 blocks`)));
+        if (block.type === 'chart') return void Object.assign(block, chartBlock(block.xml, block));
         if (block.type !== 'image') return;
         // 파서가 꺼낸 그림은 이미 확인했고 이름도 겹치지 않는다.
         if (block.data instanceof Uint8Array && block.binName) return void used.add(block.binName);

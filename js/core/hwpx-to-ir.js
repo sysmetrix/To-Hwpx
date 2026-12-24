@@ -24,6 +24,7 @@
 'use strict';
 
 import { requireZip, toZipInput, readZipText } from './runtime.js';
+import { chartBlock, chartToBlocks } from '../docx-objects.js';
 
 // ─────────────────────────────────────────────────────────────────────────
 // [렌더러 규약] js/hwpx.js가 쓰는 id 의미. 두 파일은 함께 바뀐다.
@@ -730,9 +731,28 @@ function objectOffset(el, p, inline, charMap, source) {
     return 0;
 }
 
+/** hp:chart → {el, blocks}. 읽을 수 없는 차트는 null. keepTable이면 값 표도 함께 만든다. */
+function readChart(el, charts, withTable) {
+    const part = charts.get((el.getAttribute('chartIDRef') || '').replace(/^\//, ''));
+    if (!part) return null;
+    const sz = childElements(el, 'sz')[0];
+    const block = chartBlock(part.xml, { widthHwp: Number(sz?.getAttribute('width')), heightHwp: Number(sz?.getAttribute('height')) });
+    if (!block) return null;
+    return withTable ? chartToBlocks(part.doc, block) : [block];
+}
+
+/** 옮기지 못하는 개체 수. 한글은 차트마다 옛 버전용 OLE 사본을 hp:switch에 함께 둔다. 둘을 하나로 센다. */
+function countLostObjects(p, charts, names) {
+    return names.flatMap(name => descendants(p, name)).filter(el => {
+        const branch = nearestAncestor(el, 'switch');
+        if (localName(el) !== 'chart' && branch && descendants(branch, 'chart').length) return false;
+        return localName(el) !== 'chart' || !readChart(el, charts, false);
+    }).length;
+}
+
 function readObjects(p, scope, charMap, boldFaceIds, own, stats, source) {
     const out = [];
-    const kinds = ['tbl', 'pic', 'drawText', 'textart'];
+    const kinds = ['tbl', 'pic', 'drawText', 'textart', 'chart'];
     const found = [];
     (function walk(node) {
         for (const child of childElements(node)) {
@@ -750,6 +770,12 @@ function readObjects(p, scope, charMap, boldFaceIds, own, stats, source) {
             const text = (el.getAttribute('text') || '').trim();
             stats.textBoxes = (stats.textBoxes || 0) + 1;
             if (text) out.push({ type: 'para', text, runs: [{ text }], align: paraAlign, ...source.shape(p) });
+            continue;
+        }
+        if (name === 'chart') {
+            const charts = readChart(el, source.charts, false) || [];
+            for (const block of charts) block.align = paraAlign;
+            out.push(...charts);
             continue;
         }
         if (name === 'drawText') {
@@ -835,6 +861,12 @@ export async function hwpxToIr(input, options = {}) {
     const roles = own ? PARA_ROLE : readParaRoles(headerDoc);
 
     const source = options.embedAssets ? Object.assign(createSourceReader(headerDoc), { own, filled: 0 }) : null;
+    const charts = new Map();
+    for (const name of Object.keys(zip.files).filter(file => /^Chart\/[^/]+\.xml$/.test(file))) {
+        const xml = await readZipText(zip, name);
+        try { charts.set(name, { xml, doc: parseXml(xml) }); } catch { /* 읽지 못한 차트는 빠진 개체로 센다 */ }
+    }
+    if (source) source.charts = charts;
     const charMap = readCharProperties(headerDoc, own, source);
 
     // 굵게를 별도 Bold 폰트 face로 표현하는 경로 — face id 1이 그 자리다.
@@ -880,7 +912,7 @@ export async function hwpxToIr(input, options = {}) {
                 const found = readObjects(p, null, charMap, boldFaceIds, own, stats, source);
                 stats.tables += found.filter(block => block.type === 'table').length;
                 blocks.push(...found);
-                objects += ['ole', 'chart', 'video'].reduce((sum, name) => sum + descendants(p, name).length, 0);
+                objects += countLostObjects(p, charts, ['ole', 'chart', 'video']);
                 return;
             }
             for (const t of tbls) {
@@ -898,9 +930,11 @@ export async function hwpxToIr(input, options = {}) {
                     if (runsToText(innerRuns).trim()) blocks.push({ type: 'para', text: runsToText(innerRuns), runs: innerRuns });
                 }
             }
-            objects += ['ole', 'chart', 'video', 'textart'].reduce((sum, name) => sum + descendants(p, name).length, 0);
+            // 이 앱이 만든 문서에는 차트 아래에 값 표가 이미 있다.
+            for (const el of descendants(p, 'chart').filter(outside)) blocks.push(...(readChart(el, charts, !own) || []));
+            objects += countLostObjects(p, charts, ['ole', 'chart', 'video', 'textart']);
         };
-        const hasObjects = tbls.length || pics.length || boxes.length
+        const hasObjects = tbls.length || pics.length || boxes.length || descendants(p, 'chart').some(outside)
             || (source && ['textart', 'ole', 'chart', 'video'].some(name => descendants(p, name).length));
         if (hasObjects && !text.trim()) { pushObjects(); continue; }
         stats.links += runs.filter(r => r.href).length;
@@ -988,7 +1022,7 @@ export async function hwpxToIr(input, options = {}) {
             [source ? 0 : stats.nestedTables, 'NESTED_TABLE_FLATTENED', '표 안의 표는 글자로 풀어 읽었습니다.'],
             [source ? 0 : stats.cellImages, 'CELL_IMAGE_SKIPPED', '표 안의 그림은 읽지 않았습니다.'],
             [source ? stats.textBoxes : textBoxes, 'TEXT_BOX_MOVED', source ? '글상자·글맵시의 글은 본문 문단으로 옮겼습니다. 순서와 모양이 원본과 다를 수 있습니다.' : '글상자의 글은 본문 문단으로 옮겨 읽었습니다. 순서가 원본과 다를 수 있습니다.'],
-            [objects, 'OBJECT_SKIPPED', source ? '차트·동영상 같은 개체는 옮기지 못했습니다. 원본에서 복사해 넣어 주세요.' : '차트·동영상 같은 개체는 읽지 않았습니다.'],
+            [objects, 'OBJECT_SKIPPED', source ? '동영상이나 옛 형식 차트 같은 개체는 옮기지 못했습니다. 원본에서 복사해 넣어 주세요.' : '동영상이나 옛 형식 차트 같은 개체는 읽지 않았습니다.'],
             [own || source ? 0 : 1, 'EXTERNAL_DOCUMENT', '한글에서 저장한 문서입니다. 자동 번호의 글자와 복잡한 개체는 빠질 수 있으니 원본과 대조하세요.'],
         ].filter(([count]) => count > 0).map(([count, code, message]) => ({ code, count, message })),
     };
