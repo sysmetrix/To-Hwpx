@@ -25,9 +25,9 @@ const count = (text, pattern) => (text.match(pattern) || []).length;
     });
     const port = await listenOnSafePort(server);
     const browser = await chromium.launch();
-    const convert = async (name, buffer) => {
+    const convert = async (name, buffer, policy = 'balanced') => {
         const context = await browser.newContext({ acceptDownloads: true });
-        await context.addInitScript(() => { try { localStorage.setItem('tohwpx_analytics_consent', 'denied'); localStorage.setItem('tohwpx_autoDownload', 'false'); } catch { /* 격리된 프레임 */ } });
+        await context.addInitScript(stylePolicy => { try { localStorage.setItem('tohwpx_stylePolicy', stylePolicy); localStorage.setItem('tohwpx_analytics_consent', 'denied'); localStorage.setItem('tohwpx_autoDownload', 'false'); } catch { /* 격리된 프레임 */ } }, policy);
         const page = await context.newPage();
         const outside = [];
         page.on('request', request => { const url = new URL(request.url()); if (/^https?:$/.test(url.protocol) && url.port !== String(port)) outside.push(url.href); });
@@ -55,6 +55,18 @@ const count = (text, pattern) => (text.match(pattern) || []).length;
             '● 글머리 하나', '● 글머리 둘', '1. 개요 하나', '가. 개요 아래', '2. 개요 둘', '마지막 문단'];
         assert(JSON.stringify(lines) === JSON.stringify(expected), '자동 번호·글머리표·개요 번호가 한글 화면과 같음', JSON.stringify(lines));
         assert(numbering.ir.typography.baseFontSizePt === 10 && /<hc:left value="1000"/.test(numbering.header), '글자 크기와 들여쓰기를 옮김');
+
+        // 글꼴 번호는 글자 종류마다 정의된 글꼴을 가리켜야 한다. 하나라도 빠지면 한글이 조용히 다른 글꼴을 쓴다.
+        for (const { header, ir } of [basic, table, numbering]) {
+            const groups = [...header.matchAll(/<hh:fontface lang="(\w+)" fontCnt="(\d+)">([\s\S]*?)<\/hh:fontface>/g)]
+                .map(([, lang, size, body]) => ({ lang: lang.toLowerCase(), size: Number(size), names: new Map([...body.matchAll(/<hh:font id="(\d+)" face="([^"]*)"/g)].map(m => [m[1], m[2]])) }));
+            assert(groups.length === 7 && groups.every(group => group.size === group.names.size), '글꼴 목록 개수가 맞음');
+            const used = [...header.matchAll(/<hh:fontRef ([^>]*)\/>/g)].flatMap(([, refs]) => groups.map(group => group.names.get(new RegExp(`${group.lang}="(\\d+)"`).exec(refs)?.[1])));
+            assert(used.every(Boolean) && [...new Set([...JSON.stringify(ir.blocks).matchAll(/"typeface":(\d+)/g)].map(m => m[1]))].every(id => ir.typefaces[id].fonts.every(name => used.includes(name))), '원본 글꼴이 모두 정의되고 쓰임', JSON.stringify(ir.typefaces));
+        }
+        assert(!numbering.header.includes('face="휴먼명조"'), '원본에 없는 앱 기본 글꼴을 넣지 않음', JSON.stringify(numbering.ir.typefaces.map(face => face.fonts[0])));
+        const unified = await convert('통일.hwp', fixture('numbering'), 'app');
+        assert(unified.header.includes('face="휴먼명조"') && !numbering.ir.typefaces.some(face => unified.header.includes(`face="${face.fonts[0]}"`)), '설정 우선이면 고른 글꼴 하나로 통일');
 
         const tables = table.ir.blocks.filter(block => block.type === 'table');
         const main = tables[1];

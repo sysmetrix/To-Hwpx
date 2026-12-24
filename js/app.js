@@ -1033,8 +1033,8 @@ function updateFormatExpectation(ext, waiting = false) {
         xls:      { ok: ['보이는 시트 모두', '표·병합·날짜'],                        warn: ['수식·색상·차트·이미지'] },
         json:     { ok: ['객체·배열·키-값 표'],                               warn: ['레이아웃·타입 의미·들여쓰기'] },
         ipynb:    { ok: ['마크다운 셀', '코드 셀·텍스트 출력'],               warn: ['차트 위젯', '일부 복잡한 수식'] },
-        hwp:      { ok: ['표·병합·그림', '번호·들여쓰기·각주'],                    warn: ['글꼴 종류', '글상자 위치·차트'] },
-        hwpx:     { ok: ['표·병합·그림', '원본 HWPX 직접 사용 권장'],            warn: ['글꼴 종류', '글상자 위치·차트'] },
+        hwp:      { ok: ['표·병합·그림', '글꼴·자간·번호·각주'],                    warn: ['글상자 위치·차트', '목차 점선'] },
+        hwpx:     { ok: ['표·병합·그림', '원본 HWPX 직접 사용 권장'],            warn: ['글상자 위치·차트', '목차 점선'] },
     };
     const chipData = FORMAT_CHIPS[ext] || { ok: ['텍스트 중심'], warn: ['복잡한 서식·이미지'] };
 
@@ -1442,7 +1442,7 @@ const FORMAT_INFO = {
             '암호 보호·손상 파일은 다시 저장하는 방법을 안내',
             '일반적으로 한글 문서는 한컴오피스에서 HWPX로 저장하는 편이 서식까지 보존되어 가장 안전',
         ],
-        limits: ['글꼴은 고른 글꼴 하나로 바뀌고 자간이 원본과 달라 줄·쪽 나눔이 다를 수 있음', '글상자·글맵시는 글만 본문으로 옮기고, 차트·동영상, 목차 점선, 첫 쪽 번호 감추기는 옮기지 않음', '암호 보호 문서는 열 수 없음', '이미 HWPX인 파일은 변환보다 원본 사용을 권장'],
+        limits: ['원본 글꼴·장평·자간을 그대로 씀(본문 서식 처리를 설정 우선으로 바꾸면 고른 글꼴 하나로 통일)', '표 높이 차이로 쪽 나눔이 조금 다를 수 있음', '글상자·글맵시는 글만 본문으로 옮기고, 차트·동영상, 목차 점선, 첫 쪽 번호 감추기는 옮기지 않음', '암호 보호 문서는 열 수 없음', '이미 HWPX인 파일은 변환보다 원본 사용을 권장'],
         tip: {
             title: '💡 한글에서 HWPX로 직접 저장하는 더 쉬운 방법',
             steps: [
@@ -1600,7 +1600,7 @@ const FORMAT_QUALITY_METRICS = {
     csv:   { conversion: 82, success: 94, risk: '낮음',     next: 'XLSX 칸 바탕색과 열 너비 보존을 추가한다.' },
     json:  { conversion: 76, success: 90, risk: '중간',     next: '깊은 중첩 요약 규칙과 큰 JSON 스트리밍/샘플링 미리보기를 추가한다.' },
     ipynb: { conversion: 78, success: 88, risk: '중간',     next: '차트 라이브러리 위젯 출력, 실행 결과 접기 옵션을 단계적으로 추가한다.' },
-    hwp:   { fileDiagnostic: true, risk: '파일별', next: '글꼴 종류·자간과 목차 점선을 옮기면 쪽 나눔이 원본에 더 가까워진다. HWPX 재저장 안내는 최고 품질 경로로 계속 유지한다.' },
+    hwp:   { fileDiagnostic: true, risk: '파일별', next: '목차 점선과 표 높이를 더 맞추면 쪽 나눔이 원본에 더 가까워진다. HWPX 재저장 안내는 최고 품질 경로로 계속 유지한다.' },
 };
 
 const QUALITY_HISTORY = [
@@ -4832,12 +4832,12 @@ function getConversionSummaryForExt(ext) {
             lossy: '실행 상태, 차트 라이브러리 위젯 출력, 메타데이터, 일부 복잡한 LaTeX 수식(원문 글자로 남김)',
         },
         hwp: {
-            preserved: '본문 글, 표(병합·열 너비·테두리·바탕색·표 안의 표와 그림), 그림, 자동 번호·글머리표, 들여쓰기·정렬·줄 간격, 글자 크기·색, 링크, 각주·미주, 용지·구역·다단, 머리말·꼬리말·쪽 번호',
-            lossy: '글꼴 종류와 자간, 글상자·글맵시의 위치와 모양, 차트·동영상, 목차 점선, WMF/EMF 그림',
+            preserved: '본문 글, 표(병합·열 너비·테두리·바탕색·표 안의 표와 그림), 그림, 자동 번호·글머리표, 들여쓰기·정렬·줄 간격, 글꼴·장평·자간, 글자 크기·색, 링크, 각주·미주, 용지·구역·다단, 머리말·꼬리말·쪽 번호',
+            lossy: '글상자·글맵시의 위치와 모양, 차트·동영상, 목차 점선, 그러데이션 바탕, WMF/EMF 그림',
         },
         hwpx: {
-            preserved: '이미 HWPX이므로 원본 사용 권장. 다시 변환하면 글·표·그림·번호·문단 모양을 옮김',
-            lossy: '글꼴 종류와 자간, 글상자·글맵시의 위치와 모양, 차트·동영상, 목차 점선, WMF/EMF 그림',
+            preserved: '이미 HWPX이므로 원본 사용 권장. 다시 변환하면 글·표·그림·번호·글꼴·문단 모양을 옮김',
+            lossy: '글상자·글맵시의 위치와 모양, 차트·동영상, 목차 점선, 그러데이션 바탕, WMF/EMF 그림',
         },
     };
     return summaries[ext] || {
@@ -4862,7 +4862,7 @@ function effectiveBuildOptionsForFile(file) {
     const hwpTitle = HWP_EXTENSIONS.has(ext) && state.titleSource !== 'custom' ? 'metadata' : false;
     const sourceFidelityOptions = ext === 'docx' || HWP_EXTENSIONS.has(ext)
         ? { preserveSourcePageSetup: true, preserveSourceTypography: true, renderDocumentTitle: hwpTitle,
-            ...(HWP_EXTENSIONS.has(ext) ? { paragraphSpacing: 'source' } : {}) }
+            ...(HWP_EXTENSIONS.has(ext) ? { paragraphSpacing: 'source', preserveSourceFonts: policy !== 'app' } : {}) }
         : {};
     if (policy === 'app' || !hasSourceFormatting(ext)) {
         return {
