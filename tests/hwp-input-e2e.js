@@ -94,6 +94,9 @@ const count = (text, pattern) => (text.match(pattern) || []).length;
         const vector = await convert('벡터.docx', await makePictureDocx(['a.emf', 'b.wmf', 'c.wmf'].map((name, i) => ({ name, data: samples[i], cx: 914400, cy: 457200 }))));
         const rhwp = await import('../js/vendor/rhwp-core-0.8.4/rhwp.js');
         rhwp.initSync({ module: fs.readFileSync(path.join(ROOT, 'js/vendor/rhwp-core-0.8.4/rhwp_bg.wasm')) });
+        // 자르기 영역은 놓인 크기(7200×3600)가 아니라 원래 크기다. 놓인 크기를 적으면 HWP에서 그림이 잘린다.
+        const clips = [...vector.section.matchAll(/<hp:imgClip left="0" right="(\d+)" top="0" bottom="(\d+)"\/>.*?<hp:imgDim dimwidth="(\d+)" dimheight="(\d+)"\/>/g)].map(m => m.slice(1).join());
+        assert(clips.join(' ') === '14925,7425,14925,7425 15000,7500,15000,7500 15000,7500,15000,7500' && vector.section.includes('<hp:sz width="7200"'), 'EMF·WMF의 자르기 영역은 원래 크기', clips.join(' '));
         const hwp5 = Buffer.from(new rhwp.HwpDocument(new Uint8Array(vector.bytes)).exportHwp());
         for (const [label, result] of [['워드', vector], ['HWPX', await convert('벡터.hwpx', vector.bytes)], ['HWP', await convert('벡터.hwp', hwp5)]]) {
             const zipped = await JSZip.loadAsync(result.bytes);

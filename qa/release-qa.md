@@ -1287,3 +1287,9 @@ UX 결정:
 - `npm run test:input`·`test:golden` — `tests/fixtures/text-style.xlsx`로 글자 서식, 맞춤, 부분 서식, 링크, 서식 표가 없는 파일을 본다.
 - 한글 2024 PDF에서 색·강조·맞춤·링크를 확인했다. 14MB 파일의 처리 시간은 명령줄에서 6.1초에서 7.4초로 늘었다.
 - 사람이 볼 것: 색을 많이 쓴 실제 업무용 엑셀에서 글자가 모두 읽히는지.
+
+## v4.23.5 HWP 내보내기의 그림 잘림
+
+- `npm run test:golden`·`test:hwp-input` — 자르기 영역(`imgClip`·`imgDim`)이 놓인 크기가 아니라 원래 크기인지 본다.
+- 한글 2024 PDF에서 HWPX와 HWP를 나란히 비교했다. PNG(96·300dpi), JPG, EMF, 배치형 WMF를 줄이고 키운 것이 모두 같게 보였다.
+- 남은 한계: 배치형 머리글이 없는 WMF는 HWP에서 늘어나거나 잘린다.
