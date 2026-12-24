@@ -1435,7 +1435,7 @@ async function validateCommercialUx(page) {
   const hwpCard = page.locator('#panel-basic .format-card[data-ext="hwp"]');
   await hwpCard.click();
   const hwpInfo = await page.locator('#format-modal, .format-modal, [role="dialog"]:visible').first().textContent();
-  assert(/병합/.test(hwpInfo) && /원본 글꼴·장평·자간을 그대로/.test(hwpInfo) && /글상자/.test(hwpInfo) && !/텍스트만 추출/.test(hwpInfo),
+  assert(/병합/.test(hwpInfo) && /원본 글꼴·장평·자간을 그대로/.test(hwpInfo) && /글상자/.test(hwpInfo) && !/텍스트만 추출|목차 점선/.test(hwpInfo),
     'ux: HWP 카드가 옮기는 것과 옮기지 않는 것을 함께 알리지 않음');
   await page.keyboard.press('Escape');
   await page.locator('#panel-basic .format-card[data-ext="docx"]').click();

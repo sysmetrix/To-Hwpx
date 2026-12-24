@@ -87,6 +87,26 @@ const count = (text, pattern) => (text.match(pattern) || []).length;
 
         const again = await convert('다시.hwpx', table.bytes);
         assert(count(again.section, /<hp:tbl /g) === 3 && count(again.section, /<hp:pic /g) === 2, 'HWPX를 넣어도 표·그림 보존');
+
+        // 목차: 탭 자리와 점선은 문단의 탭 설정에 있고, 글자처럼 놓은 표는 여백과 앞 빈칸만큼 밀려 있다.
+        const zip = await JSZip.loadAsync(numbering.bytes);
+        const cell = col => `<hp:tc name="" header="0" hasMargin="0" protect="0" editable="0" dirty="0" borderFillIDRef="1"><hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="CENTER" linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0"><hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>칸${col}</hp:t></hp:run></hp:p></hp:subList><hp:cellAddr colAddr="${col}" rowAddr="0"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="8000" height="1000"/><hp:cellMargin left="0" right="0" top="0" bottom="0"/></hp:tc>`;
+        const inlineTable = (inline, offset) => `<hp:tbl id="9" zOrder="0" numberingType="TABLE" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" pageBreak="CELL" repeatHeader="0" rowCnt="1" colCnt="2" cellSpacing="0" borderFillIDRef="1"><hp:sz width="16000" widthRelTo="ABSOLUTE" height="1000" heightRelTo="ABSOLUTE" protect="0"/><hp:pos treatAsChar="${inline}" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="PARA" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="${offset}"/><hp:outMargin left="200" right="0" top="0" bottom="0"/><hp:tr>${cell(0)}${cell(1)}</hp:tr></hp:tbl>`;
+        const para = (id, inner) => `<hp:p id="0" paraPrIDRef="${id}" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0">${inner}</hp:run></hp:p>`;
+        const tabItem = (pos, unit) => `<hh:tabItem pos="${pos}" type="RIGHT" leader="DASH"${unit}/>`;
+        zip.file('Contents/header.xml', numbering.header
+            .replace(/<hh:tabProperties[\s\S]*?<\/hh:tabProperties>/, `<hh:tabProperties itemCnt="2"><hh:tabPr id="0" autoTabLeft="0" autoTabRight="0"/><hh:tabPr id="1" autoTabLeft="0" autoTabRight="0"><hp:switch xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph"><hp:case>${tabItem(40000, ' unit="HWPUNIT"')}</hp:case><hp:default>${tabItem(80000, '')}</hp:default></hp:switch></hh:tabPr></hh:tabProperties>`)
+            .replace(/(<hh:paraPr id="12" tabPrIDRef=")0/, '$11'));
+        zip.file('Contents/section0.xml', numbering.section.replace('</hs:sec>', para(12, '<hp:t>목차 항목<hp:tab width="100" leader="3" type="2"/>7</hp:t>')
+            + para(0, `<hp:t>  </hp:t>${inlineTable(1, 0)}`) + para(0, inlineTable(0, 3000)) + para(0, `<hp:t>앞글 </hp:t>${inlineTable(1, 0)}`) + '</hs:sec>'));
+        zip.file('version.xml', (await zip.file('version.xml').async('string')).replace(/application="[^"]*"/, 'application="다른 프로그램"'));
+        const toc = await convert('목차.hwpx', await zip.generateAsync({ type: 'nodebuffer' }));
+        const tabId = /<hh:tabPr id="(\d+)"[^>]*><hh:tabItem pos="40000" type="RIGHT" leader="DASH"\/>/.exec(toc.header)?.[1];
+        const tabPara = /<hp:p [^>]*paraPrIDRef="(\d+)"[^>]*>(?:(?!<\/hp:p>)[\s\S])*목차 항목/.exec(toc.section)?.[1];
+        assert(tabId && toc.header.includes(`<hh:paraPr id="${tabPara}" tabPrIDRef="${tabId}"`), '목차의 탭 자리와 점선 보존', JSON.stringify([tabId, tabPara]));
+        assert(Number(/<hh:tabProperties itemCnt="(\d+)"/.exec(toc.header)[1]) === count(toc.header, /<hh:tabPr /g), '탭 설정 개수가 맞음');
+        const offsets = [...toc.section.matchAll(/horzAlign="LEFT" vertOffset="0" horzOffset="(\d+)"/g)].map(match => Number(match[1]));
+        assert(offsets.join() === '1200,3200,0', '표가 원본처럼 밀려 있고, 앞에 글이 있으면 추측하지 않음', offsets.join());
     } finally {
         await browser.close();
         server.close();

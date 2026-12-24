@@ -163,6 +163,15 @@ function createSourceReader(headerDoc) {
     }
     const heads = new Map();
     const aligns = new Map();
+    const tabs = new Map();
+    for (const [id, el] of byId('tabPr')) {
+        // 여백과 같이 두 벌로 적는다. 앞의 것(HwpUnitChar)만 읽는다.
+        const items = childElements(el).map(node => (localName(node) === 'switch' ? descendants(node, 'tabItem')[0] : node))
+            .filter(node => node && localName(node) === 'tabItem')
+            .map(node => ({ posHwp: Number(node.getAttribute('pos')) || 0, type: node.getAttribute('type') || 'LEFT', leader: node.getAttribute('leader') || 'NONE' }));
+        const autoRight = el.getAttribute('autoTabRight') === '1';
+        if (items.length || autoRight) tabs.set(id, { items, ...(autoRight ? { autoRight } : {}) });
+    }
     const shapes = new Map();
     const spacings = new Map();
     for (const [id, el] of byId('paraPr')) {
@@ -182,6 +191,7 @@ function createSourceReader(headerDoc) {
             // 줄을 나누는 방식. 기본값(낱말 단위, 빈칸 줄이지 않음)과 다를 때만 적는다.
             ...(childElements(el, 'breakSetting')[0]?.getAttribute('breakNonLatinWord') === 'BREAK_WORD' ? { breakWord: true } : {}),
             ...(Number(el.getAttribute('condense')) ? { condense: Number(el.getAttribute('condense')) } : {}),
+            ...(tabs.has(el.getAttribute('tabPrIDRef')) ? { tabs: tabs.get(el.getAttribute('tabPrIDRef')) } : {}),
         });
     }
     // 글꼴 목록은 글자 종류(한글·영문·한자…)마다 따로 있다.
@@ -694,6 +704,32 @@ function blockTexts(block) {
 }
 
 /** 문단에 붙은 표·그림·글상자를 문서 순서대로 블록으로 만든다. scope는 바깥 표(없으면 null). */
+/**
+ * 왼쪽에 놓인 개체가 문단 왼쪽 끝에서 얼마나 떨어져 있는지. 앞에 글이 있으면 자리를 알 수 없어 0이다.
+ * 글자처럼 놓은 표는 문단 여백·앞 빈칸·바깥 여백만큼 밀리고, 떠 있는 표는 적힌 거리만큼 밀린다.
+ */
+function objectOffset(el, p, inline, charMap, source) {
+    const outer = Number(childElements(el, 'outMargin')[0]?.getAttribute('left')) || 0;
+    if (!inline) return outer + Math.max(0, Number(childElements(el, 'pos')[0]?.getAttribute('horzOffset')) || 0);
+    let spaces = 0;
+    for (const run of childElements(p, 'run')) {
+        const format = charMap.get(run.getAttribute('charPrIDRef'));
+        const face = source.typefaces[format?.typeface];
+        const width = (format?.sizePt || 10) * ((face?.ratio[0] ?? 100) / 2 + (face?.spacing[0] ?? 0));   // 빈칸은 반 글자
+        for (const node of childElements(run)) {
+            if (node === el) {
+                const { leftHwp = 0, intentHwp = 0 } = source.shape(p).paraShape || {};
+                return Math.max(0, Math.round(outer + leftHwp + Math.max(0, intentHwp) + spaces));
+            }
+            if (localName(node) !== 't') continue;
+            const text = readTextNode(node);
+            if (text.trim() || /[\n\t]/.test(text)) return 0;
+            spaces += text.length * width;
+        }
+    }
+    return 0;
+}
+
 function readObjects(p, scope, charMap, boldFaceIds, own, stats, source) {
     const out = [];
     const kinds = ['tbl', 'pic', 'drawText', 'textart'];
@@ -740,6 +776,8 @@ function readObjects(p, scope, charMap, boldFaceIds, own, stats, source) {
         if (caption?.getAttribute('side') === 'TOP') out.push(...captions);
         if (block) {
             if (block.type !== 'code') block.align = align;
+            const offsetHwp = block.type === 'table' && align === 'left' ? objectOffset(el, p, pos?.getAttribute('treatAsChar') === '1', charMap, source) : 0;
+            if (offsetHwp) block.offsetHwp = offsetHwp;
             if (block.type === 'image') { source.images.push(block); stats.images = (stats.images || 0) + 1; }
             out.push(block);
         }
