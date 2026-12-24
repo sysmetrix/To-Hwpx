@@ -73,6 +73,12 @@ function run(args) {
         const { readDocument } = await import('../js/core/node-input.js');
         const { pageSetup } = await readDocument(path.join(ROOT, 'tests/fixtures/docx-fidelity.docx'));
         note(own.includes(`width="${pageSetup.widthHwp}"`), '③ 원본 용지를 따름', own.slice(0, 80));
+        const headerOf = async file => (await JSZip.loadAsync(fs.readFileSync(file))).file('Contents/header.xml').async('string');
+        const spacing = path.join(TMP, 'spacing.docx'), spaced = path.join(TMP, 'spaced.hwpx'), plain = path.join(TMP, 'plain.hwpx');
+        fs.writeFileSync(spacing, await require('./docx-samples.js').makeSpacingDocx());
+        run([spacing, '-o', spaced]); run([spacing, '-o', plain, '--size', '12']);
+        const hanging = '<hc:intent value="-3000" unit="HWPUNIT"/><hc:left value="2000"';
+        note((await headerOf(spaced)).includes(hanging) && !(await headerOf(plain)).includes(hanging), '③ 원본 문단 간격을 쓰고, --size를 주면 앱의 간격을 씀');
         note(forced.includes('width="84188"') || forced.includes('width="84189"'), '③ --paper가 우선', forced.slice(0, 80));
     }
     // 구형 HWP — 이유 + 대안을 말하고 실패로 끝나야 한다

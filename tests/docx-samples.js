@@ -93,4 +93,42 @@ function makeBorderDocx() {
   });
 }
 
-module.exports = { packDocx, para, run, makeHiddenDocx, makeBorderDocx };
+/** 문단 모양: 들여쓰기·내어쓰기·간격(큰 쪽만·같은 스타일 사이 없음)·줄 간격 네 종류·탭·번호·빈 문단·표 스타일의 간격 */
+function makeSpacingDocx() {
+  const LONG = '여러 줄로 이어지는 긴 글입니다. 둘째 줄이 어디에서 시작하는지 보려고 일부러 길게 적었습니다. 한 번 더 이어 적어 석 줄이 되게 합니다. 이만하면 충분히 깁니다.';
+  const spacing = values => `<w:spacing ${Object.entries(values).map(([key, value]) => `w:${key}="${value}"`).join(' ')}/>`;
+  const item = (text, level = 0) => para(run(text), `<w:pStyle w:val="ListParagraph"/><w:numPr><w:ilvl w:val="${level}"/><w:numId w:val="1"/></w:numPr>`);
+  const cell = inner => `<w:tc><w:tcPr><w:tcW w:w="4500" w:type="dxa"/></w:tcPr>${inner}</w:tc>`;
+  return packDocx({
+    body: [
+      para(run('큰 제목'), '<w:pStyle w:val="Heading1"/>'),
+      para(run('기본 문단 하나. ' + LONG)),
+      para(run('첫 줄 들여쓰기. ' + LONG), '<w:wordWrap w:val="0"/><w:ind w:firstLine="400"/>'),
+      para(run('내어쓰기. ' + LONG), '<w:ind w:left="1000" w:right="600" w:hanging="600"/>'),
+      para(run('양쪽 맞춤. ' + LONG), `${spacing({ before: 480, after: 0 })}<w:jc w:val="both"/>`),
+      '<w:p/>',
+      para(run('고정 줄 간격 25pt. ' + LONG), spacing({ line: 500, lineRule: 'exact' })),
+      para(run('두 줄 간격. ' + LONG), spacing({ line: 480, lineRule: 'auto' })),
+      para(run('최소 30pt. ' + LONG), spacing({ line: 600, lineRule: 'atLeast' })),
+      item('번호 항목. ' + LONG), item('둘째 항목'), item('아래 수준 항목. ' + LONG, 1), item('셋째 항목'),
+      para(run('목차 줄') + '<w:r><w:tab/></w:r>' + run('12'), '<w:tabs><w:tab w:val="right" w:leader="dot" w:pos="9000"/></w:tabs>'),
+      `<w:tbl><w:tblPr><w:tblStyle w:val="Grid"/><w:tblW w:w="9000" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="4500"/><w:gridCol w:w="4500"/></w:tblGrid>
+        <w:tr>${cell(para(run('표 안의 글')))}${cell(para(run('가운데'), '<w:jc w:val="center"/>'))}</w:tr>
+        <w:tr>${cell(para(run('첫 문단')) + para(run('둘째 문단'), spacing({ before: 120 })))}${cell('<w:p/>')}</w:tr></w:tbl>`,
+      para(run('표 다음 문단')),
+      '<w:p/>',
+      '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>',
+    ].join(''),
+    parts: {
+      styles: '<w:styles><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="맑은 고딕" w:eastAsia="맑은 고딕" w:hAnsi="맑은 고딕"/><w:sz w:val="20"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="259" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>'
+        + '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>'
+        + '<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:before="280" w:after="80"/><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:sz w:val="32"/></w:rPr></w:style>'
+        + '<w:style w:type="paragraph" w:styleId="ListParagraph"><w:name w:val="List Paragraph"/><w:basedOn w:val="Normal"/><w:pPr><w:ind w:left="720"/><w:contextualSpacing/></w:pPr></w:style>'
+        + '<w:style w:type="table" w:default="1" w:styleId="TableNormal"><w:name w:val="Normal Table"/><w:tblPr><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr></w:style>'
+        + `<w:style w:type="table" w:styleId="Grid"><w:name w:val="Table Grid"/><w:basedOn w:val="TableNormal"/><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:tblPr>${borders('tblBorders', { top: 'single', left: 'single', bottom: 'single', right: 'single', insideH: 'single', insideV: 'single' })}</w:tblPr></w:style></w:styles>`,
+      numbering: '<w:numbering><w:abstractNum w:abstractNumId="0"><w:multiLevelType w:val="multilevel"/><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="800" w:hanging="400"/></w:pPr></w:lvl><w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="ganada"/><w:lvlText w:val="%2."/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="1200" w:hanging="400"/></w:pPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>',
+    },
+  });
+}
+
+module.exports = { packDocx, para, run, makeHiddenDocx, makeBorderDocx, makeSpacingDocx };

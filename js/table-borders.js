@@ -7,6 +7,8 @@
 
 'use strict';
 
+import { mergeParaProps, readWordProps } from './para-shape.js';
+
 const SIDES = ['top', 'left', 'bottom', 'right'];
 const EDGES = [...SIDES, 'insideH', 'insideV'];
 const ALIASES = { left: 'start', right: 'end' };
@@ -96,6 +98,17 @@ export function settleBorders(placed) {
 // 뒤로 갈수록 우선한다. 규격(ECMA-376 17.7.6)은 첫 열이 머리행보다 뒤지만 워드는 머리행을 위에 그린다.
 const PARTS = ['wholeTable', 'band1Vert', 'band2Vert', 'band1Horz', 'band2Horz', 'firstCol', 'lastCol', 'firstRow', 'lastRow', 'neCell', 'nwCell', 'seCell', 'swCell'];
 
+/** 칸 안쪽 여백(w:tblCellMar) → HWPUNIT */
+function marginsOf(el) {
+    const out = {};
+    for (const side of SIDES) {
+        const found = child(el, side) || (ALIASES[side] && child(el, ALIASES[side]));
+        const value = parseFloat(attr(found, 'w'));
+        if (value >= 0) out[side] = Math.round(value * 5);
+    }
+    return out;
+}
+
 /** styles.xml의 표 스타일 → Map(이름표 → {rowBand, colBand, parts}). 부모 스타일을 먼저 깔고 덮어쓴다. */
 export function readTableStyles(stylesDoc) {
     const nodes = new Map(Array.from(stylesDoc.getElementsByTagName('*')).filter(el => el.localName === 'style' && attr(el, 'type') === 'table').map(el => [attr(el, 'styleId'), el]));
@@ -119,6 +132,8 @@ export function readTableStyles(stylesDoc) {
         seen.add(id);
         const parent = resolve(attr(child(node, 'basedOn'), 'val'), seen) || { rowBand: 1, colBand: 1, parts: {} };
         const parts = { ...parent.parts };
+        const paraProps = mergeParaProps(parent.paraProps, readWordProps(child(node, 'pPr')));
+        const cellMargins = { ...parent.cellMargins, ...marginsOf(child(child(node, 'tblPr'), 'tblCellMar')) };
         const add = (name, el) => {
             const own = part(el);
             parts[name] = { ...parts[name], ...own, borders: { ...parts[name]?.borders, ...own.borders } };
@@ -127,12 +142,17 @@ export function readTableStyles(stylesDoc) {
         for (const el of children(node, 'tblStylePr')) if (PARTS.includes(attr(el, 'type'))) add(attr(el, 'type'), el);
         const tblPr = child(node, 'tblPr');
         const band = (name, fallback) => Number(attr(child(tblPr, name), 'val') || fallback) || 0;
-        const style = { rowBand: band('tblStyleRowBandSize', parent.rowBand), colBand: band('tblStyleColBandSize', parent.colBand), parts };
+        const style = { rowBand: band('tblStyleRowBandSize', parent.rowBand), colBand: band('tblStyleColBandSize', parent.colBand), parts, paraProps, cellMargins, isDefault: /^(?:1|true|on)$/i.test(attr(node, 'default')) };
         styles.set(id, style);
         return style;
     };
     for (const id of nodes.keys()) resolve(id);
     return styles;
+}
+
+/** 표에 적용된 표 스타일. 적지 않았으면 문서의 기본 표 스타일. 스타일이 없는 문서면 undefined */
+export function tableStyleOf(tblNode, styles) {
+    return styles?.get(attr(child(child(tblNode, 'tblPr'), 'tblStyle'), 'val')) || [...(styles?.values() || [])].find(style => style.isDefault);
 }
 
 /** w:tblLook — 표 스타일의 어느 부분을 켰는지. 옛 파일은 16진수 하나로만 적는다. */

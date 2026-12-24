@@ -9,6 +9,8 @@
  * RTF의 글자는 필요한 서식을 스스로 모두 적으므로, 스타일은 이름만 옮기고 서식은 글자에 적는다.
  * ===================================================================*/
 
+import { CJK } from './para-shape.js';
+
 const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
@@ -83,6 +85,7 @@ class Story {
         this.blocks = [];
         this.levels = [];           // 열려 있는 표. 0번이 바깥 표다
         this.runs = [];
+        this.faces = {};            // 지금 문단의 글꼴 {latin, korean}
         this.text = '';
         this.format = '';
         this.lastParagraph = -1;    // blocks에서 마지막 문단의 자리(구역 설정을 붙인다)
@@ -118,6 +121,7 @@ class Story {
         target.push(`<w:p>${all && `<w:pPr>${all}</w:pPr>`}${this.runs.join('')}</w:p>`);
         if (!depth) this.lastParagraph = target.length - 1;
         this.runs = [];
+        this.faces = {};
     }
 
     level(depth) {
@@ -156,6 +160,8 @@ class Story {
     }
 }
 
+// 여백을 적지 않은 표에 워드가 쓰는 칸 여백
+const TABLE_STYLE = '<w:style w:type="table" w:default="1" w:styleId="TableNormal"><w:tblPr><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr></w:style>';
 const padsXml = pads => ['top', 'left', 'bottom', 'right'].filter(side => side in pads).map(side => `<w:${side} w:w="${pads[side]}" w:type="dxa"/>`).join('');
 const RTF_LINES = {
     brdrs: 'single', brdrth: 'thick', brdrdb: 'double', brdrdot: 'dotted', brdrdash: 'dashed', brdrdashsm: 'dashSmallGap', brdrdashd: 'dotDash', brdrdashdd: 'dotDotDash', brdrdashdotstr: 'dashDotStroked',
@@ -295,6 +301,9 @@ class Reader {
         if (mode !== 'story' || !value) return;
         if (chr.deleted) return;
         if (chr.hidden) { if (value.trim()) this.seen.hidden++; return; }
+        // 줄 높이는 글꼴이 정한다. 문단에서 처음 나온 한글과 영문의 글꼴을 적어 둔다.
+        const kind = CJK.test(value) ? 'korean' : value.trim() ? 'latin' : '';
+        if (kind && !story.faces[kind]) story.faces[kind] = this.fonts.get(this.state.font ?? this.defaultFont)?.name.replace(/;.*$/, '').trim() || '';
         story.write(value, this.format());
     }
 
@@ -346,7 +355,7 @@ class Reader {
     branch(part, done) {
         const story = new Story(part);
         Object.assign(this.state, { mode: 'story', story, shape: null, inShape: false, field: null, chr: { size: this.normalSize || 24 }, par: {} });
-        this.state.end = state => done(story.finish(this.paragraphXml(state.par)), story);
+        this.state.end = state => done(story.finish(this.paragraphXml(state.par, story)), story);
     }
 
     run() {
@@ -647,6 +656,8 @@ class Reader {
             case 'pagebb': this.state.par = { ...par, breakBefore: on }; return true;
             case 'sl': this.state.par = { ...par, line: { value: Math.abs(number || 0), exact: number < 0, multiple: par.line?.multiple } }; return true;
             case 'slmult': this.state.par = { ...par, line: { ...par.line, multiple: number === 1 } }; return true;
+            case 'li': case 'ri': case 'fi': case 'sb': case 'sa': this.state.par = { ...par, [word]: number || 0 }; return true;
+            case 'sbauto': case 'saauto': case 'contextualspace': case 'nowwrap': this.state.par = { ...par, [word]: on }; return true;
             case 'cbpat': this.state.par = { ...par, fill: number || 0 }; return true;
             case 'brdrt': case 'brdrb': this.state.par = { ...par, border: word === 'brdrt' ? 'top' : 'bottom' }; return true;
             case 'brdrl': case 'brdrr': case 'box': case 'brdrbtw': case 'brdrbar': return true;
@@ -662,7 +673,27 @@ class Reader {
         }
     }
 
-    paragraphXml(par) {
+    /** 간격·들여쓰기. RTF는 문단마다 모두 적으므로 적지 않은 값은 0이다. */
+    spacingXml(par) {
+        const { li, ri, fi, line } = par;
+        const attributes = [par.sb && `w:before="${par.sb}"`, par.sbauto && 'w:beforeAutospacing="1"', par.sa && `w:after="${par.sa}"`, par.saauto && 'w:afterAutospacing="1"',
+            line?.value ? `w:line="${line.value}" w:lineRule="${line.multiple ? 'auto' : line.exact ? 'exact' : 'atLeast'}"` : this.normalLine?.value && 'w:line="240" w:lineRule="auto"'].filter(Boolean);
+        const sides = [li && `w:left="${li}"`, ri && `w:right="${ri}"`, fi && (fi < 0 ? `w:hanging="${-fi}"` : `w:firstLine="${fi}"`)].filter(Boolean);
+        return `${par.nowwrap ? '<w:wordWrap w:val="0"/>' : ''}${attributes.length ? `<w:spacing ${attributes.join(' ')}/>` : ''}${sides.length ? `<w:ind ${sides.join(' ')}/>` : ''}${par.contextualspace ? '<w:contextualSpacing/>' : ''}`;
+    }
+
+    /** 빈 문단의 크기와 줄 높이를 정하는 글꼴은 문단 기호에 적는다. */
+    markXml(story) {
+        const { font } = this.state;
+        const plain = font === undefined || font === null || font === this.defaultFont ? this.styleFont ?? this.defaultFont : font;
+        const name = story?.empty ? this.fonts.get(plain)?.name.replace(/;.*$/, '').trim() : '';
+        const { latin, korean } = name ? { latin: name, korean: name } : story?.faces || {};
+        const size = this.state.chr.size !== this.normalSize && story?.empty ? this.state.chr.size : 0;
+        const fonts = latin || korean ? `<w:rFonts${latin ? ` w:ascii="${esc(latin)}"` : ''}${korean ? ` w:eastAsia="${esc(korean)}"` : ''}/>` : '';
+        return fonts || size ? `<w:rPr>${fonts}${size ? `<w:sz w:val="${size}"/>` : ''}</w:rPr>` : '';
+    }
+
+    paragraphXml(par, story = this.state.story) {
         const fill = this.colors[par.fill];
         const tabs = (par.tabs || []).map(tab => `<w:tab w:val="${tab.type}"${tab.leader ? ` w:leader="${tab.leader}"` : ''} w:pos="${tab.at}"/>`).join('');
         // 제목 스타일에 딸린 번호는 제목으로 남기고 번호를 글자로 적는다. 글자가 없는 번호 모양은 번호가 없는 것이다.
@@ -670,7 +701,7 @@ class Reader {
         const numbered = !!(list && list.levels[par.level || 0]?.text);
         return `${par.style !== undefined ? `<w:pStyle w:val="${styleId(par.style)}"/>` : ''}${par.breakBefore ? '<w:pageBreakBefore/>' : ''}${par.frame ? `<w:framePr w:xAlign="${par.frame}"/>` : ''}`
             + `${numbered ? `<w:numPr><w:ilvl w:val="${par.level || 0}"/><w:numId w:val="${par.list}"/></w:numPr>` : ''}${par.border ? `<w:pBdr><w:${par.border} w:val="single" w:sz="4" w:space="1" w:color="auto"/></w:pBdr>` : ''}`
-            + `${fill ? `<w:shd w:val="clear" w:color="auto" w:fill="${fill}"/>` : ''}${tabs && `<w:tabs>${tabs}</w:tabs>`}${par.align ? `<w:jc w:val="${par.align}"/>` : ''}${par.outline < 9 ? `<w:outlineLvl w:val="${par.outline}"/>` : ''}`;
+            + `${fill ? `<w:shd w:val="clear" w:color="auto" w:fill="${fill}"/>` : ''}${tabs && `<w:tabs>${tabs}</w:tabs>`}${this.spacingXml(par)}${par.align ? `<w:jc w:val="${par.align}"/>` : ''}${par.outline < 9 ? `<w:outlineLvl w:val="${par.outline}"/>` : ''}${this.markXml(story)}`;
     }
 
     // ── 본문 ──
@@ -686,6 +717,8 @@ class Reader {
             case 'ansicpg': this.page = number || 1252; return;
             case 'mac': this.page = 10000; return;
             case 'deff': this.defaultFont = number || 0; return;
+            // 글꼴을 적지 않은 문단(빈 문단)에 쓰는 글꼴
+            case 'stshfloch': this.styleFont = number || 0; return;
             case 'par': story.paragraph(this.paragraphXml(par), this.depth()); return;
             case 'tab': this.text('\t'); return;
             case 'line': case 'lbr': this.text('\n'); return;
@@ -1003,7 +1036,7 @@ export async function rtfToDocx(buffer) {
     }
     const line = reader.normalLine;
     const spacing = line?.value ? `<w:spacing w:line="${line.value}" w:lineRule="${line.multiple ? 'auto' : line.exact ? 'exact' : 'atLeast'}"/>` : '';
-    zip.file('word/styles.xml', wrap('styles', `<w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="${reader.normalSize || 24}"/></w:rPr></w:rPrDefault><w:pPrDefault>${spacing && `<w:pPr>${spacing}</w:pPr>`}</w:pPrDefault></w:docDefaults>${reader.styles.join('')}`));
+    zip.file('word/styles.xml', wrap('styles', `<w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="${reader.normalSize || 24}"/></w:rPr></w:rPrDefault><w:pPrDefault>${spacing && `<w:pPr>${spacing}</w:pPr>`}</w:pPrDefault></w:docDefaults>${reader.styles.join('')}${TABLE_STYLE}`));
     zip.file('word/settings.xml', wrap('settings', reader.facing ? '<w:evenAndOddHeaders/>' : ''));
     if (reader.overrides.length || reader.oldBullets.length) {
         const abstract = reader.lists.map((list, i) => `<w:abstractNum w:abstractNumId="${i}">${list.levels.map((level, n) => `<w:lvl w:ilvl="${n}"><w:start w:val="${level.start}"/><w:numFmt w:val="${level.format}"/><w:lvlText w:val="${esc(level.text)}"/></w:lvl>`).join('')}</w:abstractNum>`).join('');
