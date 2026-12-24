@@ -2455,16 +2455,18 @@ async function validateRosterRows(page) {
   const base64 = fs.readFileSync(path.join(FIXTURES, 'sample.xlsx')).toString('base64');
   const found = await page.evaluate(async data => {
     const { readRows } = await import('/js/parsers.js');
-    const { matchRoster } = await import('/js/template.js');
+    const { matchRoster, readRoster, copyFileName } = await import('/js/template.js');
     const bytes = Uint8Array.from(atob(data), char => char.charCodeAt(0));
     const { sheets } = await readRows('xlsx', bytes.buffer);
     const roster = matchRoster(sheets, ['항 목', '분류', '없는 칸']);
     return { sheet: roster.sheet, columns: [...roster.columns], unused: roster.unused, entries: roster.entries,
-      none: matchRoster(sheets, ['없는 칸']) };
+      none: matchRoster(sheets, ['없는 칸']), notes: readRoster(sheets, ['항목', '성명'], { given: ['성명'] }).notes, file: copyFileName(' 가/나\t다 ', 4, 120) };
   }, base64);
   assert(found.none === null && found.sheet === '둘째 시트'
     && JSON.stringify(found.columns) === '[["항 목",1],["분류",0]]' && found.unused.join() === '금액',
   `roster: 시트와 열 이름을 잘못 짝지음 (${JSON.stringify(found)})`);
+  assert(found.notes.join('|') === '명단에서 채우는 칸: 항목|쓰지 않는 열: 분류, 금액' && found.file === '005_가나 다.hwpx',
+    `roster: 안내나 파일 이름이 다름 (${JSON.stringify([found.notes, found.file])})`);
   const last = found.entries.at(-1);
   assert(found.entries[0].join() === '사업비,강사료,500000' && last.join() === '사업비,재료비,30000',
     `roster: 병합한 칸이나 값이 다름 (${JSON.stringify(found.entries)})`);

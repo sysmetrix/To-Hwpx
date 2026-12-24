@@ -72,7 +72,8 @@ node js/core/cli.js notes.md -o 보고서.hwpx --font 함초롬바탕
 node js/core/cli.js data/*.csv --out-dir build --paper A3 --orientation landscape
 node js/core/cli.js 보고.md --template 기관양식.hwpx --check   # 양식의 글꼴·여백 사용, 읽기 쉬운 문서 점검
 node js/core/cli.js 신청서.hwpx --fields                        # 양식의 누름틀 이름 보기
-node js/core/cli.js 신청서.hwpx --fill 값.json -o 작성본.hwpx   # 누름틀 채우기 (웹앱 첫 화면의 '양식 채우기'와 같음. 엑셀 명단으로 여러 장 만들기는 웹앱에서만)
+node js/core/cli.js 신청서.hwpx --fill 값.json -o 작성본.hwpx   # 누름틀 채우기 (웹앱 첫 화면의 '양식 채우기'와 같음)
+node js/core/cli.js 수료증.hwpx --roster 명단.xlsx --out-dir 수료증   # 명단 한 줄에 한 장. -o 수료증_전체.hwpx면 한 문서로
 node js/core/cli.js --help
 ```
 
@@ -131,6 +132,7 @@ AI 에이전트가 한/글 설치 없이 HWPX를 만들 수 있습니다.
 | `draft_official_document` | 공문 초안 골격(두문·본문·결문) HWPX. 공식 별지 서식의 복제는 아님 |
 | `list_form_fields` | 양식의 누름틀 이름·안내문·현재 값을 보여 줌 |
 | `fill_form` | 누름틀에 글을 넣어 새 HWPX로 저장. 나머지 내용은 그대로 |
+| `fill_form_from_roster` | 엑셀·CSV 명단 한 줄에 양식 한 장씩 채움. 한 문서 또는 장마다 파일 |
 | `read_hwpx` | HWPX를 읽어 Markdown·HTML·IR로 반환 — 읽고 고쳐 다시 쓰기의 첫 단계 |
 | `get_ir_schema` | IR 스키마와 블록별 예시 반환 |
 

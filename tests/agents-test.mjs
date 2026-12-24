@@ -185,7 +185,7 @@ await check('MCP 이전 규격: 버전 협상, 취소, 깨진 줄, 입력이 닫
     assert.equal((await s.request('initialize', { protocolVersion: '2025-06-18', capabilities: {} })).result.protocolVersion, '2025-06-18');
     assert.equal((await s.request('initialize', { protocolVersion: '2099-01-01', capabilities: {} })).result.protocolVersion, '2025-11-25');
     const list = (await s.request('tools/list', {})).result;
-    assert(!('resultType' in list) && list.tools.length === 11, String(list.tools.length));
+    assert(!('resultType' in list) && list.tools.length === 12, String(list.tools.length));
     s.write('{깨진 줄\n');
     s.write({ id: 'gone', method: 'tools/call', params: { name: 'markdown_to_hwpx', arguments: { markdown: '취소' } } });
     s.write({ method: 'notifications/cancelled', params: { requestId: 'gone' } });
@@ -222,6 +222,33 @@ await check('MCP: 인자 검사, 덮어쓰기 거절, 누름틀 채우기', asyn
     assert.deepEqual([filled.structuredContent?.filled, filled.structuredContent?.missing], [['성명'], ['없음']], text(filled));
     assert((await section(at('작성.hwpx'))).includes('홍길동 &amp; 가'));
     assert((await call('fill_form', { path: at('양식.hwpx'), values: { 성명: '가' }, outputPath: at('양식.hwpx'), overwrite: true })).isError);
+
+    // 명단: 명령줄과 MCP가 같은 파일을 만든다. 제목 줄이 있고, 이름에 쓸 수 없는 글자와 빈칸이 섞인 명단이다.
+    fs.writeFileSync(at('명단.csv'), '\uFEFF교육 수료자,\n성 명,소속\n가/나,총무\n홍길동,\n');
+    const each = cli('양식.hwpx', '--roster', '명단.csv', '--out-dir', '수료증');
+    assert.equal(each.code, 0, each.err);
+    assert(/2장/.test(each.out) && /쓰지 않는 열: 소속/.test(each.err), each.out + each.err);
+    assert.deepEqual(fs.readdirSync(at('수료증')).sort(), ['01_가나.hwpx', '02_홍길동.hwpx']);
+    assert((await section(at('수료증/02_홍길동.hwpx'))).includes('<hp:t>홍길동</hp:t>'));
+    fs.rmSync(at('수료증/01_가나.hwpx'));
+    const again = cli('양식.hwpx', '--roster', '명단.csv', '--out-dir', '수료증');
+    assert(again.code === 1 && /02_홍길동/.test(again.err) && !fs.existsSync(at('수료증/01_가나.hwpx')), '하나라도 있으면 아무것도 만들지 않아야 함');
+    const byTeam = cli('양식.hwpx', '--roster', '명단.csv', '--out-dir', '소속별', '--name-column', '소속');
+    assert.deepEqual([byTeam.code, fs.readdirSync(at('소속별')).sort()], [0, ['01_총무.hwpx', '02.hwpx']], byTeam.err);
+    const joined = await call('fill_form_from_roster', { path: at('양식.hwpx'), rosterPath: at('명단.csv'), outputPath: at('한문서.hwpx'), values: { 없음: 'x' } });
+    assert.deepEqual([joined.structuredContent?.copies, joined.structuredContent?.files.length, joined.structuredContent?.issues], [2, 1, []], text(joined));
+    assert(joined.structuredContent.notes.includes('양식에 없는 이름: 없음'), text(joined));
+    const book = await JSZip.loadAsync(fs.readFileSync(at('한문서.hwpx')));
+    assert((await book.file('Contents/section0.xml').async('string')).includes('가/나') && (await book.file('Contents/section1.xml').async('string')).includes('홍길동'));
+    // 엑셀 명단도 묶음 안의 파일만으로 읽는다.
+    const itemForm = await JSZip.loadAsync(fs.readFileSync(at('양식.hwpx')));
+    itemForm.file('Contents/section0.xml', (await itemForm.file('Contents/section0.xml').async('string')).replace('name="성명"', 'name="항목"'));
+    fs.writeFileSync(at('항목양식.hwpx'), await itemForm.generateAsync({ type: 'nodebuffer' }));
+    const sheet = await call('fill_form_from_roster', { path: at('항목양식.hwpx'), rosterPath: path.join(ROOT, 'tests/fixtures/sample.xlsx'), outputDir: at('항목') });
+    assert(!sheet.isError && fs.readdirSync(at('항목')).includes('01_강사료.hwpx'), text(sheet));
+    for (const bad of [{}, { outputPath: at('a.hwpx'), outputDir: at('b') }, { outputPath: at('양식.hwpx'), overwrite: true }]) {
+        assert((await call('fill_form_from_roster', { path: at('양식.hwpx'), rosterPath: at('명단.csv'), ...bad })).isError, JSON.stringify(bad));
+    }
     s.proc.stdin.end();
     await s.closed;
 });
@@ -248,7 +275,7 @@ console.log(validation.pass, ir.blocks.some(block => block.type === 'table'));`)
     assert.equal(node(['use.js'], home).out.trim(), 'true true');
     const s = connect(path.join(home, 'node_modules/tohwpx/js/core/mcp-server.js'));
     const listed = await s.request('tools/list', { _meta: meta() });
-    assert(listed.result?.tools.length >= 11, JSON.stringify(listed).slice(0, 300));
+    assert(listed.result?.tools.length >= 12, JSON.stringify(listed).slice(0, 300));
     s.proc.stdin.end();
     await s.closed;
 });

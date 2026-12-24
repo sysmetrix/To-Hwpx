@@ -35,6 +35,7 @@ description: 한글(HWPX) 문서를 만들고, 읽고, 양식의 누름틀을 �
 | 한글 문서 읽기 | `tohwpx.mjs 공문.hwpx --to md -o 공문.md` |
 | 양식의 누름틀 보기 | `tohwpx.mjs 신청서.hwpx --fields` |
 | 누름틀 채우기 | `tohwpx.mjs 신청서.hwpx --fill 값.json -o 작성본.hwpx` |
+| 명단으로 여러 장(열 이름 = 누름틀 이름) | `tohwpx.mjs 수료증.hwpx --roster 명단.xlsx --out-dir 수료증` (한 문서로는 `-o 전체.hwpx`) |
 | 워드·엑셀·PPT·HTML·PDF 바꾸기 | `tohwpx.mjs 원본.docx -o 결과.hwpx` (엑셀은 보이는 시트 모두) |
 | 신구조문대비표(조·항·호 단위) | `tohwpx.mjs 개정안.txt --diff 현행.txt -o 대비표.hwpx` |
 | 구조 검사 | `tohwpx.mjs 문서.hwpx --verify` |

@@ -203,6 +203,12 @@ function run(args) {
     note(run([out1, '--verify']).code === 0, '⑧ --verify 정상 문서 통과');
     note(run([broken, '--verify']).code === 1, '⑧ --verify 깨진 문서는 종료 코드 1');
 
+    // ⑩ 명단: 받는 방법을 하나만 고르게 하고, 양식이 아닌 입력을 거절한다
+    for (const args of [['a.hwpx', '--roster', 'b.csv'], ['a.hwpx', '--roster', 'b.csv', '-o', 'c.hwpx', '--out-dir', 'd'], ['a.md', '--roster', 'b.csv', '-o', 'c.hwpx'], ['a.hwpx', '--name-column', '이름']]) {
+        const r10 = run(args);
+        note(r10.code === 2 && /--roster|--name-column/.test(r10.err), `⑩ 잘못된 명단 옵션 거절: ${args.slice(1).join(' ')}`, `code=${r10.code}`);
+    }
+
     // ⑨ --help / --version
     const r9 = run(['--help']);
     note(r9.code === 0 && /사용법/.test(r9.out), '⑨ --help', `code=${r9.code}`);
