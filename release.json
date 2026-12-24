@@ -1,6 +1,11 @@
 {
   "previous": {
+<<<<<<< HEAD
     "version": "4.22.20",
-    "commit": "adf4bc235031988ff38f38f3bd315c6ea83e17b3"
+    "commit": "0497ab47f0a99d73848f687d139cc6c1a4175698"
+=======
+    "version": "4.22.19",
+    "commit": "0497ab47f0a99d73848f687d139cc6c1a4175698"
+>>>>>>> origin/main
   }
 }
