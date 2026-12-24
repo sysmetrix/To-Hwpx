@@ -210,6 +210,13 @@ const CASES = [
     mustContain: ['[차트] 지역별 매출', '단계 5', '세부 과제', '그냥 글상자'],
   },
   {
+    name: 'pptx-text-style',
+    file: 'text-style.pptx',
+    format: 'PPTX',
+    minTables: 2,
+    mustContain: ['테마색', '어두운 배경의 흰 글자와 ', '둘째 문단', '합친 칸'],
+  },
+  {
     name: 'pptx',
     file: 'sample.pptx',
     format: 'PPTX',
@@ -481,6 +488,16 @@ async function validateHwpxPackage(page, zip, testCase) {
     const chartXml = await zip.file('Chart/chart1.xml')?.async('string');
     assert(/<hp:case hp:required-namespace="[^"]*ooxmlchart"><hp:chart [^>]*chartIDRef="Chart\/chart1\.xml"/.test(sectionXml) && contentHpf.includes('href="Chart/chart1.xml"')
       && chartXml && !/externalData|schemeClr val="accent|\sr:id=/.test(chartXml), `${testCase.name}: 한글 차트가 연결되지 않았거나 바깥 참조·테마 색 이름이 남음`);
+  }
+  if (testCase.name === 'pptx-text-style') {
+    const charColor = text => {
+      const id = new RegExp(`charPrIDRef="(\\d+)"><hp:t>${text}`).exec(sectionXml)?.[1];
+      return new RegExp(`<hh:charPr id="${id}"[^>]*textColor="([^"]+)"`).exec(headerXml)?.[1];
+    };
+    assert(charColor('어두운 칸') === '#FFFFFF' && charColor('구분') === '#FFFFFF' && charColor('어두운 배경') === '#000000' && charColor('노랑') !== '#FFFF00' && charColor('빨강') === '#C00000',
+      `${testCase.name}: 글자색이 바탕에 맞지 않음`);
+    assert(['156082', '1F3864', 'C1E5F5'].every(color => headerXml.includes(`faceColor="#${color}"`)), `${testCase.name}: 칸 바탕색이 빠짐`);
+    assert((sectionXml.match(/type="HYPERLINK"/g) || []).length === 3, `${testCase.name}: 링크 수가 다름`);
   }
   if (testCase.name === 'pptx') {
     assert((sectionXml.match(/<hc:img\b/g) || []).length === 1,

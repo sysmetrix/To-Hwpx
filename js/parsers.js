@@ -2899,17 +2899,137 @@ async function extractDocxTable(tblNode, context = {}) {
 //           실패 시 ppt/slides/slideN.xml 파일명 숫자 정렬로 폴백.
 //           슬라이드 안 p:spTree를 도형 순서대로 순회해 텍스트(p:sp)·표
 //           (p:graphicFrame의 a:tbl)·이미지(p:pic)를 각각 IR로 변환한다.
-//     한계: 레이아웃·애니메이션·도형(표/그림 제외)·발표자 노트는 다루지 않는다.
+//     글자 서식·링크·표 색은 직접 준 것만 옮긴다. 흰 종이에서 읽기 어려운 색은 버린다.
+//     한계: 레이아웃·애니메이션·도형(표/그림 제외)은 다루지 않는다.
 // ─────────────────────────────────────────────────────────────────────────
 
-/** 셀(a:tc) 텍스트 추출 — a:txBody 안의 a:p/a:r/a:t를 공백으로 이어붙임 */
-function pptxCellText(tc) {
-    const txBody = tc.getElementsByTagName('a:txBody')[0];
-    if (!txBody) return '';
-    const parts = Array.from(txBody.getElementsByTagName('a:p'))
-        .map(p => Array.from(p.getElementsByTagName('a:t')).map(t => t.textContent || '').join(''))
-        .filter(Boolean);
-    return sanitize(parts.join(' ').trim());
+/**
+ * 글자색을 옮길 최저 명도 대비(바탕은 흰 종이, 표 안에서는 칸 바탕색).
+ * 노랑·금색·연두·연회색은 이보다 낮아 버리고, 파워포인트 기본 강조색(초록·하늘·주황)은 남는다.
+ */
+const PPTX_MIN_CONTRAST = 2.2;
+
+const pptxChild = (node, ...names) => names.reduce((at, name) => Array.from(at?.childNodes || []).find(child => child.localName === name), node);
+const hexChannels = hex => [0, 2, 4].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
+
+function colorContrast(a, b) {
+    const [low, high] = [a, b].map(hex => hexChannels(hex)
+        .map(v => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+        .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0)).sort((x, y) => x - y);
+    return (high + 0.05) / (low + 0.05);
+}
+
+/** 색을 담은 요소(a:solidFill 등) → 'RRGGBB'. 정확히 알 수 없는 색은 짐작하지 않고 ''를 돌려준다. */
+function pptxColor(holder, palette) {
+    const node = Array.from(holder?.childNodes || []).find(child => /Clr$/.test(child.localName || ''));
+    if (!node) return '';
+    const value = node.getAttribute('val') || '';
+    const hex = { srgbClr: value, schemeClr: palette[value], sysClr: node.getAttribute('lastClr') }[node.localName];
+    if (!/^[\da-f]{6}$/i.test(hex || '')) return '';
+    let channels = hexChannels(hex);
+    for (const change of Array.from(node.childNodes).filter(child => child.nodeType === 1)) {
+        const amount = Number(change.getAttribute('val')) / 100000;
+        if (change.localName === 'alpha') {
+            channels = channels.map(v => v * amount + 1 - amount);
+        } else if (change.localName === 'lumMod' || change.localName === 'lumOff') {
+            // 색상과 채도는 두고 밝기(HSL의 L)만 바꾼다.
+            const [min, max] = [Math.min(...channels), Math.max(...channels)];
+            const light = (min + max) / 2;
+            const next = Math.min(1, Math.max(0, change.localName === 'lumMod' ? light * amount : light + amount));
+            const room = 1 - Math.abs(2 * light - 1);
+            const scale = room > 0 ? (1 - Math.abs(2 * next - 1)) / room : 0;
+            channels = channels.map(v => next + (v - light) * scale);
+        } else {
+            return '';
+        }
+    }
+    return channels.map(v => Math.round(Math.min(1, Math.max(0, v)) * 255).toString(16).padStart(2, '0')).join('').toUpperCase();
+}
+
+/** 색 이름(tx1·bg1·accent1…) → RGB. 어두운 서식은 마스터의 색 대응표에서 tx1을 흰색으로 바꿔 둔다. */
+function pptxPalette(slideDoc, inherited) {
+    const colors = inherited.colors || {};
+    const first = (docs, tag) => docs.map(doc => doc.getElementsByTagName(tag)[0]).find(Boolean);
+    const map = first([slideDoc, ...inherited], 'a:overrideClrMapping') || first(inherited, 'p:clrMap');
+    const palette = { ...colors };
+    for (const { name, value } of Array.from(map?.attributes || [])) if (colors[value]) palette[name] = colors[value];
+    return palette;
+}
+
+/**
+ * a:p → {text, runs, formatted}. 직접 준 서식만 옮긴다. 마스터에서 물려받은 굵기와 색은 디자인이라 적지 않는다.
+ * @param {{links:object, palette:object}} style 슬라이드의 링크 주소와 색 이름표
+ * @param {string} bg   글자 뒤의 바탕색
+ * @param {string} base 칸의 기본 글자색. 비어 있으면 검정
+ */
+function pptxRuns(p, { links, palette }, bg = 'FFFFFF', base = '') {
+    const runs = [];
+    for (const node of Array.from(p.getElementsByTagName('*'))) {
+        if (node.tagName === 'a:br') { runs.push({ text: '\n' }); continue; }
+        // a:fld는 날짜·쪽 번호처럼 저절로 바뀌는 글이다. 저장된 글자를 쓴다.
+        if (node.tagName !== 'a:r' && node.tagName !== 'a:fld') continue;
+        const text = sanitize(pptxChild(node, 't')?.textContent);
+        if (!text) continue;
+        const pr = pptxChild(node, 'rPr');
+        const flag = name => ['1', 'true'].includes(pr?.getAttribute(name));
+        const link = pptxChild(pr, 'hlinkClick');
+        const target = link && links[link.getAttributeNS(DOCX_NS_R, 'id') || link.getAttribute('r:id') || ''];
+        const href = /^(https?:|mailto:)/i.test(target || '') ? sanitize(target) : '';
+        const title = href && sanitize(link.getAttribute('tooltip') || '');
+        // 파워포인트는 링크에 준 글자색을 무시한다. "링크 색 대신 글자색"을 고른 링크만 예외다.
+        const ownColor = !href || Array.from(link.getElementsByTagName('*')).some(el => el.localName === 'hlinkClr' && el.getAttribute('val') === 'tx');
+        const color = ownColor ? pptxColor(pptxChild(pr, 'solidFill'), palette) : '';
+        const isDefault = base ? color === base : color === '000000' || color === palette.tx1?.toUpperCase();
+        runs.push({
+            text,
+            ...(flag('b') ? { bold: true } : {}),
+            ...(flag('i') ? { italic: true } : {}),
+            ...(!['none', ''].includes(pr?.getAttribute('u') || '') ? { underline: true } : {}),
+            ...(!['noStrike', ''].includes(pr?.getAttribute('strike') || '') ? { strike: true } : {}),
+            ...(color && !isDefault && colorContrast(color, bg) >= PPTX_MIN_CONTRAST ? { color: `#${color}` } : {}),
+            ...(href ? { href, ...(title ? { title } : {}) } : {}),
+        });
+    }
+    while (runs[0]?.text === '\n') runs.shift();
+    while (runs.at(-1)?.text === '\n') runs.pop();
+    const merged = mergeSameRuns(runs);
+    return { text: merged.map(run => run.text).join(''), runs: merged, formatted: merged.some(run => Object.keys(run).length > 1) };
+}
+
+/** 표 스타일이 정한 머리행의 바탕색과 글자색. 파워포인트는 쓰인 스타일을 tableStyles.xml에 함께 저장한다. */
+function pptxHeaderStyle(tblNode, { palette, tableStyles }) {
+    const tblPr = pptxChild(tblNode, 'tblPr');
+    const id = pptxChild(tblPr, 'tableStyleId')?.textContent.trim();
+    if (!id || !tableStyles || !['1', 'true'].includes(tblPr.getAttribute('firstRow'))) return {};
+    const style = Array.from(tableStyles.getElementsByTagName('a:tblStyle')).find(el => el.getAttribute('styleId') === id);
+    const row = pptxChild(style, 'firstRow');
+    return { bg: pptxColor(pptxChild(row, 'tcStyle', 'fill', 'solidFill'), palette), color: pptxColor(pptxChild(row, 'tcTxStyle'), palette) };
+}
+
+/** a:tc → 공통 셀. 서식이 없으면 {text}만 둔다. */
+function pptxCell(tc, style, header = {}) {
+    const tcPr = pptxChild(tc, 'tcPr');
+    const fill = Array.from(tcPr?.childNodes || []).find(child => /Fill$/.test(child.localName || ''));
+    const found = fill ? (fill.localName === 'solidFill' ? pptxColor(fill, style.palette) : '') : header.bg;
+    const bg = found && found !== 'FFFFFF' ? found : '';
+    // 칸 바탕이 어두우면 검은 글자가 보이지 않는다.
+    let base = '';
+    if (bg && header.color && colorContrast(header.color, bg) >= PPTX_MIN_CONTRAST) base = header.color;
+    else if (bg && isDarkColor(bg)) base = 'FFFFFF';
+    if (base === '000000') base = '';
+    const paras = Array.from(pptxChild(tc, 'txBody')?.getElementsByTagName('a:p') || []).map(p => {
+        const { text, runs, formatted } = pptxRuns(p, style, bg || undefined, base);
+        const align = { ctr: 'center', r: 'right' }[pptxChild(p, 'pPr')?.getAttribute('algn')];
+        return { type: 'para', text, ...(formatted ? { runs } : {}), ...(align ? { align } : {}) };
+    }).filter(para => para.text.trim());
+    const [only] = paras;
+    return {
+        text: paras.map(para => para.text).join('\n').trim(),
+        ...(bg ? { bg } : {}),
+        ...(base ? { color: `#${base}` } : {}),
+        // 문단이 여럿이거나 맞춤이 있으면 문단째 옮긴다.
+        ...(paras.length > 1 || only?.align ? { blocks: paras } : only?.runs ? { runs: only.runs } : {}),
+    };
 }
 
 /**
@@ -2917,12 +3037,13 @@ function pptxCellText(tc) {
  * PPTX 표는 병합된 칸도 각 열마다 별도 a:tc(hMerge="1"/vMerge="1")로 나오므로
  * DOCX(gridSpan 압축형)와 달리 매 a:tc가 논리 열 하나에 대응한다.
  */
-function extractPptxTable(tblNode) {
+function extractPptxTable(tblNode, style) {
     const rowEls = Array.from(tblNode.getElementsByTagName('a:tr'));
     if (!rowEls.length) return null;
 
-    const rawRows = rowEls.map(tr => Array.from(tr.getElementsByTagName('a:tc')).map(tc => ({
-        text: pptxCellText(tc),
+    const headerStyle = pptxHeaderStyle(tblNode, style);
+    const rawRows = rowEls.map((tr, r) => Array.from(tr.getElementsByTagName('a:tc')).map(tc => ({
+        cell: pptxCell(tc, style, r ? {} : headerStyle),
         colSpan: parseInt(tc.getAttribute('gridSpan') || '1', 10) || 1,
         hMerge: tc.getAttribute('hMerge') === '1',
         vMerge: tc.getAttribute('vMerge') === '1',
@@ -2938,14 +3059,15 @@ function extractPptxTable(tblNode) {
         for (const raw of rawRows[r]) {
             if (raw.hMerge || raw.vMerge) {
                 // 가로/세로 병합 연속 칸 — 출력 없음. 세로 병합이면 시작 셀 rowSpan만 증가.
-                if (raw.vMerge) {
+                // 가로로도 합친 칸은 첫 열에서 이미 셌다. 또 세면 위쪽 엉뚱한 칸이 늘어난다.
+                if (raw.vMerge && !raw.hMerge) {
                     const startKey = `${vMergeStart[logicalCol]}_${logicalCol}`;
                     if (mergeStartCells[startKey]) mergeStartCells[startKey].rowSpan++;
                 }
                 logicalCol++;
                 continue;
             }
-            const cell = { text: raw.text, colSpan: raw.colSpan, rowSpan: 1 };
+            const cell = { ...raw.cell, colSpan: raw.colSpan, rowSpan: 1 };
             vMergeStart[logicalCol] = r;
             mergeStartCells[`${r}_${logicalCol}`] = cell;
             outRow.push(cell);
@@ -3089,6 +3211,11 @@ async function parsePptxSlideItems(xmlText, zip, slidePath, imageCounterRef) {
     }
 
     relsMap.inherited = await readPptxInheritedStyles(zip, slideDir, relsMap, imageCounterRef);
+    if (imageCounterRef.tableStyles === undefined) {
+        const stylesFile = zip.file('ppt/tableStyles.xml');
+        imageCounterRef.tableStyles = stylesFile ? new DOMParser().parseFromString(await stylesFile.async('string'), 'application/xml') : null;
+    }
+    relsMap.style = { links: { ...relsMap }, palette: pptxPalette(doc, relsMap.inherited), tableStyles: imageCounterRef.tableStyles };
     const items = [];
     await collectPptxSpTreeItems(spTree, zip, relsMap, slideDir, imageCounterRef, items);
     return items;
@@ -3165,7 +3292,7 @@ async function collectPptxSpTreeItems(container, zip, relsMap, slideDir, imageCo
             const txBody = child.getElementsByTagName('p:txBody')[0];
             if (!txBody) continue;
             for (const p of Array.from(txBody.getElementsByTagName('a:p'))) {
-                const text = sanitize(Array.from(p.getElementsByTagName('a:t')).map(t => t.textContent).join(''));
+                const { text, runs, formatted } = pptxRuns(p, relsMap.style);
                 if (!text.trim()) continue;
                 const pPr = p.getElementsByTagName('a:pPr')[0];
                 const lvl = pPr ? parseInt(pPr.getAttribute('lvl') || '0', 10) || 0 : 0;
@@ -3174,14 +3301,15 @@ async function collectPptxSpTreeItems(container, zip, relsMap, slideDir, imageCo
                 const hasBuChar = !!(pPr && pPr.getElementsByTagName('a:buChar')[0]);
                 const inherited = isTitle || hasBuNone || hasBuAutoNum || hasBuChar ? '' : inheritedPptxBullet(child, ph, lvl, relsMap.inherited);
                 const bullet = !isTitle && !hasBuNone && (hasBuAutoNum || hasBuChar || inherited);
-                if (isTitle) items.push({ kind: 'title', text });
-                else if (bullet) items.push({ kind: 'listItem', text, level: Math.max(0, Math.min(lvl, 2)), ordered: hasBuAutoNum || inherited === 'num' });
-                else items.push({ kind: 'para', text });
+                // 제목은 제목 서식이 따로 있다. 글만 옮기고, 모양을 맞추려고 나눈 줄은 잇는다.
+                if (isTitle) items.push({ kind: 'title', text: text.replace(/[ \t]*\n[ \t]*/g, ' ') });
+                else if (bullet) items.push({ kind: 'listItem', text, runs, level: Math.max(0, Math.min(lvl, 2)), ordered: hasBuAutoNum || inherited === 'num' });
+                else items.push({ kind: 'para', text, ...(formatted ? { runs } : {}) });
             }
         } else if (local === 'graphicFrame') {
             const tbl = child.getElementsByTagName('a:tbl')[0];
             if (tbl) {
-                const table = extractPptxTable(tbl);
+                const table = extractPptxTable(tbl, relsMap.style);
                 if (table) items.push({ kind: 'table', table });
                 continue;
             }
@@ -3351,7 +3479,7 @@ async function parsePptx(arrayBuffer, docType = 'plain') {
             } else if (item.kind === 'listItem') {
                 listBuf.push({
                     text: item.text,
-                    runs: [{ text: item.text }],
+                    runs: item.runs,
                     level: item.level,
                     ordered: item.ordered,
                     marker: null,
@@ -3368,7 +3496,7 @@ async function parsePptx(arrayBuffer, docType = 'plain') {
                 ir.blocks.push(item.block);
             } else {
                 flushList();
-                ir.blocks.push({ type: 'para', text: item.text });
+                ir.blocks.push({ type: 'para', text: item.text, ...(item.runs ? { runs: item.runs } : {}) });
             }
         }
         flushList();
