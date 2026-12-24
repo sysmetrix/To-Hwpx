@@ -3038,11 +3038,51 @@ function detectHwpFormat(buffer) {
 const RHWP_CORE_URL = new URL('./vendor/rhwp-core-0.8.4/rhwp.js', import.meta.url).href;
 
 /**
- * HWP5(OLE2) 바이너리에서 본문 텍스트를 문단 단위로 추출.
- *   @rhwp/core의 HwpDocument는 원본 레코드를 직접 읽으므로 표/이미지/서식 등
- *   구조 정보까지는 다루지 않고 텍스트만 사용한다(TXT 포맷과 동일한 보존 수준).
+ * HWPX 바이트 → 원본 보존 IR. HWP5도 엔진이 HWPX로 바꿔 준 뒤 이 길을 쓴다.
+ * 표·병합·그림·번호·머리말·각주·구역을 옮기고, 읽을 내용이 없으면 null을 돌려준다.
  */
-async function parseHwp5WithRhwp(buffer, ir) {
+async function hwpxBytesToSourceIr(bytes, docType) {
+    const { hwpxToIr, coalesceBlocks } = await import('./core/hwpx-to-ir.js');
+    const { ir, notices, ownDocument } = await hwpxToIr(bytes, { embedAssets: true });
+    const names = { n: 0, lost: 0 };
+    const finish = blocks => coalesceBlocks(blocks).flatMap(block => {
+        if (block.type === 'table') {
+            for (const cell of [block.header || [], ...block.rows].flat()) if (cell.blocks) cell.blocks = finish(cell.blocks);
+        } else if (block.type === 'quote' && !block.blocks) {
+            return [{ type: 'quote', blocks: [{ type: 'para', text: block.text, runs: block.runs }] }];
+        } else if (block.type === 'image') {
+            try {
+                const meta = sniffRasterImage(block.data);
+                const size = block.widthHwp > 0 && block.heightHwp > 0 ? {} : imageSizeHwp(meta);
+                return [{ ...block, ...size, binName: `hwp-img${++names.n}.${meta.ext}`, mimeType: meta.mimeType, title: '', sourceFormat: 'hwp' }];
+            } catch (_) {
+                names.lost++;
+                return [];
+            }
+        }
+        return [block];
+    });
+    const out = { ...ir, title: ownDocument ? ir.title : '', doc_type: docType, blocks: finish(ir.blocks) };
+    if (!out.blocks.some(block => !['blank', 'section'].includes(block.type))) return null;
+    for (const notice of notices) addNotice(out, notice.code, notice.message, notice.count);
+    addNotice(out, 'IMAGE_NOT_EMBEDDED', IMAGE_LOST_MESSAGE, names.lost);
+    return out;
+}
+
+/** IR에 담긴 글자 수(빈칸 제외). 구조로 읽은 결과가 글을 빠뜨렸는지 견줄 때 쓴다. */
+function irTextLength(blocks) {
+    return (blocks || []).reduce((sum, block) => sum + (block.type === 'list'
+        ? irTextLength(block.items)
+        : block.type === 'table' ? irTextLength([block.header || [], ...block.rows].flat())
+            : block.type === 'quote' ? irTextLength(block.blocks)
+                : String(block.text || '').replace(/\s+/g, '').length), 0);
+}
+
+/**
+ * HWP5(OLE2) 바이너리를 읽는다. @rhwp/core가 원본 레코드를 HWPX로 바꾸면 그 구조를 IR로 옮긴다.
+ * 바꾸지 못했거나 본문 글이 줄었으면 예전처럼 글만 문단 단위로 읽고 그 사실을 알린다.
+ */
+async function parseHwp5WithRhwp(buffer, ir, docType) {
     // CFBF(OLE2) 헤더 섹터는 항상 512바이트 — 이보다 작으면 유효한 구조가 될 수 없으므로
     // WASM 엔진을 내려받기 전에 즉시 거부한다(손상 파일에서 불필요한 네트워크 요청 방지).
     if (buffer.byteLength < 512) {
@@ -3077,6 +3117,13 @@ async function parseHwp5WithRhwp(buffer, ir) {
                 ir.blocks.push({ type: 'para', text });
             }
         }
+        try {
+            const source = await hwpxBytesToSourceIr(doc.exportHwpx(), docType);
+            if (source && irTextLength(source.blocks) >= irTextLength(ir.blocks)) return source;
+        } catch (err) {
+            console.warn('[HWP] 구조를 읽지 못해 글만 옮깁니다.', err);
+        }
+        addNotice(ir, 'HWP_TEXT_ONLY', '이 문서는 표·그림을 읽지 못해 본문 글만 옮겼습니다. 한글에서 HWPX로 저장하면 원본 그대로 쓸 수 있습니다.');
     } finally {
         doc.free();
     }
@@ -3089,15 +3136,15 @@ async function parseHwp5WithRhwp(buffer, ir) {
 
 /**
  * HWP/HWPX 파서
- *   ZIP 형식이면 JSZip으로 열어 XML 섹션에서 텍스트 추출 시도
- *   OLE2(HWP5)이면 @rhwp/core(WASM)로 본문 텍스트 추출
+ *   ZIP 형식(HWPX)이면 구조를 그대로 읽고, 규격에서 벗어난 파일이면 XML 섹션의 글과 표만 읽는다.
+ *   OLE2(HWP5)이면 @rhwp/core(WASM)로 HWPX를 만든 뒤 같은 방법으로 읽는다.
  */
 async function parseHwp(buffer, docType = 'plain') {
     const ir = emptyIR('HWP 문서', docType);
     const fmt = detectHwpFormat(buffer);
 
     if (fmt === 'ole2') {
-        return await parseHwp5WithRhwp(buffer, ir);
+        return await parseHwp5WithRhwp(buffer, ir, docType);
     }
 
     if (fmt === 'zip') {
@@ -3114,6 +3161,13 @@ async function parseHwp(buffer, docType = 'plain') {
             });
             if (totalUncompressed > 50 * 1024 * 1024) {
                 throw new Error('압축 해제 크기 초과 (50MB): 처리 거부');
+            }
+
+            try {
+                const source = await hwpxBytesToSourceIr(buffer, docType);
+                if (source) return source;
+            } catch (err) {
+                console.warn('[HWPX] 구조를 읽지 못해 글과 표만 옮깁니다.', err);
             }
 
             // HWPX 섹션 파일 패턴 (Contents/section0.xml 등)

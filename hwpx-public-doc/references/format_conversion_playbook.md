@@ -730,18 +730,22 @@ DrawOPS는 pdf.js가 내보내지 않으므로 숫자로 적을 수밖에 없다
 
 보존:
 
-- HWPX 오업로드 시 내부 XML 본문 텍스트와 일부 표(기존 ZIP 경로, 변경 없음)
-- HWP5(OLE2) 바이너리는 v4.10.27부터 `@rhwp/core`(Rust+WASM, MIT)를 사용하며, 상용화 게이트 이후 0.8.4 JS/WASM을 `js/vendor/rhwp-core-0.8.4/`에 고정해 같은 서비스 도메인에서 동적 import한다.
-  문단 단위 본문 텍스트를 추출한다. 표·이미지·글머리·서식 등 구조 정보는 다루지 않는다
-  (TXT 포맷과 동일한 보존 수준 — 텍스트만).
+- v4.22.12부터 HWP5와 HWPX가 같은 길을 쓴다. HWP5는 `@rhwp/core`(0.8.4, `js/vendor/`에 고정, 필요할 때만 동적 import)의
+  `exportHwpx()`로 HWPX를 만들고, `hwpxToIr(bytes, {embedAssets: true})`가 표·병합·열 너비·테두리·바탕색·표 안의 표와 그림,
+  그림 바이트, 문단 모양(`paraShape`), 글자 크기, 자동 번호 글자, 링크, 각주·미주, 구역·다단·머리말을 IR로 옮긴다.
+- 자동 번호는 `hh:numbering`과 `hh:bullet` 정의를 문서 순서대로 세어 글자로 넣는다. 둘째 줄이 번호 뒤에 맞도록 내어쓴다(`paraShape.hang`).
+- 문단 여백은 `hp:switch`의 앞쪽 값(HwpUnitChar)을 쓴다. 뒤쪽 `hp:default` 값은 두 배로 적혀 있다.
+- 렌더 옵션은 `paragraphSpacing: 'source'`(간격을 더하지 않음)와 `renderDocumentTitle: 'metadata'`(제목을 본문에 찍지 않음)다. 본문 순서를 바꾸지 않는다.
+- 구조로 읽은 글자 수가 엔진이 준 본문 글자 수보다 적으면 글만 옮기는 예전 방법으로 돌아가고 `HWP_TEXT_ONLY`로 알린다.
 - CFBF(OLE2) 헤더 섹터는 항상 512바이트이므로, 그보다 작은 버퍼는 WASM을 내려받기 전에
   즉시 거부한다(손상 파일에서 불필요한 네트워크 요청 방지, `parseHwp5WithRhwp()` 상단).
 - 암호 보호·손상된 HWP5는 `new HwpDocument()` 생성자가 던지는 예외를 잡아 안내 메시지로 변환한다.
 
 주의:
 
-- HWP5는 여전히 텍스트만 나온다. 서식·표·이미지까지 보존하고 싶다면 한컴오피스에서 HWPX로
-  다시 저장하도록 안내한다(카드의 tip/links는 유지).
+- 옮기지 않는 것: 글꼴 종류와 자간(줄 나눔이 달라져 쪽 수가 늘 수 있다), 글상자·글맵시의 위치와 모양, 차트·동영상, 목차 점선, 쪽 번호 감추기, WMF/EMF 그림.
+- 바탕색을 옮기지 못한 곳의 흰 글자는 색을 뺀다. 그대로 두면 보이지 않는다.
+- 검증: `npm run test:hwp-input`(한글 2024가 저장한 표본 3개, `tests/fixtures/hwp-*.hwp`). 읽기 규칙을 바꾸면 실제 공문서로 원본 PDF와 글자 수·쪽 수를 견준다.
 - 이미 HWPX인 파일은 변환보다 원본 사용을 권장한다.
 - HWP/HWPX 안내를 카드나 실패 메시지에서 과장하지 않는다 — "텍스트 추출됨"과 "서식까지 보존됨"을 구분한다.
 - `@rhwp/core`는 이 앱이 이미 "정밀 미리보기" iframe(`https://edwardkim.github.io/rhwp/`)으로 쓰던

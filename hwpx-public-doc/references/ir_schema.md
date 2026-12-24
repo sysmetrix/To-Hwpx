@@ -35,6 +35,8 @@ node scripts/tohwpx.mjs 문서.json --json-ir -o 문서.hwpx
 
 어느 블록이든 `breakBefore: "page"`(쪽 나눔) 또는 `"column"`(단 나눔)을 붙일 수 있다. 첫 구역의 `columns`·`header`·`footer`·`pageNumber`·`pageStart`는 최상위에 적는다. `columns`는 `{count, gapHwp, line, sizes: [{width, gap}], balanced}`이고 길이 단위는 1/7200인치다(1mm ≈ 283).
 
+HWP·HWPX 입력은 원본 모양을 옮기려고 다음 값을 더 쓴다. 직접 IR을 쓸 때는 필요 없다. `paraShape`(문단·제목·빈 줄·목록 항목의 `{align, leftHwp, rightHwp, intentHwp, prevHwp, nextHwp, spacingType, spacing, hang}`)와 제목의 `keepRunFormat`은 `preserveSourceTypography`일 때, 칸의 `borders`(네 변의 `{type, width, color}`)는 표 스타일이 `standard`일 때 쓴다. 목록 항목의 `bullet`은 글머리표 글자다.
+
 합친 칸에 가려지는 자리는 행에서 뺀다. 칸 안에 문단·목록·표를 넣으려면 `blocks`를 쓴다.
 
 ## 글자 조각(run)

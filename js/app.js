@@ -126,6 +126,7 @@ const SUPPORTED_EXTENSIONS = new Set([
     'md', 'markdown', 'html', 'htm', 'txt', 'text',
     'csv', 'xlsx', 'xls', 'json', 'ipynb', 'docx', 'pptx', 'hwp', 'hwpx', 'pdf',
 ]);
+const HWP_EXTENSIONS = new Set(['hwp', 'hwpx']);
 const BINARY_EXTENSIONS = new Set(['xlsx', 'xls', 'docx', 'pptx', 'hwp', 'hwpx', 'pdf']);
 const FORMAT_MAX_MB = Object.freeze({ xlsx: 20, xls: 20, pdf: 50 });
 const SUPPORTED_FORMAT_LABEL = 'PDF, MD, DOCX, PPTX, HTML, CSV/XLSX, JSON, TXT, HWP, IPYNB';
@@ -1018,8 +1019,8 @@ function updateFormatExpectation(ext, waiting = false) {
         xls:      { ok: ['처음 보이는 시트의 표·날짜'],                           warn: ['여러 시트·수식·차트·이미지'] },
         json:     { ok: ['객체·배열·키-값 표'],                               warn: ['레이아웃·타입 의미·들여쓰기'] },
         ipynb:    { ok: ['마크다운 셀', '코드 셀·텍스트 출력'],               warn: ['차트 위젯', '일부 복잡한 수식'] },
-        hwp:      { ok: [],                                                    warn: ['HWP5 바이너리 제한', '이미지·개체'] },
-        hwpx:     { ok: ['원본 HWPX 직접 사용 권장'],                         warn: ['재변환 시 서식 손실'] },
+        hwp:      { ok: ['표·병합·그림', '번호·들여쓰기·각주'],                    warn: ['글꼴 종류', '글상자 위치·차트'] },
+        hwpx:     { ok: ['표·병합·그림', '원본 HWPX 직접 사용 권장'],            warn: ['글꼴 종류', '글상자 위치·차트'] },
     };
     const chipData = FORMAT_CHIPS[ext] || { ok: ['텍스트 중심'], warn: ['복잡한 서식·이미지'] };
 
@@ -1114,7 +1115,8 @@ function applyDocumentTitlePolicy(ir, file, customTitle, titleSource, titleBodyP
     const ext = getFileExtension(file?.name || '');
     const parsedTitle = normalizeTitleCandidate(ir.title);
     const direct = normalizeTitleCandidate(customTitle);
-    const keepFirstTitleInBody = titleBodyPolicy === 'keep';
+    // 한글 문서는 원본 본문이 기준이다. 제목 줄을 옮기거나 빼지 않는다.
+    const keepFirstTitleInBody = titleBodyPolicy === 'keep' || HWP_EXTENSIONS.has(ext);
     const firstTitle = findFirstDocumentTitleCandidate(ir);
     const removeFirstHeadingFromBody = (titleText) => {
         if (keepFirstTitleInBody || !Array.isArray(ir.blocks)) return;
@@ -1416,14 +1418,16 @@ const FORMAT_INFO = {
     hwp: {
         icon: '🇰🇷', name: '한글 문서 (HWP)',
         quality: '★★☆', available: true, badge: '베타',
-        desc: '구형 HWP5 바이너리도 본문 텍스트를 문단 단위로 추출하는 베타 입력입니다. HWPX는 변환 대상이 아니라 한컴오피스에서 바로 열 수 있는 출력 형식입니다.',
-        tech: 'ZIP(HWPX 오업로드)이면 내부 XML/텍스트 추출, OLE2(HWP5)이면 @rhwp/core(WASM) 엔진으로 본문 레코드에서 텍스트 추출 → IR',
+        desc: '구형 HWP 문서의 글과 표, 그림, 번호, 머리말, 각주를 HWPX로 옮기는 베타 입력입니다. HWPX는 변환 대상이 아니라 한컴오피스에서 바로 열 수 있는 출력 형식입니다.',
+        tech: 'OLE2(HWP5)이면 @rhwp/core(WASM) 엔진이 HWPX 구조로 바꾸고, ZIP(HWPX)이면 바로 읽음 → 표·그림·문단 모양을 IR로 정리 → HWPX',
         features: [
-            'HWPX를 잘못 업로드한 경우 내부 XML 본문 텍스트와 일부 표를 읽을 수 있음',
-            '구형 HWP5 바이너리에서도 문단 단위 본문 텍스트를 추출(암호 보호·손상 파일은 재저장 안내)',
+            '표: 가로·세로 병합, 열 너비, 테두리, 칸 바탕색, 표 안의 표와 그림',
+            '문단: 자동 번호와 글머리표, 들여쓰기, 정렬, 줄 간격, 글자 크기·색·굵게·밑줄, 링크',
+            '문서: 용지·여백, 구역, 다단, 머리말·꼬리말, 쪽 번호, 각주·미주, 본문 그림',
+            '암호 보호·손상 파일은 다시 저장하는 방법을 안내',
             '일반적으로 한글 문서는 한컴오피스에서 HWPX로 저장하는 편이 서식까지 보존되어 가장 안전',
         ],
-        limits: ['HWP5 표·이미지·글머리·서식 등 구조 정보는 제외되고 본문 텍스트만 추출됨', '암호 보호 문서는 열 수 없음', '이미 HWPX인 파일은 변환보다 원본 사용을 권장'],
+        limits: ['글꼴은 고른 글꼴 하나로 바뀌고 자간이 원본과 달라 줄·쪽 나눔이 다를 수 있음', '글상자·글맵시는 글만 본문으로 옮기고, 차트·동영상, 목차 점선, 첫 쪽 번호 감추기는 옮기지 않음', '암호 보호 문서는 열 수 없음', '이미 HWPX인 파일은 변환보다 원본 사용을 권장'],
         tip: {
             title: '💡 한글에서 HWPX로 직접 저장하는 더 쉬운 방법',
             steps: [
@@ -1580,7 +1584,7 @@ const FORMAT_QUALITY_METRICS = {
     csv:   { conversion: 82, success: 94, risk: '낮음',     next: 'XLSX 다중 시트 선택, 셀 병합/색상 일부 보존을 별도 옵션으로 확장한다.' },
     json:  { conversion: 76, success: 90, risk: '중간',     next: '깊은 중첩 요약 규칙과 큰 JSON 스트리밍/샘플링 미리보기를 추가한다.' },
     ipynb: { conversion: 78, success: 88, risk: '중간',     next: '차트 라이브러리 위젯 출력, 실행 결과 접기 옵션을 단계적으로 추가한다.' },
-    hwp:   { conversion: 55, success: 75, risk: '중간',     next: '@rhwp/core로 표·이미지·글머리 구조까지 읽어오면 보존률이 추가로 오른다. HWPX 재저장 안내는 최고 품질 경로로 계속 유지한다.' },
+    hwp:   { fileDiagnostic: true, risk: '파일별', next: '글꼴 종류·자간과 목차 점선을 옮기면 쪽 나눔이 원본에 더 가까워진다. HWPX 재저장 안내는 최고 품질 경로로 계속 유지한다.' },
 };
 
 const QUALITY_HISTORY = [
@@ -4812,12 +4816,12 @@ function getConversionSummaryForExt(ext) {
             lossy: '실행 상태, 차트 라이브러리 위젯 출력, 메타데이터, 일부 복잡한 LaTeX 수식(원문 글자로 남김)',
         },
         hwp: {
-            preserved: 'HWP5 본문 텍스트를 문단 단위로 추출, HWPX 오업로드 시 XML 텍스트와 일부 표',
-            lossy: 'HWP5 표·이미지·글머리·서식, HWPX 재변환 시 원본 스타일·개체·세밀한 레이아웃',
+            preserved: '본문 글, 표(병합·열 너비·테두리·바탕색·표 안의 표와 그림), 그림, 자동 번호·글머리표, 들여쓰기·정렬·줄 간격, 글자 크기·색, 링크, 각주·미주, 용지·구역·다단, 머리말·꼬리말·쪽 번호',
+            lossy: '글꼴 종류와 자간, 글상자·글맵시의 위치와 모양, 차트·동영상, 목차 점선, WMF/EMF 그림',
         },
         hwpx: {
-            preserved: '이미 HWPX이므로 원본 사용 권장, 필요 시 텍스트 일부 재구성',
-            lossy: '재변환 시 원본 스타일, 이미지, 개체, 세밀한 레이아웃',
+            preserved: '이미 HWPX이므로 원본 사용 권장. 다시 변환하면 글·표·그림·번호·문단 모양을 옮김',
+            lossy: '글꼴 종류와 자간, 글상자·글맵시의 위치와 모양, 차트·동영상, 목차 점선, WMF/EMF 그림',
         },
     };
     return summaries[ext] || {
@@ -4838,8 +4842,11 @@ function hasSourceFormatting(ext) {
 function effectiveBuildOptionsForFile(file) {
     const ext = getFileExtension(file?.name || '');
     const policy = state.stylePolicy || 'balanced';
-    const docxFidelityOptions = ext === 'docx'
-        ? { preserveSourcePageSetup: true, preserveSourceTypography: true, renderDocumentTitle: false }
+    // 한글 문서의 제목은 문서 정보에만 넣는다. 직접 적은 제목은 본문 위에 찍는다.
+    const hwpTitle = HWP_EXTENSIONS.has(ext) && state.titleSource !== 'custom' ? 'metadata' : false;
+    const sourceFidelityOptions = ext === 'docx' || HWP_EXTENSIONS.has(ext)
+        ? { preserveSourcePageSetup: true, preserveSourceTypography: true, renderDocumentTitle: hwpTitle,
+            ...(HWP_EXTENSIONS.has(ext) ? { paragraphSpacing: 'source' } : {}) }
         : {};
     if (policy === 'app' || !hasSourceFormatting(ext)) {
         return {
@@ -4851,7 +4858,7 @@ function effectiveBuildOptionsForFile(file) {
             imageMaxWidth: state.imageMaxWidth,
             imageAlign: state.imageAlign,
             pageNumber: state.pageNumber,
-            ...docxFidelityOptions,
+            ...sourceFidelityOptions,
         };
     }
     if (policy === 'balanced') {
@@ -4864,7 +4871,7 @@ function effectiveBuildOptionsForFile(file) {
             imageMaxWidth: state.imageMaxWidth,
             imageAlign: state.imageAlign,
             pageNumber: state.pageNumber,
-            ...docxFidelityOptions,
+            ...sourceFidelityOptions,
         };
     }
     // 원본 우선(source): IR에 이미 포함된 단락 정렬·글자색·이미지 위치를 그대로 쓴다.
@@ -4877,7 +4884,7 @@ function effectiveBuildOptionsForFile(file) {
         linkStyle: 'blue',
         imageMaxWidth: 100,
         pageNumber: state.pageNumber,
-        ...docxFidelityOptions,
+        ...sourceFidelityOptions,
     };
 }
 
@@ -6115,7 +6122,7 @@ function irListToHtml(block) {
         let marker;
         if (it.task) marker = it.checked ? '☑' : '☐';
         else if (ordered) marker = typeof it.marker === 'string' ? it.marker : `${it.marker != null ? it.marker : (++auto)}.`;
-        else marker = '•';
+        else marker = it.bullet || '•';
         const content = Array.isArray(it.runs) && it.runs.length ? irRunsToHtml(it.runs) : cell(it);
         h += `<div class="ir-li" data-ir-indent="${level}">${escHtml(marker)} ${content}</div>`;
         for (const cb of (it.codeBlocks || [])) h += `<pre class="ir-code"><code>${escHtml(cb.text || '')}</code></pre>`;
