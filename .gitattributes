@@ -1,3 +1,5 @@
 # Third-party runtime assets are hash-verified byte-for-byte.
 # Never rewrite line endings on Windows checkout.
 js/vendor/** -text
+# Word keeps binary-looking text in RTF; keep the samples byte-for-byte.
+tests/fixtures/*.rtf -text

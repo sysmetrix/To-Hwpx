@@ -431,6 +431,48 @@ async function main() {
     check(items(ir).join(' // ') === '0:1 첫째 항목 / 0:2 둘째 항목 / 1:2.1 둘째의 아래 / 1:2.2 둘째의 아래 2 / 0:3 셋째 항목 // 0:4 넷째로 이어지는 항목 / 0:- 글머리 하나 / 0:- 글머리 둘', '워드 ODT 여러 수준 번호가 끊겼다 이어짐', items(ir).join(' // '));
     check(JSON.stringify(ir.blocks).includes('{{a} over {b}} + sqrt {x ^{2} + 1}') && ir.blocks.find(b => b.breakBefore === 'page')?.runs[0].text === '쪽 나눔 뒤의 글' && !ir.blocks[0].breakBefore && !/새면안되는|비밀/.test(JSON.stringify(ir)), '워드 ODT 수식·쪽 나눔·주석과 지운 글 제외', JSON.stringify(ir.blocks));
 
+    // ── RTF: 워드·한글이 저장한 파일 ──
+    const rtf = text => Buffer.from(text, 'latin1');
+    const words = value => value.blocks.map(b => (b.runs ? line(b) : b.text || b.type));
+    ir = await parse('word.rtf', fs.readFileSync(path.join(ROOT, 'tests/fixtures/word.rtf')));
+    check(ir.blocks[0].type === 'heading' && ir.blocks[0].text === '사업 개요' && JSON.stringify(ir).includes('漢字와 “따옴표” – 대시, 😀 이모지.') && !/비밀/.test(JSON.stringify(ir)), '워드 RTF 제목·한자·이모지, 숨긴 글이 새지 않음', JSON.stringify(ir.blocks.slice(0, 3)));
+    check(items(ir).join(' // ') === '0:1 번호 하나 / 0:2 번호 둘 / 0:3 아래 수준 / 0:- 글머리 하나 / 0:- 글머리 둘', '워드 RTF 목록', items(ir).join(' // '));
+    const rtfTable = ir.blocks.find(b => b.type === 'table');
+    check(rtfTable.columnWidthsHwp.length === 3 && rtfTable.header[0].bg === '00B0F0' && rtfTable.rowMeta[0].repeatHeader && rtfTable.rows[0][0].rowSpan === 2 && rtfTable.rows[0][2].blocks.some(b => b.type === 'table' && b.rows[0][1].text === '안4') && rtfTable.rows[2][1].colSpan === 2,
+      '워드 RTF 표 병합·표 속의 표·머리행', JSON.stringify(rtfTable));
+    const rtfSections = ir.blocks.filter(b => b.type === 'section');
+    check(ir.header === '기관 이름' && ir.firstPage?.header === '첫 쪽 머리글' && ir.pageNumber === 'center' && rtfSections[0].continuous && rtfSections[0].columns.count === 2 && rtfSections[1].pageSetup.orientation === 'landscape' && rtfSections[1].header === '가로 머리글',
+      '워드 RTF 구역·다단·머리글', JSON.stringify(rtfSections));
+    check(ir.typography.baseFontSizePt === 11 && ir.audit.sourceFormat === 'rtf' && codes(ir).join() === 'FIRST_PAGE_AREA_BOXED,HIDDEN_TEXT_SKIPPED' && /각주 내용입니다/.test(JSON.stringify(ir)) && /\[주석\] 검토자: 확인 바람/.test(JSON.stringify(ir)), '워드 RTF 각주·주석·알림', JSON.stringify(ir.notices));
+    ir = await parse('office.rtf', fs.readFileSync(path.join(ROOT, 'tests/fixtures/office.rtf')));
+    check(ir.title === '오픈 문서 변환 시험' && ir.pageNumber === 'center' && items(ir)[0] === '0:1 첫째 항목 / 0:2 둘째 항목 / 1:2.1 둘째의 아래 / 1:2.2 둘째의 아래 2 / 0:3 셋째 항목'
+      && ir.blocks.filter(b => b.type === 'image').map(b => `${b.mimeType} ${b.widthHwp}`).join() === 'image/png 15000,image/emf 9900' && JSON.stringify(ir).includes('{{a} over {b}} + sqrt') && !/지운글비밀/.test(JSON.stringify(ir)),
+    '워드 RTF 문서 제목·여러 단계 번호·그림·수식·상자 속 쪽 번호', JSON.stringify({ title: ir.title, page: ir.pageNumber, items: items(ir) }));
+    ir = await parse('hancom.rtf', fs.readFileSync(path.join(ROOT, 'tests/fixtures/hancom.rtf')));
+    check(ir.blocks.some(b => b.type === 'heading' && b.text === '사업 개요') && ir.header === '기관 이름' && ir.blocks.some(b => b.text === '첫 쪽 머리글' || b.runs?.some(run => run.text.includes('첫 쪽 머리글'))) && ['R1C1', 'R2C2', '안4', 'R4C3'].every(text => JSON.stringify(ir.blocks.find(b => b.type === 'table')).includes(text)),
+      '한글 RTF 제목·머리글·글상자·표', JSON.stringify(words(ir)));
+
+    // ── RTF: 직접 쓴 파일 ──
+    ir = await parse('pad.rtf', rtf("{\\rtf1\\ansi\\ansicpg949\\deff0{\\fonttbl{\\f0\\fnil\\fcharset129 \\'b8\\'bc\\'c0\\'ba;}{\\f1\\fnil\\fcharset2 Symbol;}}{\\colortbl ;\\red255\\green0\\blue0;}\\pard\\f0\\fs22 \\'c3\\'b9\\cf1  \\'c1\\'d9\\cf0\\par\r\n"
+      + "\\pard{\\pntext\\f1\\'B7\\tab}{\\*\\pn\\pnlvlblt\\pnf1\\pnindent0{\\pntxtb\\'B7}}\\'b0\\'a1\\par\r\n{\\pntext\\f1\\'B7\\tab}\\'b3\\'aa\\par\r\n\\pard{\\pntext\\f0 1.\\tab}\\'b4\\'d9\\par}"));
+    check(items(ir).join() === '0:- 가 / 0:- 나' && words(ir)[0].includes('첫|') && words(ir)[0].includes('줄<#FF0000>') && words(ir).at(-1).includes('1. ') && !ir.pageSetup, '워드패드 RTF 글머리표·글자색·기본 용지', JSON.stringify(ir.blocks));
+    ir = await parse('odd.rtf', rtf("{\\rtf1\\ansi\\ansicpg1252{\\fonttbl{\\f0\\fcharset0 A;}{\\f1\\fcharset128 B;}{\\f2\\fcharset2 Symbol;}\\f3\\fcharset204 E;}caf\\'e9 {\\f1\\'83\\'5c}{\\f3\\'cf}{\\f2 a\\'b3} \\uc2\\u44032 ab\\uc1\\u-10179?\\u-8704? {\\upr{old}{\\*\\ud{new}}}{\\*\\none x{y}}\\{\\~\\}"
+      + "{\\field{\\*\\fldinst HYPERLINK \"https://e.com/?a=1&b=2\"}{\\fldrslt L}}{\\field{\\*\\fldinst HYPERLINK \"javascript:x\"}{\\fldrslt M}}{\\v hid}{\\deleted gone}\\par"
+      + "\\trowd\\cellx2000\\cellx4000 A\\cell B\\cell\\row\\trowd\\cellx1000\\cellx4000 C\\cell D\\line D2\\cell\\row\\pard\\qc end}"));
+    const oddLine = line(ir.blocks[0]);
+    check(oddLine.startsWith('café ソПα≥ 가😀 new{\u00a0}') && /\|L<https:\/\/e\.com\/\?a=1&b=2>\|M$/.test(oddLine) && !/hid|gone|old/.test(oddLine), 'RTF 코드 페이지·유니코드·링크', oddLine);
+    check(ir.blocks[1].columnWidthsHwp.join() === '5000,5000,10000' && ir.blocks[1].header[0].colSpan === 2 && ir.blocks[1].rows[0][1].text === 'D\nD2' && ir.blocks[2].align === 'center', 'RTF 행마다 다른 칸 경계', JSON.stringify(ir.blocks[1]));
+    ir = await parse('num.rtf', rtf('{\\rtf1{\\*\\listtable{\\list{\\listlevel\\levelnfc1{\\leveltext\\\'02\\\'00.;}}\\listid7}}{\\*\\listoverridetable{\\listoverride\\listid7\\ls1}}\\pard{\\listtext I.\\tab}\\ls1 one\\par\\pard{\\listtext II.\\tab}\\ls1\\outlinelevel0 head\\par}'));
+    check(ir.blocks[0].type === 'list' && ir.blocks[1].type === 'heading' && ir.blocks[1].text === 'II. head', 'RTF 번호가 붙은 제목은 제목으로', JSON.stringify(ir.blocks));
+    for (const [name, [reason, data]] of Object.entries({
+      '이름만 바꾼 DOCX': [/RTF 문서가 아닙니다/, Buffer.from('PK\u0003\u0004')],
+      '너무 깊은 묶음': [/묶음이 너무 깊습니다/, rtf(`{\\rtf1${'{'.repeat(2000)}`)],
+    })) {
+      let message = '변환됨';
+      try { await parse('a.rtf', data); } catch (error) { message = error.message; }
+      check(reason.test(message), `RTF 거절: ${name}`, message);
+    }
+
     // ── ODT: 받지 않는 파일 ──
     const refuse = async data => { try { await parse('a.odt', data); return '변환됨'; } catch (error) { return error.message; } };
     const emptyOdt = contentXml(paragraph('글'));
