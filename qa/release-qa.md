@@ -1357,3 +1357,10 @@ UX 결정:
 - `npm run test:input`·`test:input-parity` — `tests/docx-samples.js`의 `makeHiddenDocx()`가 본문·제목·목록·칸·행·각주·주석·머리글에 넣은 숨긴 글이 한 글자도 나오지 않는지, 숨김을 푼 글과 `w:webHidden`은 남는지, 감사 계수가 맞는지 본다.
 - Word 2024로 숨긴 글·문단·행이 있는 파일을 만들어 Word PDF와 한글 2024 PDF의 글이 같음을 확인했다.
 - 사람이 볼 것: 숨긴 글이 있는 실제 Word 문서.
+
+## v4.23.15 표 테두리와 표 스타일
+
+- `npm run test:input`·`test:input-parity`·`test:golden` — `makeBorderDocx()`로 표 스타일 상속, 머리행·첫 열·줄무늬 색, 맞닿은 칸의 선, 세로로 합친 칸의 아래 선, 테두리 없는 표를 본다. RTF와 ODT 표본의 테두리도 본다.
+- Word 2024로 표 스타일 5종과 직접 준 테두리를 넣은 문서를 DOCX·RTF·ODT로 저장해 Word PDF와 한글 2024 PDF를 나란히 보았다. 선과 색이 같았다. 표 스타일 위에 표 테두리를 직접 준 경우도 같았다.
+- 남은 한계: 칸 사이를 띄운 표(`w:tblCellSpacing`), 대각선, 무늬 음영은 옮기지 않는다. 물결선은 실선이 된다.
+- 사람이 볼 것: 표 스타일이 많은 실제 보고서.

@@ -11,6 +11,7 @@ import {
     imageSizeHwp, isWebP, mergeSameRuns, noteFirstPageBoxes, normalizeHexColor, placeDocxArea, promoteHeading, sanitize, sniffImage, stripInvisibleWhiteRuns, uiYield, unpackMetafile, withoutPageMark,
 } from './parsers.js';
 import { mathmlToRun, mathmlToText } from './equation.js';
+import { cssLine, settleBorders } from './table-borders.js';
 
 const ODF = 'urn:oasis:names:tc:opendocument:xmlns:';
 const NS = {
@@ -618,6 +619,7 @@ class Reader {
         if (!rowNodes.length) return null;
 
         const taken = rowNodes.map(() => []);
+        const placed = [];
         const rowMeta = [];
         const rows = rowNodes.map(({ node, header }, r) => {
             const row = [];
@@ -645,12 +647,16 @@ class Reader {
                     for (let k = 1; k < colSpan; k++) if (taken[r][c + k]) colSpan = k;
                     const rowSpan = span('rows', rowNodes.length - r);
                     for (let y = r; y < r + rowSpan; y++) for (let x = c; x < c + colSpan; x++) taken[y][x] = true;
-                    row.push(this.cell(cell, { colSpan, rowSpan }, columns[c]?.cellStyle, visibleColor(props['fo:background-color']) || visibleColor(look['fo:background-color'])));
+                    const made = this.cell(cell, { colSpan, rowSpan }, columns[c]?.cellStyle, visibleColor(props['fo:background-color']) || visibleColor(look['fo:background-color']));
+                    const edges = this.styles.props('table-cell', 'table-cell', attr(cell, 'table:style-name') || columns[c]?.cellStyle || '');
+                    placed.push({ cell: made, row: r, col: c, colSpan, rowSpan, edges: Object.fromEntries(['top', 'left', 'bottom', 'right'].map(side => [side, cssLine(edges[`fo:border-${side}`] ?? edges['fo:border'])])) });
+                    row.push(made);
                 }
             }
             return row;
         });
 
+        settleBorders(placed);
         const known = key => columns.length && columns.every(column => column[key]);
         const widthHwp = positive(lengthHwp(look['style:width']));
         const shares = columns.reduce((sum, column) => sum + (column.share || 0), 0);

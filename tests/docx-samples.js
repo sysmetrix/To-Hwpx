@@ -60,4 +60,37 @@ function makeHiddenDocx() {
   });
 }
 
-module.exports = { packDocx, para, run, makeHiddenDocx };
+const line = (name, value) => { const [kind, size = 4, color = 'auto'] = value.split(':'); return `<w:${name} w:val="${kind}" w:sz="${size}" w:space="0" w:color="${color}"/>`; };
+const borders = (tag, sides) => `<w:${tag}>${['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].filter(name => sides[name]).map(name => line(name, sides[name])).join('')}</w:${tag}>`;
+
+/** 표 셋: 표 스타일(머리행·첫 열·줄무늬), 맞닿은 칸의 선이 다른 표, 테두리 없는 표 */
+function makeBorderDocx() {
+  const all = value => Object.fromEntries(['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map(name => [name, value]));
+  const cell = (text, sides, more = '', rPr = '') => `<w:tc><w:tcPr><w:tcW w:w="2400" w:type="dxa"/>${more}${sides ? borders('tcBorders', sides) : ''}</w:tcPr>${para(run(text, rPr))}</w:tc>`;
+  const table = (tblPr, rows) => `<w:tbl><w:tblPr>${tblPr}</w:tblPr><w:tblGrid><w:gridCol w:w="2400"/><w:gridCol w:w="2400"/><w:gridCol w:w="2400"/></w:tblGrid>${rows.map(cells => `<w:tr>${cells.join('')}</w:tr>`).join('')}</w:tbl>`;
+  const part = (type, tcPr, rPr = '') => `<w:tblStylePr w:type="${type}">${rPr && `<w:rPr>${rPr}</w:rPr>`}<w:tcPr>${tcPr}</w:tcPr></w:tblStylePr>`;
+  return packDocx({
+    body: [
+      table('<w:tblStyle w:val="Child"/><w:tblLook w:val="04A0"/>', [
+        [cell('머리 1'), cell('머리 2'), cell('머리 3')],
+        [cell('굵은 첫 열'), cell('줄무늬', null, '', '<w:color w:val="FF0000"/>'), cell('파랑', null, '<w:shd w:val="clear" w:color="auto" w:fill="1F3864"/>')],
+        [cell('얇은 첫 열', null, '', '<w:b w:val="0"/>'), cell('흰 줄'), cell('끝')],
+      ]),
+      para(run('사이')),
+      table(borders('tblBorders', all('single:4')), [
+        [cell('위', { bottom: 'single:12:FF0000' }), cell('나', { bottom: 'nil' }), cell('다')],
+        [cell('아래', { top: 'single:24:0000FF' }), cell('없음', { top: 'nil', left: 'nil', right: 'nil', bottom: 'nil' }), cell('세로', { bottom: 'nil' }, '<w:vMerge w:val="restart"/>')],
+        [cell('라'), cell('마'), cell('', { bottom: 'double:4:00B050' }, '<w:vMerge/>')],
+      ]),
+      para(run('사이')),
+      table('', [[cell('가'), cell('나', { top: 'dashed:8', left: 'dotted:8' }), cell('다')]]),
+    ].join(''),
+    parts: {
+      styles: `<w:styles><w:style w:type="table" w:styleId="Parent"><w:name w:val="Parent"/><w:tblPr>${borders('tblBorders', all('single:4:45B0E1'))}</w:tblPr>${part('firstRow', '<w:shd w:val="clear" w:color="auto" w:fill="00B050"/>')}</w:style>`
+        + `<w:style w:type="table" w:styleId="Child"><w:name w:val="Child"/><w:basedOn w:val="Parent"/><w:tblPr><w:tblStyleRowBandSize w:val="1"/></w:tblPr>${part('firstRow', borders('tcBorders', { bottom: 'single:12:156082', insideV: 'nil' }) + '<w:shd w:val="clear" w:color="auto" w:fill="156082"/>', '<w:b/><w:color w:val="FFFFFF"/>')}`
+        + `${part('firstCol', '<w:shd w:val="clear" w:color="auto" w:fill="FFFFFF"/>', '<w:b/>')}${part('lastRow', '<w:shd w:val="clear" w:color="auto" w:fill="FF00FF"/>')}${part('band1Horz', '<w:shd w:val="clear" w:color="auto" w:fill="C1E4F5"/>')}</w:style></w:styles>`,
+    },
+  });
+}
+
+module.exports = { packDocx, para, run, makeHiddenDocx, makeBorderDocx };

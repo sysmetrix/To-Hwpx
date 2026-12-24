@@ -122,6 +122,7 @@ to hwpx/
 │   ├── parsers.js      — 포맷별 파서 (MD/HTML/DOCX/CSV/JSON/IPYNB 등)
 │   ├── odt.js          — ODT 파서 (ODT가 들어올 때만 불러옴)
 │   ├── rtf.js          — RTF → DOCX 구조 (RTF가 들어올 때만 불러옴)
+│   ├── table-borders.js — 워드·ODT 표의 테두리와 표 스타일 → 칸마다의 모양
 │   └── hwpx.js         — HWPX ZIP 패키징, XML 생성
 ├── fonts/              — 사용자 배포용 TTF 파일 (폰트 안내 팝업에서 다운로드 제공)
 ├── hwpx-public-doc/    — HWPX 스펙 참고 문서 (공개 자료)
