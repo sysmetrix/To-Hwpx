@@ -179,15 +179,41 @@ function createSourceReader(headerDoc) {
             align: childElements(el, 'align')[0]?.getAttribute('horizontal') || 'JUSTIFY',
             leftHwp: value('left'), rightHwp: value('right'), intentHwp: value('intent'), prevHwp: value('prev'), nextHwp: value('next'),
             spacingType: spacing?.getAttribute('type') || 'PERCENT', spacing: Number(spacing?.getAttribute('value')) || 0,
+            // 줄을 나누는 방식. 기본값(낱말 단위, 빈칸 줄이지 않음)과 다를 때만 적는다.
+            ...(childElements(el, 'breakSetting')[0]?.getAttribute('breakNonLatinWord') === 'BREAK_WORD' ? { breakWord: true } : {}),
+            ...(Number(el.getAttribute('condense')) ? { condense: Number(el.getAttribute('condense')) } : {}),
         });
     }
+    // 글꼴 목록은 글자 종류(한글·영문·한자…)마다 따로 있다.
+    const fonts = new Map((headerDoc ? descendants(headerDoc, 'fontface') : []).map(group => [
+        (group.getAttribute('lang') || '').toLowerCase(),
+        new Map(childElements(group, 'font').map(font => [font.getAttribute('id'), font.getAttribute('face') || ''])),
+    ]));
+    const typefaces = [];
+    const typefaceIndex = new Map();
     const counters = {};
     const sizeUse = new Map();
+    const faceUse = new Map();
     const spacingUse = new Map();
     const count = (map, key, amount) => { if (key) map.set(key, (map.get(key) || 0) + amount); };
     const most = map => [...map].sort((a, b) => b[1] - a[1])[0]?.[0];
     return {
-        images: [], outlineRef: null,
+        images: [], outlineRef: null, typefaces,
+        /** 글자 모양의 글꼴·장평·자간 → typefaces 번호. 같은 것은 한 번만 담는다. */
+        typeface(charPr) {
+            const values = (name, fallback) => {
+                const el = childElements(charPr, name)[0];
+                return FONT_LANGS.map(lang => Number(el?.getAttribute(lang) ?? fallback));
+            };
+            const refs = childElements(charPr, 'fontRef')[0];
+            const faces = FONT_LANGS.map(lang => fonts.get(lang)?.get(refs?.getAttribute(lang)) || '');
+            // 우리 파일의 이모지 글꼴은 렌더러가 다시 고른다.
+            if (!faces[0] || faces[0] === 'Segoe UI Emoji') return null;
+            const face = { fonts: faces.map(name => name || faces[0]), ratio: values('ratio', 100), spacing: values('spacing', 0), relSz: values('relSz', 100), offset: values('offset', 0) };
+            const key = JSON.stringify(face);
+            if (!typefaceIndex.has(key)) typefaceIndex.set(key, typefaces.push(face) - 1);
+            return typefaceIndex.get(key);
+        },
         fill: id => fills.get(id) || null,
         borders: id => borders.get(id) || null,
         align: p => aligns.get(p.getAttribute('paraPrIDRef')) || null,
@@ -222,10 +248,14 @@ function createSourceReader(headerDoc) {
             const length = runsToText(runs).trim().length;
             // 표 안은 줄 간격을 좁혀 쓰는 문서가 많아 본문 문단에서만 센다.
             if (length && isBody) count(spacingUse, spacings.get(p.getAttribute('paraPrIDRef')), length);
-            for (const run of runs) if (run.sizePt) count(sizeUse, run.sizePt, run.text.trim().length);
+            for (const run of runs) {
+                if (run.sizePt) count(sizeUse, run.sizePt, run.text.trim().length);
+                if (run.typeface != null) count(faceUse, typefaces[run.typeface].fonts[0], run.text.trim().length);
+            }
         },
         typography: () => ({
             ...(most(sizeUse) ? { baseFontSizePt: most(sizeUse) } : {}),
+            ...(most(faceUse) ? { baseFontName: most(faceUse) } : {}),
             ...(most(spacingUse) ? { lineSpacingPercent: most(spacingUse) } : {}),
         }),
     };
@@ -281,6 +311,9 @@ function nearestAncestor(node, name) {
 // [run 복원]
 // ─────────────────────────────────────────────────────────────────────────
 
+/** OWPML이 글꼴을 따로 두는 글자 종류 */
+const FONT_LANGS = ['hangul', 'latin', 'hanja', 'japanese', 'other', 'symbol', 'user'];
+
 /**
  * charPr 정의를 읽어 id → 서식으로 만든다.
  * 서식은 header.xml에만 있으므로 section만 보고는 굵게/색을 알 수 없다.
@@ -306,6 +339,7 @@ function readCharProperties(headerDoc, own = false, source = null) {
             color: color && color !== '#000000' ? color : null,
             heightHwp: Number(cp.getAttribute('height')) || null,
             ...(source ? {
+                typeface: source.typeface(cp),
                 sizePt: (Number(cp.getAttribute('height')) || 0) / 100 || null,
                 highlight: /^#(?!FFFFFF)[0-9A-F]{6}$/i.test(cp.getAttribute('shadeColor') || '') ? cp.getAttribute('shadeColor').toUpperCase() : null,
             } : {}),
@@ -366,6 +400,7 @@ function readRuns(paraEl, charMap, boldFaceIds, source = null) {
             if (fmt.color && !(source && !source.filled && !fmt.highlight && fmt.color === '#FFFFFF')) run.color = fmt.color;
             if (fmt.code) run.code = true;
             if (fmt.sizePt) run.sizePt = fmt.sizePt;
+            if (fmt.typeface != null) run.typeface = fmt.typeface;
             if (fmt.highlight) run.highlight = fmt.highlight;
             if (activeHref) run.href = activeHref;
             runs.push(run);
@@ -904,7 +939,7 @@ export async function hwpxToIr(input, options = {}) {
     return {
         ir: {
             title, doc_type: 'plain', ...furniture, ...layout.first, blocks,
-            ...(source ? { typography } : {}),
+            ...(source ? { typography, typefaces: source.typefaces } : {}),
         },
         stats,
         ownDocument: own,

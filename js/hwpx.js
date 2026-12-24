@@ -370,6 +370,9 @@ function buildPageFurniture({ header = '', footer = '', pageNumber = 'none' }, c
 //   글꼴명·기본 크기에 따라 charPr 7종·paraPr 8종 자동 계산
 // ─────────────────────────────────────────────────────────────────────────
 
+/** OWPML이 글꼴을 따로 두는 글자 종류 */
+const FONT_LANGS = ['hangul', 'latin', 'hanja', 'japanese', 'other', 'symbol', 'user'];
+
 /**
  * 글꼴 패밀리 타입 감지
  * 명조 계열(바탕·명조): FCAT_MYUNGJO / 고딕 계열: FCAT_GOTHIC
@@ -435,7 +438,12 @@ function buildHeaderXml(fontName, basePt, customBfMap = new Map(), imageBlocks =
     // 이모지 전용 폰트. 본문 글꼴(함초롬/Pretendard 등)에는 이모지 글리프가 없어
     // 그대로 두면 두부(tofu)가 된다. 이모지 run만 이 face로 돌려 실제 글자를 살린다.
     const emojiFontId = boldFn ? 2 : 1;
-    const totalFontCnt = (boldFn ? 2 : 1) + 1;
+    // 한글 원본에서 가져온 글꼴. 글자 종류마다 같은 번호를 쓰도록 한 목록으로 모은다.
+    const typefaces = options.renderContext?.typefaces || [];
+    const usedTypefaces = new Set([...customCharMap.keys()].map(key => key.split('|')[5]).filter(Boolean));
+    const sourceFonts = [...new Set([...usedTypefaces].flatMap(index => typefaces[index].fonts))];
+    const sourceFontId = new Map(sourceFonts.map((name, index) => [name, emojiFontId + 1 + index]));
+    const totalFontCnt = (boldFn ? 2 : 1) + 1 + sourceFonts.length;
 
     // 글자 크기 HWPUNIT (1pt = 100)
     const sz = headingSizeMap(bp, options.headingStyle);
@@ -451,7 +459,13 @@ function buildHeaderXml(fontName, basePt, customBfMap = new Map(), imageBlocks =
         <hh:font id="${emojiFontId}" face="Segoe UI Emoji" type="TTF" isEmbedded="0">
           <hh:substFont face="Segoe UI Symbol" type="TTF" isEmbedded="0"/>
           <hh:typeInfo familyType="FCAT_GOTHIC" weight="5" proportion="4" contrast="0" strokeVariation="1" armStyle="1" letterform="1" midline="1" xHeight="1"/>
-        </hh:font>
+        </hh:font>${sourceFonts.map(name => {
+        const meta = getFontMeta(name);
+        return `
+        <hh:font id="${sourceFontId.get(name)}" face="${xmlEsc(name)}" type="${meta.type}" isEmbedded="0">
+          <hh:typeInfo familyType="${meta.familyType}" weight="${meta.weight}" proportion="4" contrast="0" strokeVariation="1" armStyle="1" letterform="1" midline="1" xHeight="1"/>
+        </hh:font>`;
+    }).join('')}
       </hh:fontface>`;
 
     // bold=true 시: boldFn이 있으면 font face 1 참조(별도 Bold 폰트), 없으면 <hh:bold/> 태그
@@ -461,17 +475,20 @@ function buildHeaderXml(fontName, basePt, customBfMap = new Map(), imageBlocks =
         const shadeColor = (opts.highlight && /^#[0-9A-Fa-f]{6}$/.test(opts.highlight))
             ? opts.highlight.toUpperCase()
             : 'none';
-        const boldTag   = (bold   && !boldFn) ? '\n        <hh:bold/>'   : '';
+        const face = opts.typeface;
+        const perLang = values => FONT_LANGS.map((lang, i) => `${lang}="${values[i]}"`).join(' ');
+        const same = value => FONT_LANGS.map(() => value);
+        const boldTag   = (bold   && (face || !boldFn)) ? '\n        <hh:bold/>'   : '';
         const italicTag = italic ? '\n        <hh:italic/>' : '';
         // OWPML CharShape 순서: ...offset → bold → italic → underline → strikeout
         const underlineTag = opts.underline ? `\n        <hh:underline type="BOTTOM" shape="SOLID" color="${color}"/>` : '';
         const strikeTag    = opts.strike    ? `\n        <hh:strikeout shape="SOLID" color="${color}"/>` : '';
         return `      <hh:charPr id="${id}" height="${height}" textColor="${color}" shadeColor="${shadeColor}" useFontSpace="0" useKerning="0" symMark="NONE" borderFillIDRef="1">
-        <hh:fontRef hangul="${fi}" latin="${fi}" hanja="${fi}" japanese="${fi}" other="${fi}" symbol="${fi}" user="${fi}"/>
-        <hh:ratio hangul="100" latin="100" hanja="100" japanese="100" other="100" symbol="100" user="100"/>
-        <hh:spacing hangul="0" latin="0" hanja="0" japanese="0" other="0" symbol="0" user="0"/>
-        <hh:relSz hangul="100" latin="100" hanja="100" japanese="100" other="100" symbol="100" user="100"/>
-        <hh:offset hangul="0" latin="0" hanja="0" japanese="0" other="0" symbol="0" user="0"/>${boldTag}${italicTag}${underlineTag}${strikeTag}
+        <hh:fontRef ${perLang(face ? face.fonts.map(name => sourceFontId.get(name)) : same(fi))}/>
+        <hh:ratio ${perLang(face?.ratio || same(100))}/>
+        <hh:spacing ${perLang(face?.spacing || same(0))}/>
+        <hh:relSz ${perLang(face?.relSz || same(100))}/>
+        <hh:offset ${perLang(face?.offset || same(0))}/>${boldTag}${italicTag}${underlineTag}${strikeTag}
       </hh:charPr>`;
     };
 
@@ -479,11 +496,11 @@ function buildHeaderXml(fontName, basePt, customBfMap = new Map(), imageBlocks =
     const listHanging = Math.round(basePt * 150);
     // 내어쓰기(음수 intent)일 때 left는 첫 줄 위치이고, 둘째 줄부터 |intent|만큼 안쪽에서 시작한다(한글 2024 실측).
     // 여백 값 요소(intent·left·right·prev·next)는 hc:다. hh:로 쓰면 한글이 오류 없이 무시한다.
-    const paraBase = (id, align, spacing, prev, next, indentLeft = 0, borderRef = '1', intent = 0, { level = OUTLINE_LEVELS[id], right = 0, spacingType = 'PERCENT' } = {}) =>
-        `      <hh:paraPr id="${id}" tabPrIDRef="0" condense="0" fontLineHeight="0" snapToGrid="1" suppressLineNumbers="0" checked="0">
+    const paraBase = (id, align, spacing, prev, next, indentLeft = 0, borderRef = '1', intent = 0, { level = OUTLINE_LEVELS[id], right = 0, spacingType = 'PERCENT', breakWord = false, condense = 0 } = {}) =>
+        `      <hh:paraPr id="${id}" tabPrIDRef="0" condense="${condense}" fontLineHeight="0" snapToGrid="1" suppressLineNumbers="0" checked="0">
         <hh:align horizontal="${align}" vertical="BASELINE"/>
         ${level ? `<hh:heading type="OUTLINE" idRef="0" level="${level - 1}"/>` : '<hh:heading type="NONE" idRef="0" level="0"/>'}
-        <hh:breakSetting breakLatinWord="KEEP_WORD" breakNonLatinWord="KEEP_WORD" widowOrphan="0" keepWithNext="0" keepLines="0" pageBreakBefore="0" lineWrap="BREAK"/>
+        <hh:breakSetting breakLatinWord="KEEP_WORD" breakNonLatinWord="${breakWord ? 'BREAK_WORD' : 'KEEP_WORD'}" widowOrphan="0" keepWithNext="0" keepLines="0" pageBreakBefore="0" lineWrap="BREAK"/>
         <hh:margin><hc:intent value="${intent}" unit="HWPUNIT"/><hc:left value="${indentLeft}" unit="HWPUNIT"/><hc:right value="${right}" unit="HWPUNIT"/><hc:prev value="${prev}" unit="HWPUNIT"/><hc:next value="${next}" unit="HWPUNIT"/></hh:margin>
         <hh:lineSpacing type="${spacingType}" value="${spacing}" unit="HWPUNIT"/>
         <hh:border borderFillIDRef="${borderRef}" offsetLeft="0" offsetRight="0" offsetTop="0" offsetBottom="0" connect="0" ignoreMargin="0"/>
@@ -520,10 +537,10 @@ ${charBase(11, sz.h6,  true,  false)}
 ${charBase(12, 100,    false, false)}
 ${charBase(13, sz.code, false, false, null, INLINE_CODE_STYLE)}
 ${[...customCharMap.entries()].map(([key, cid]) => {
-    const [flags, color, height, highlight, emoji] = String(key).split('|');
+    const [flags, color, height, highlight, emoji, typeface] = String(key).split('|');
     return charBase(cid, height ? +height : sz.body, flags[0] === '1', flags[1] === '1',
         emoji === 'E' ? emojiFontId : null,
-        { underline: flags[2] === '1', strike: flags[3] === '1', color, highlight });
+        { underline: flags[2] === '1', strike: flags[3] === '1', color, highlight, typeface: typeface ? typefaces[typeface] : null });
 }).join('\n')}
     </hh:charProperties>
     <hh:tabProperties itemCnt="1"><hh:tabPr id="0" autoTabLeft="0" autoTabRight="0"/></hh:tabProperties>
@@ -570,7 +587,7 @@ ${[...govParaMap.entries()].map(([key, { paraId, leftHwp, hangingHwp }]) =>
 ).join('\n')}
 ${[...paraShapes.values()].map(({ paraId, shape, level, intentHwp }) =>
     paraBase(paraId, shape.align, shape.spacing || bodyLineSpacing, shape.prevHwp, shape.nextHwp, shape.leftHwp, '1', intentHwp,
-        { level, right: shape.rightHwp, spacingType: shape.spacing ? shape.spacingType : 'PERCENT' })
+        { level, right: shape.rightHwp, spacingType: shape.spacing ? shape.spacingType : 'PERCENT', breakWord: shape.breakWord, condense: shape.condense })
 ).join('\n')}
     </hh:paraProperties>
     <hh:borderFills itemCnt="${19 + customBfMap.size + customQuoteMap.size}">
@@ -825,7 +842,7 @@ const PARA_ALIGNS = ['JUSTIFY', 'LEFT', 'RIGHT', 'CENTER', 'DISTRIBUTE', 'DISTRI
 
 /** 원본 문단 모양(IR `paraShape`)의 구분 키. 제목은 개요 수준이 다르면 다른 모양이다. */
 function paraShapeKey(shape, level = 0) {
-    return JSON.stringify([shape.align, shape.leftHwp, shape.rightHwp, shape.intentHwp, shape.prevHwp, shape.nextHwp, shape.spacingType, shape.spacing, shape.hang || '', level]);
+    return JSON.stringify([shape.align, shape.leftHwp, shape.rightHwp, shape.intentHwp, shape.prevHwp, shape.nextHwp, shape.spacingType, shape.spacing, shape.hang || '', level, !!shape.breakWord, shape.condense || 0]);
 }
 
 /** 원본 문단 모양이 있으면 그 paraPr id, 없으면 기본 id */
@@ -898,13 +915,18 @@ function runHeightHwp(run) {
     return 0;
 }
 
+/** 원본 글꼴을 쓰기로 했고, 이 run의 글꼴을 아는가 */
+function hasTypeface(run, context) {
+    return run.typeface != null && !!context.typefaces?.[run.typeface];
+}
+
 function runNeedsExtChar(run, context) {
     const color = run.href && !run.color ? '#0563C1' : run.color;
     const hasColor = color && /^#[0-9A-Fa-f]{6}$/.test(color) && color.toUpperCase() !== '#000000';
     const hasHighlight = run.highlight && /^#[0-9A-Fa-f]{6}$/.test(run.highlight);
     const h = runHeightHwp(run);
     const hasSize = h > 0 && h !== context.baseHeightHwp;
-    return !!(run.emoji || run.href || run.underline || run.strike || hasColor || hasHighlight || hasSize);
+    return !!(run.emoji || run.href || run.underline || run.strike || hasColor || hasHighlight || hasSize || hasTypeface(run, context));
 }
 
 /** 확장 charPr 시그니처 키: "bold italic underline strike | #RRGGBB | height"
@@ -918,7 +940,7 @@ function extCharKey(run, context) {
     const underline = run.href || run.underline;
     const h = runHeightHwp(run);
     const height = h && h !== context.baseHeightHwp ? h : '';
-    return `${run.bold ? 1 : 0}${run.italic ? 1 : 0}${underline ? 1 : 0}${run.strike ? 1 : 0}|${color}|${height}|${highlight}|${run.emoji ? 'E' : ''}`;
+    return `${run.bold ? 1 : 0}${run.italic ? 1 : 0}${underline ? 1 : 0}${run.strike ? 1 : 0}|${color}|${height}|${highlight}|${run.emoji ? 'E' : ''}${hasTypeface(run, context) ? `|${run.typeface}` : ''}`;
 }
 
 function normalizeSafeHyperlink(raw) {
@@ -1956,7 +1978,7 @@ async function buildSection(ir, marginsHwp, paperKey, landscape = false, customB
                 else marker = item.bullet ? `${item.bullet} ` : bullets[level];
                 const itemStart = parts.length;
                 if (item.runs && item.runs.length) {
-                    parts.push(buildParaRuns([{ text: marker, ...(item.paraShape ? { sizePt: item.runs[0].sizePt } : {}) }, ...item.runs], listParaId, customCharMap, options));
+                    parts.push(buildParaRuns([{ text: marker, ...(item.paraShape ? { sizePt: item.runs[0].sizePt, typeface: item.runs[0].typeface } : {}) }, ...item.runs], listParaId, customCharMap, options));
                 } else if (item.text) {
                     parts.push(buildPara(marker + item.text, '0', listParaId, context));
                 }
@@ -2028,6 +2050,7 @@ export async function buildHwpx(ir, fontName = '휴먼명조', fontSize = 12, ma
         imageAlign: 'left',
         preserveSourcePageSetup: false,
         preserveSourceTypography: false,
+        preserveSourceFonts: false,
         renderDocumentTitle: true,
         pageNumber: 'none',
     }, options || {});
@@ -2043,6 +2066,11 @@ export async function buildHwpx(ir, fontName = '휴먼명조', fontSize = 12, ma
         : lineSpacingPercent;
     const renderContext = createRenderContext(Math.round((Number(effectiveFontSize) || 12) * 100));
     renderContext.thinSectionStart = buildOptions.paragraphSpacing === 'source';
+    if (buildOptions.preserveSourceFonts && ir.typefaces?.length) {
+        renderContext.typefaces = ir.typefaces;
+        // 머리말·쪽 번호처럼 글꼴을 따로 적지 않은 글도 원본에서 가장 많이 쓴 글꼴로 쓴다.
+        fontName = ir.typography?.baseFontName || fontName;
+    }
     renderContext.basePt = Number(effectiveFontSize) || 12;
     buildOptions.renderContext = renderContext;
 
@@ -2225,7 +2253,7 @@ export async function buildHwpx(ir, fontName = '휴먼명조', fontSize = 12, ma
                 if (block.sizePt) addExtChar({ sizePt: block.sizePt });
             } else if (block.type === 'list') {
                 for (const item of (block.items || [])) {
-                    if (item.paraShape && item.runs?.[0]?.sizePt) addExtChar({ sizePt: item.runs[0].sizePt });
+                    if (item.paraShape && item.runs?.[0]) addExtChar({ sizePt: item.runs[0].sizePt, typeface: item.runs[0].typeface });
                     for (const run of (item.runs || [])) if (run.text) addExtChar(run);
                     scanCharProps(item.codeBlocks || []);
                 }
