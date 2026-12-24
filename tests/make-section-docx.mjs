@@ -48,3 +48,37 @@ export async function makeSectionDocx() {
     zip.file('word/footer2.xml', `${HEAD}<w:ftr ${W}>${p(`<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>`)}</w:ftr>`);
     return zip.generateAsync({ type: 'nodebuffer' });
 }
+
+const PAGE = (before = '', jc = '', cached = '9') => p(`${before ? t(before) : ''}<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> PAGE  \\* MERGEFORMAT </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>${t(cached)}<w:r><w:fldChar w:fldCharType="end"/></w:r>`, jc && `<w:jc w:val="${jc}"/>`);
+
+/**
+ * 첫 쪽·짝수 쪽 머리글이 다른 DOCX.
+ * @param {{refs?:object, titlePg?:string, land?:boolean, type?:string, pages:string[]}[]} sections refs는 'header.first' 같은 이름 → 글 또는 {page:[앞글, 정렬]}
+ */
+export async function makeHeaderDocx(sections, { evenAndOdd = false } = {}) {
+    const zip = new JSZip();
+    const parts = [];
+    const body = sections.map(({ refs: used = {}, titlePg = '', land = false, type = '', pages }, i) => {
+        const links = Object.entries(used).map(([key, value]) => {
+            const [kind, which] = key.split('.');
+            const id = `rId${parts.push({ kind, value })}`;
+            return `<w:${kind}Reference w:type="${which}" r:id="${id}"/>`;
+        }).join('');
+        const setup = sect({ refs: links, land, type }).replace('</w:sectPr>', `${titlePg}</w:sectPr>`);
+        const last = i === sections.length - 1;
+        return pages.map((text, n) => p((n ? br('page') : '') + t(text), !last && n === pages.length - 1 ? setup : '')).join('') + (last ? setup : '');
+    }).join('');
+    const rel = (id, type, target) => `<Relationship Id="${id}" Type="${REL}/${type}" Target="${target}"/>`;
+    const relFile = items => `${HEAD}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${items.join('')}</Relationships>`;
+    const type = name => `application/vnd.openxmlformats-officedocument.wordprocessingml.${name}+xml`;
+    zip.file('[Content_Types].xml', `${HEAD}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="${type('document.main')}"/><Override PartName="/word/settings.xml" ContentType="${type('settings')}"/>${parts.map(({ kind }, i) => `<Override PartName="/word/part${i + 1}.xml" ContentType="${type(kind)}"/>`).join('')}</Types>`);
+    zip.file('_rels/.rels', relFile([rel('rId1', 'officeDocument', 'word/document.xml')]));
+    zip.file('word/_rels/document.xml.rels', relFile([...parts.map(({ kind }, i) => rel(`rId${i + 1}`, kind, `part${i + 1}.xml`)), rel('rIdS', 'settings', 'settings.xml')]));
+    zip.file('word/settings.xml', `${HEAD}<w:settings ${W}>${evenAndOdd ? '<w:evenAndOddHeaders/>' : ''}</w:settings>`);
+    zip.file('word/document.xml', `${HEAD}<w:document ${W}><w:body>${body}</w:body></w:document>`);
+    parts.forEach(({ kind, value }, i) => {
+        const tag = kind === 'header' ? 'w:hdr' : 'w:ftr';
+        zip.file(`word/part${i + 1}.xml`, `${HEAD}<${tag} ${W}>${typeof value === 'string' ? p(value && t(value)) : PAGE(...value.page)}</${tag}>`);
+    });
+    return zip.generateAsync({ type: 'nodebuffer' });
+}

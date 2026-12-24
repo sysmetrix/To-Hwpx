@@ -372,6 +372,7 @@ function collectImageBlocks(blocks, out = [], type = 'image') {
 // ─────────────────────────────────────────────────────────────────────────
 
 const PAGE_NUMBER_POSITIONS = Object.freeze({
+    left: 'BOTTOM_LEFT',
     center: 'BOTTOM_CENTER',
     right: 'BOTTOM_RIGHT',
 });
@@ -380,22 +381,67 @@ const PAGE_NUMBER_POSITIONS = Object.freeze({
  * 머리말·꼬리말·쪽 번호 컨트롤. 구역 첫 문단의 run 안에 넣어야 한글이 표시한다.
  * (예전에는 header.xml의 hh:masterPage에 넣어 어디에도 나오지 않았다.)
  */
-function buildPageFurniture({ header = '', footer = '', pageNumber = 'none' }, contentWidthHwp, marginsHwp, context, previous = null) {
+function buildPageFurniture({ header, footer, pageNumber }, contentWidthHwp, marginsHwp, context, previous = null) {
     // 한글은 앞 구역의 머리말·꼬리말·쪽 번호를 이어 쓴다. 뒤 구역에서 없앴으면 빈 것으로 덮어야 사라진다.
-    const changed = (now, before) => (previous ? now !== (before || '') : !!now);
-    const area = (tag, id, text, height, vertAlign) => {
-        const pid = nextParaId(context);
-        const para = `<hp:p id="${pid}" paraPrIDRef="9" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">${textRuns(text, '0', context)}</hp:p>`;
-        return `<hp:ctrl><hp:${tag} id="${id}" applyPageType="BOTH">` +
-            buildSubList(para, { textWidth: contentWidthHwp, textHeight: height, vertAlign }) +
-            `</hp:${tag}></hp:ctrl>`;
+    // 홀수·짝수 쪽 것은 따로 이어지므로, 하나만 달라져도 둘 다 다시 적는다.
+    const same = (a, b) => a.text === b.text && a.number === b.number;
+    const area = (tag, id, [odd, even], before, height, vertAlign) => {
+        const blank = { text: '', number: 'none' };
+        if (same(odd, before?.[0] || blank) && same(even, before?.[1] || blank)) return '';
+        return (same(odd, even) ? [['BOTH', odd]] : [['ODD', odd], ['EVEN', even]]).map(([type, content]) =>
+            `<hp:ctrl><hp:${tag} id="${id}" applyPageType="${type}">` +
+            buildSubList(buildAreaParas(content, context), { textWidth: contentWidthHwp, textHeight: height, vertAlign }) +
+            `</hp:${tag}></hp:ctrl>`).join('');
     };
     const position = PAGE_NUMBER_POSITIONS[pageNumber];
     const wasNumbered = !!(previous && PAGE_NUMBER_POSITIONS[previous.pageNumber]);
-    return (changed(header.trim(), previous?.header) ? area('header', 1, header.trim(), marginsHwp.header, 'TOP') : '') +
-        (changed(footer.trim(), previous?.footer) ? area('footer', 2, footer.trim(), marginsHwp.footer, 'BOTTOM') : '') +
+    return area('header', 1, header, previous?.header, marginsHwp.header, 'TOP') +
+        area('footer', 2, footer, previous?.footer, marginsHwp.footer, 'BOTTOM') +
         (!position && wasNumbered ? '<hp:ctrl><hp:pageNum pos="NONE" formatType="DIGIT" sideChar="-"/></hp:ctrl>' : '') +
         (position && !(previous && previous.pageNumber === pageNumber) ? `<hp:ctrl><hp:pageNum pos="${position}" formatType="DIGIT" sideChar="-"/></hp:ctrl>` : '');
+}
+
+/** 머리말·꼬리말 한 칸의 문단. 쪽 종류마다 자리가 다른 쪽 번호는 여기에 자동 번호로 넣는다. */
+function buildAreaParas({ text, number = 'none' }, context) {
+    const para = (paraId, runs) => `<hp:p id="${nextParaId(context)}" paraPrIDRef="${paraId}" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">${runs}</hp:p>`;
+    const numberId = { left: '9', center: '12', right: '13' }[number];
+    return (text || !numberId ? para('9', textRuns(text, '0', context)) : '') +
+        (numberId ? para(numberId, `<hp:run charPrIDRef="0"><hp:t>- </hp:t><hp:ctrl><hp:autoNum num="1" numType="PAGE">` +
+            `<hp:autoNumFormat type="DIGIT" userChar="" prefixChar="" suffixChar="" supscript="0"/></hp:autoNum></hp:ctrl><hp:t> -</hp:t></hp:run>`) : '');
+}
+
+/**
+ * 구역 첫 쪽에서 머리말·꼬리말·쪽 번호를 감추고, 첫 쪽에만 나오는 글을 놓는다.
+ * 한글에는 첫 쪽 전용 머리말이 없다. 감춘 자리에 테두리 없는 글상자를 종이 기준으로 놓고, 되읽을 때는 설명 글로 알아본다.
+ * 구역 설정의 hideFirstPageNum은 HWP로 바꿀 때 사라져서 '쪽 감추기'를 쓴다.
+ */
+function buildFirstPage(first, paper, m, context) {
+    if (!first) return '';
+    const { header, footer, pageNumber } = first;
+    const width = paper.w - m.left - m.right;
+    const hiding = `<hp:ctrl><hp:pageHiding hideHeader="${header ? 1 : 0}" hideFooter="${footer ? 1 : 0}" hideMasterPage="0" ` +
+        `hideBorder="0" hideFill="0" hidePageNum="${pageNumber ? 1 : 0}"/></hp:ctrl>`;
+    return hiding + [['첫 쪽 머리말', header, m.header, m.top, 'TOP'], ['첫 쪽 꼬리말', footer, m.footer, paper.h - m.bottom - m.footer, 'BOTTOM']].map(([name, content, areaHeight, y, vertAlign]) => {
+        if (!content?.text && (content?.number || 'none') === 'none') return '';
+        const id = context.areaBoxId++;
+        const height = Math.max(areaHeight, 1000);
+        return `<hp:rect id="${id}" zOrder="0" numberingType="NONE" textWrap="IN_FRONT_OF_TEXT" textFlow="BOTH_SIDES" lock="0" ` +
+            `dropcapstyle="None" href="" groupLevel="0" instid="${id + 100000000}" ratio="0">` +
+            `<hp:offset x="0" y="0"/><hp:orgSz width="${width}" height="${height}"/><hp:curSz width="0" height="0"/><hp:flip horizontal="0" vertical="0"/>` +
+            `<hp:rotationInfo angle="0" centerX="${Math.round(width / 2)}" centerY="${Math.round(height / 2)}" rotateimage="1"/>` +
+            `<hp:renderingInfo><hc:transMatrix e1="1" e2="0" e3="0" e4="0" e5="1" e6="0"/><hc:scaMatrix e1="1" e2="0" e3="0" e4="0" e5="1" e6="0"/>` +
+            `<hc:rotMatrix e1="1" e2="0" e3="0" e4="0" e5="1" e6="0"/></hp:renderingInfo>` +
+            `<hp:lineShape color="#000000" width="0" style="NONE" endCap="FLAT" headStyle="NORMAL" tailStyle="NORMAL" headfill="1" tailfill="1" ` +
+            `headSz="MEDIUM_MEDIUM" tailSz="MEDIUM_MEDIUM" outlineStyle="NORMAL" alpha="0"/>` +
+            `<hp:shadow type="NONE" color="#B2B2B2" offsetX="0" offsetY="0" alpha="0"/>` +
+            `<hp:drawText lastWidth="${width}" name="" editable="0">${buildSubList(buildAreaParas(content, context), { vertAlign })}` +
+            `<hp:textMargin left="0" right="0" top="0" bottom="0"/></hp:drawText>` +
+            `<hc:pt0 x="0" y="0"/><hc:pt1 x="${width}" y="0"/><hc:pt2 x="${width}" y="${height}"/><hc:pt3 x="0" y="${height}"/>` +
+            `<hp:sz width="${width}" widthRelTo="ABSOLUTE" height="${height}" heightRelTo="ABSOLUTE" protect="0"/>` +
+            `<hp:pos treatAsChar="0" affectLSpacing="0" flowWithText="0" allowOverlap="1" holdAnchorAndSO="0" ` +
+            `vertRelTo="PAPER" horzRelTo="PAPER" vertAlign="TOP" horzAlign="LEFT" vertOffset="${y}" horzOffset="${m.left}"/>` +
+            `<hp:outMargin left="0" right="0" top="0" bottom="0"/><hp:shapeComment>${name}</hp:shapeComment></hp:rect>`;
+    }).join('');
 }
 
 
@@ -877,6 +923,7 @@ function createRenderContext(baseHeightHwp) {
         paraId: 0,
         footnoteId: 1,
         hyperlinkId: 1700000000,
+        areaBoxId: 1800000000,
         baseHeightHwp,
         headingOverrides: new WeakMap(),
         paraShapes: new Map(),
@@ -1832,11 +1879,42 @@ async function buildSection(ir, marginsHwp, paperKey, landscape = false, customB
     const imageBlocks = collectImageBlocks(ir.blocks || []);
 
     const pageSetup = options.preserveSourcePageSetup ? ir.pageSetup : null;
-    const furnitureOf = source => ({
-        header: String(source.header || '').trim(), footer: String(source.footer || '').trim(),
+    /** header·footer는 [홀수 쪽, 짝수 쪽], firstPage는 첫 쪽에서 감추고 따로 적을 것 */
+    const furnitureOf = source => {
         // 사용자가 고르지 않았으면 원본 문서의 쪽 번호를 따른다.
-        pageNumber: PAGE_NUMBER_POSITIONS[options.pageNumber] ? options.pageNumber : (PAGE_NUMBER_POSITIONS[source.pageNumber] ? source.pageNumber : 'none'),
-    });
+        const picked = PAGE_NUMBER_POSITIONS[options.pageNumber] ? options.pageNumber : null;
+        const numberOf = value => picked || (PAGE_NUMBER_POSITIONS[value] ? value : 'none');
+        const textOf = value => String(value || '').trim();
+        const odd = { header: textOf(source.header), footer: textOf(source.footer), pageNumber: numberOf(source.pageNumber) };
+        const evenPage = source.evenPage || {};
+        const even = {
+            header: textOf(evenPage.header ?? source.header), footer: textOf(evenPage.footer ?? source.footer),
+            pageNumber: numberOf(evenPage.pageNumber ?? source.pageNumber),
+        };
+        // 홀·짝의 번호 자리가 다르면 쪽 번호 매기기로는 나타낼 수 없어 꼬리말 안에 넣는다.
+        const split = odd.pageNumber !== even.pageNumber;
+        const inFooter = ({ footer, pageNumber }) => ({ text: footer, number: split ? pageNumber : 'none' });
+        const furniture = {
+            header: [{ text: odd.header, number: 'none' }, { text: even.header, number: 'none' }],
+            footer: [inFooter(odd), inFooter(even)], pageNumber: split ? 'none' : odd.pageNumber,
+        };
+        if (!source.firstPage) return furniture;
+        const given = source.firstPage;
+        const first = {};
+        if (given.header !== undefined) first.header = { text: textOf(given.header), number: 'none' };
+        const hidesNumber = given.pageNumber !== undefined && !(picked && given.pageNumber !== 'none');
+        const ownNumber = hidesNumber && PAGE_NUMBER_POSITIONS[given.pageNumber];
+        if (hidesNumber) first.pageNumber = true;
+        if (given.footer !== undefined || ownNumber || (split && hidesNumber)) first.footer = {
+            text: textOf(given.footer ?? source.footer),
+            number: ownNumber ? given.pageNumber : split && !hidesNumber ? odd.pageNumber : 'none',
+        };
+        return { ...furniture, firstPage: first };
+    };
+    const paperOf = (setup, isLandscape) => {
+        const { w, h } = resolvePaperSize(paperKey, setup);
+        return isLandscape ? { w: h, h: w } : { w, h };
+    };
     const pageStartOf = source => Math.max(0, Math.min(9999, Math.floor(Number(source.pageStart) || 0)));
     // contentWidthHwp는 글이 들어가는 폭이다. 다단이면 한 단의 폭이라 표와 그림이 단을 넘지 않는다.
     let pageWidthHwp = getContentWidthHwp(marginsHwp, paperKey, landscape, pageSetup);
@@ -1847,7 +1925,8 @@ async function buildSection(ir, marginsHwp, paperKey, landscape = false, customB
     const parts = [];
     const sectionStarts = [0];
     parts.push(buildSectionBootstrap(buildSecPr(marginsHwp, paperKey, landscape, pageSetup, pageStartOf(ir)), pageWidthHwp, context,
-        buildPageFurniture(furniture, pageWidthHwp, sectionMargins, context), columns));
+        buildPageFurniture(furniture, pageWidthHwp, sectionMargins, context) +
+        buildFirstPage(furniture.firstPage, paperOf(pageSetup, landscape), sectionMargins, context), columns));
 
     // 다음 문단에 붙일 컨트롤과 쪽·단 나눔. 빈 문단을 새로 만들면 없던 줄이 생긴다.
     let pendingCtrl = '';
@@ -1867,7 +1946,8 @@ async function buildSection(ir, marginsHwp, paperKey, landscape = false, customB
             columns = normalizeColumns(block.columns, pageWidthHwp);
             pendingCtrl = `${pendingCtrl.replace(/<\/hp:run>$/, '') || '<hp:run charPrIDRef="0">'}${buildColPr(columns)}`;
         }
-        pendingCtrl += `${buildPageFurniture(nextFurniture, pageWidthHwp, sectionMargins, context, furniture)}</hp:run>`;
+        pendingCtrl += buildPageFurniture(nextFurniture, pageWidthHwp, sectionMargins, context, furniture) +
+            (block.continuous ? '' : buildFirstPage(nextFurniture.firstPage, paperOf(setup || pageSetup, isLandscape), sectionMargins, context)) + '</hp:run>';
         furniture = nextFurniture;
         contentWidthHwp = columns?.width || pageWidthHwp;
     };

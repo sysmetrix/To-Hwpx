@@ -77,6 +77,10 @@ for (const part of ['header', 'section']) {
     check(`${part}: 한글이 아는 요소·속성만 사용`, unknown.length === 0, unknown.join(', '));
 }
 
+const paged = await render({ ...fullFeatureIr(), pageNumber: 'right', firstPage: { header: '첫 쪽 글', pageNumber: 'none' }, evenPage: { header: '짝수 글', pageNumber: 'left' } }, {});
+check('첫 쪽·짝수 쪽 머리말: 한글이 아는 요소·속성만 사용', paged.validation.pass && unknownStructure(paged.section).length === 0
+    && ['applyPageType="EVEN"', 'applyPageType="ODD"', '<hp:pageHiding ', '<hp:shapeComment>첫 쪽 머리말<'].every(part => paged.section.includes(part)), unknownStructure(paged.section).join(', '));
+
 // 게이트가 실제로 잡는지: 예전에 틀렸던 구조를 되돌려 넣으면 실패해야 한다.
 check('자체 검증: 잘못된 여백 네임스페이스를 잡음',
     unknownStructure(doc.header.replace(/hc:left /g, 'hh:left ')).includes('hh:margin>hh:left'));

@@ -16,7 +16,8 @@ import { irToHwpx, parseXml } from '../js/core/index.js';
 import { hwpxToIr } from '../js/core/hwpx-to-ir.js';
 import { parseInput, sourceRenderOptions } from '../js/core/node-input.js';
 import { checkIr } from '../js/core/prepare-ir.js';
-import { makeSectionDocx } from '../tests/make-section-docx.mjs';
+import { irToMarkdown, irToHtml } from '../js/core/ir-to-text.js';
+import { makeSectionDocx, makeHeaderDocx } from '../tests/make-section-docx.mjs';
 
 const JSZip = createRequire(import.meta.url)('jszip');
 let failed = 0;
@@ -61,7 +62,80 @@ check('구역이 하나면 파일도 하나', one.length === 1);
 const odd = await irToHwpx({ title: '', doc_type: 'plain', columns: { count: 99, gapHwp: 1e9 }, blocks: [{ type: 'section', columns: { count: 2, sizes: [{ width: -1 }] } }, { type: 'section' }] });
 check('이상한 단 값과 빈 구역도 깨진 파일을 만들지 않음', odd.validation.pass && odd.validation.metrics.sections === 3, odd.validation.issues.join(' / '));
 
+// ── 첫 쪽·짝수 쪽 전용 머리글 ──
+const ON = '<w:titlePg/>';
+const number = (jc = 'center', before = '') => ({ page: [before, jc] });
+const cases = {
+    표지: [[{ titlePg: ON, pages: ['표지', '둘째', '셋째'], refs: { 'header.default': '보고서', 'footer.default': number() } }]],
+    홀짝: [[{ pages: ['하나', '둘', '셋'], refs: { 'header.default': '홀수머리', 'header.even': '짝수머리', 'footer.default': number('right', '장 '), 'footer.even': number('left') } }], { evenAndOdd: true }],
+    짝없음: [[{ pages: ['하나', '둘', '셋'], refs: { 'header.default': '홀수머리', 'footer.default': number() } }], { evenAndOdd: true }],
+    // 둘째 구역은 물려받되 titlePg를 끄고, 셋째 구역은 가로 용지에서 첫 쪽 것을 물려받는다. 넷째 구역은 같은 쪽에 이어진다.
+    구역: [[
+        { titlePg: ON, pages: ['가첫', '가둘'], refs: { 'header.default': '보통머리', 'header.first': '첫머리', 'footer.default': number(), 'footer.first': number('right', '첫꼬리 ') } },
+        { titlePg: '<w:titlePg w:val="0"/>', pages: ['나첫', '나둘'], refs: { 'header.default': '새머리' } },
+        { titlePg: ON, land: true, pages: ['다첫', '다둘'] },
+        { titlePg: ON, land: true, type: 'continuous', pages: ['라첫'] },
+    ]],
+    꺼짐: [[{ pages: ['하나', '둘'], refs: { 'header.first': '무시', 'header.even': '무시' } }]],
+    왼쪽번호: [[{ titlePg: ON, pages: ['하나', '둘'], refs: { 'footer.default': number('left') } }]],
+};
+const pageValues = ({ header, footer, pageNumber, firstPage, evenPage }) => JSON.stringify({ header, footer, pageNumber, firstPage, evenPage });
+const pageSections = doc => [doc, ...doc.blocks.filter(b => b.type === 'section')].map(pageValues);
+const made = {};
+for (const [name, args] of Object.entries(cases)) {
+    const parsed = await parseInput('a.docx', await makeHeaderDocx(...args));
+    const result = await irToHwpx(parsed, { options: sourceRenderOptions('a.docx') });
+    made[name] = { ir: parsed, ...result };
+    check(`${name}: 구조 검증과 IR 검사`, result.validation.pass && checkIr(parsed).length === 0, [...result.validation.issues, ...checkIr(parsed)].join(' / '));
+    for (const embedAssets of [false, true]) {
+        const again = (await hwpxToIr(result.bytes, { parseXml, embedAssets })).ir;
+        check(`${name}: 되읽은 머리말이 같음${embedAssets ? '(원본 보존)' : ''}`, JSON.stringify(pageSections(again)) === JSON.stringify(pageSections(parsed)), `${pageSections(again)} ≠ ${pageSections(parsed)}`);
+        check(`${name}: 머리말이 본문에 새지 않음`, !/머리|꼬리|보고서/.test(irToMarkdown(again) + irToHtml(again)));
+    }
+}
+const expectPages = (name, expected) => check(`${name}: 워드 규칙대로 읽음`, JSON.stringify(pageSections(made[name].ir)) === JSON.stringify(expected.map(pageValues)), pageSections(made[name].ir).join('\n'));
+expectPages('표지', [{ header: '보고서', pageNumber: 'center', firstPage: { header: '', pageNumber: 'none' } }]);
+expectPages('홀짝', [{ header: '홀수머리', footer: '장', pageNumber: 'right', evenPage: { header: '짝수머리', footer: '', pageNumber: 'left' } }]);
+expectPages('짝없음', [{ header: '홀수머리', pageNumber: 'center', evenPage: { header: '', pageNumber: 'none' } }]);
+const firstOnly = { header: '첫머리', footer: '첫꼬리', pageNumber: 'right' };
+expectPages('구역', [{ header: '보통머리', pageNumber: 'center', firstPage: firstOnly }, { header: '새머리', pageNumber: 'center' }, { header: '새머리', pageNumber: 'center', firstPage: firstOnly }]);
+expectPages('꺼짐', [{}]);
+check('첫 쪽 글상자는 알리고 감추기만 한 표지는 알리지 않음', made.구역.notices.some(n => n.code === 'FIRST_PAGE_AREA_BOXED' && n.count === 2) && !made.표지.notices.length);
+check('잘못된 firstPage를 거절', checkIr({ blocks: [], firstPage: '표지' }).length === 1 && checkIr({ blocks: [{ type: 'section', evenPage: { header: 1, pageNumber: 'top' } }] }).length === 2);
+const picked = await irToHwpx(made.표지.ir, { options: { ...sourceRenderOptions('a.docx'), pageNumber: 'right' } });
+const pickedXml = await (await JSZip.loadAsync(picked.bytes)).file('Contents/section0.xml').async('string');
+check('사용자가 고른 쪽 번호 자리에도 표지는 비움', /pos="BOTTOM_RIGHT"/.test(pickedXml) && /hidePageNum="1"/.test(pickedXml));
+// 다른 사람이 만든 한글 문서는 구역 설정의 '첫 쪽 감추기'를 쓰기도 한다.
+const flagged = await JSZip.loadAsync(made.표지.bytes);
+flagged.file('Contents/section0.xml', (await flagged.file('Contents/section0.xml').async('string'))
+    .replace(/<hp:ctrl><hp:pageHiding [^>]*><\/hp:ctrl>/, '').replace('hideFirstHeader="0"', 'hideFirstHeader="1"').replace('hideFirstPageNum="0"', 'hideFirstPageNum="1"'));
+check('구역 설정의 첫 쪽 감추기도 읽음', pageSections((await hwpxToIr(await flagged.generateAsync({ type: 'nodebuffer' }), { parseXml, embedAssets: true })).ir)[0] === pageSections(made.표지.ir)[0]);
+
 if (process.argv.includes('--hancom')) {
+    const hancomPages = async (hwpx) => {
+        const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tohwpx-pages-'));
+        fs.writeFileSync(path.join(tmp, 'a.hwpx'), hwpx);
+        spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', fileURLToPath(new URL('./hwp-export-pdf.ps1', import.meta.url)),
+            '-InputPath', path.join(tmp, 'a.hwpx'), '-OutputPath', path.join(tmp, 'a.pdf')], { encoding: 'utf8', timeout: 90000 });
+        const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
+        const file = await getDocument({ data: new Uint8Array(fs.readFileSync(path.join(tmp, 'a.pdf'))), verbosity: 0 }).promise;
+        const out = [];
+        for (let n = 1; n <= file.numPages; n++) out.push((await (await file.getPage(n)).getTextContent()).items.map(item => item.str).join('').replace(/\s/g, ''));
+        if (process.env.KEEP_DIR) fs.copyFileSync(path.join(tmp, 'a.pdf'), path.join(process.env.KEEP_DIR, `${Object.keys(made).find(key => made[key].bytes === hwpx)}.pdf`));
+        fs.rmSync(tmp, { recursive: true, force: true });
+        return out;
+    };
+    const shows = async (name, expected) => {
+        const pages = await hancomPages(made[name].bytes);
+        const sorted = text => [...text].sort().join('');
+        check(`한글: ${name}`, pages.length === expected.length && pages.every((page, i) => sorted(page) === sorted(expected[i])), JSON.stringify(pages));
+    };
+    await shows('표지', ['표지', '보고서-2-둘째', '보고서-3-셋째']);
+    await shows('홀짝', ['홀수머리장-1-하나', '짝수머리-2-둘', '홀수머리장-3-셋']);
+    await shows('짝없음', ['홀수머리-1-하나', '둘', '홀수머리-3-셋']);
+    await shows('구역', ['첫머리첫꼬리-1-가첫', '보통머리-2-가둘', '새머리-3-나첫', '새머리-4-나둘', '첫머리첫꼬리-5-다첫', '새머리-6-다둘라첫']);
+    await shows('왼쪽번호', ['하나', '-2-둘']);
+
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tohwpx-section-'));
     fs.writeFileSync(path.join(dir, 'a.hwpx'), bytes);
     const run = spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', fileURLToPath(new URL('./hwp-export-pdf.ps1', import.meta.url)),

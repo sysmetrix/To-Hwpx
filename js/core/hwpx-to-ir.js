@@ -368,6 +368,24 @@ function readNoteText(noteEl) {
         .join('\n').trim();
 }
 
+/** 우리가 첫 쪽 전용 머리말·꼬리말 자리에 놓은 글상자인가. 렌더러가 설명 글을 적어 둔다. */
+const FIRST_PAGE_BOXES = { '첫 쪽 머리말': 'header', '첫 쪽 꼬리말': 'footer' };
+const firstPageBox = drawText => FIRST_PAGE_BOXES[(childElements(drawText.parentNode, 'shapeComment')[0]?.textContent || '').trim()];
+
+/** 머리말·꼬리말 안의 글. 홀·짝이나 첫 쪽 전용이면 쪽 번호도 읽고, 번호와 장식(- 1 -)만 있는 문단은 글에서 뺀다. */
+function readArea(el, alignOf) {
+    if (el.getAttribute('applyPageType') === 'BOTH') return { text: readNoteText(el), number: 'none' };
+    const lines = [];
+    let number = 'none';
+    for (const p of childElements(childElements(el, 'subList')[0], 'p')) {
+        const line = childElements(p, 'run').flatMap(run => childElements(run, 't')).map(readTextNode).join('');
+        const numbered = descendants(p, 'autoNum').some(num => num.getAttribute('numType') === 'PAGE');
+        if (numbered) number = alignOf(p) || 'left';
+        if (!numbered || /[^\s\d/|·•\-–—]/.test(line)) lines.push(line);
+    }
+    return { text: lines.join('\n').trim(), number };
+}
+
 /** 수식. 우리가 만든 문서는 설명에 LaTeX 원문이 있고, 다른 문서는 한글 수식 스크립트만 있다. */
 function readEquation(eqEl) {
     const equation = (childElements(eqEl, 'script')[0]?.textContent || '').trim();
@@ -757,6 +775,7 @@ function readObjects(p, scope, charMap, boldFaceIds, own, stats, source) {
     (function walk(node) {
         for (const child of childElements(node)) {
             const name = localName(child);
+            if (name === 'drawText' && firstPageBox(child)) continue;
             if (kinds.includes(name)) found.push(child);
             // 표·글상자 안의 것은 그 안을 읽을 때, 머리말·각주 안의 것은 그쪽에서 다룬다.
             else if (!['header', 'footer', 'footNote', 'endNote', 'caption'].includes(name)) walk(child);
@@ -880,7 +899,8 @@ export async function hwpxToIr(input, options = {}) {
         || previewText.trim().split(/\r?\n/)[0];
 
     const paragraphs = sectionDocs.flatMap(doc => childElements(descendants(doc, 'sec')[0] || doc.documentElement, 'p'));
-    const layout = readSectionLayout(sectionDocs, paragraphs, !!source);
+    const alignOf = source ? source.align : p => roles[Number(p.getAttribute('paraPrIDRef') ?? 0)]?.align || null;
+    const layout = readSectionLayout(sectionDocs, paragraphs, !!source, own, alignOf);
     const blocks = [];
     const stats = { paragraphs: 0, tables: 0, images: 0, links: 0, lineBreaks: 0 };
 
@@ -901,7 +921,7 @@ export async function hwpxToIr(input, options = {}) {
         const outside = el => nearestAncestor(el, 'tbl') === null;
         const tbls = descendants(p, 'tbl').filter(outside);
         const pics = descendants(p, 'pic').filter(outside);
-        const boxes = descendants(p, 'drawText').filter(outside);
+        const boxes = descendants(p, 'drawText').filter(el => outside(el) && !firstPageBox(el));
         const outline = source && descendants(p, 'secPr')[0]?.getAttribute('outlineShapeIDRef');
         if (outline) source.outlineRef = outline;
         const read = source ? readSourceRuns(p, charMap, boldFaceIds, source, true) : null;
@@ -1000,10 +1020,20 @@ export async function hwpxToIr(input, options = {}) {
     // 머리말·꼬리말은 구역 문단 안의 컨트롤이다. 첫 번째 것만 문서 전체 값으로 쓴다.
     const furniture = {};
     for (const area of ['header', 'footer']) {
-        const el = descendants(sectionDocs[0], area)[0] || (layout.size ? null : sectionDocs.flatMap(doc => descendants(doc, area))[0]);
-        const text = el ? readNoteText(el) || (source ? readDeepText(el) : '') : '';
+        const inFirst = descendants(sectionDocs[0], area);
+        const all = inFirst.length || layout.size ? inFirst : sectionDocs.flatMap(doc => descendants(doc, area));
+        const textOf = el => {
+            const { text, number } = el ? readArea(el, alignOf) : { text: '', number: 'none' };
+            return text || (el && source && number === 'none' ? readDeepText(el) : '');
+        };
+        const pageType = el => el.getAttribute('applyPageType');
+        const el = all.find(item => pageType(item) !== 'EVEN');
+        const text = textOf(el);
         if (text) furniture[area] = text;
+        const even = all.find(item => pageType(item) === 'EVEN') || (el && pageType(el) === 'ODD' ? null : el);
+        if (textOf(even) !== text) furniture.evenPage = { ...furniture.evenPage, [area]: textOf(even) };
     }
+    if (layout.evenNumber) furniture.evenPage = { ...furniture.evenPage, pageNumber: layout.evenNumber };
 
     const typography = source?.typography();
     if (source) {
@@ -1071,25 +1101,65 @@ function readColumns(root, bodyWidth) {
 }
 
 /**
+ * 구역 첫 쪽에서 감춘 것과 그 자리에 놓은 글상자 → IR firstPage. 없으면 null.
+ * 표지에는 '쪽 감추기'를 쓴 문서가 많다. 첫 쪽이 확실한 문단(첫 쪽 나눔 앞, 나눔이 없으면 첫 문단)의 것만 본다.
+ */
+function readFirstPage(secPr, paragraphs, alignOf) {
+    const secondPage = paragraphs.findIndex((p, i) => i && p.getAttribute('pageBreak') === '1');
+    const inFirst = paragraphs.slice(0, secondPage < 0 ? 1 : secondPage);
+    const visibility = childElements(secPr, 'visibility')[0];
+    const hidings = inFirst.flatMap(p => childElements(p, 'run')).flatMap(run => childElements(run, 'ctrl')).flatMap(ctrl => childElements(ctrl, 'pageHiding'));
+    const first = {};
+    for (const [key, name] of [['header', 'Header'], ['footer', 'Footer'], ['pageNumber', 'PageNum']]) {
+        if (visibility?.getAttribute(`hideFirst${name}`) === '1' || hidings.some(el => el.getAttribute(`hide${name}`) === '1')) first[key] = key === 'pageNumber' ? 'none' : '';
+    }
+    for (const box of inFirst.flatMap(p => descendants(p, 'drawText'))) {
+        const kind = firstPageBox(box);
+        if (!kind) continue;
+        const { text, number } = readArea(box, alignOf);
+        first[kind] = text;
+        if (number !== 'none') first.pageNumber = number;
+    }
+    return Object.keys(first).length ? first : null;
+}
+
+/**
  * 둘째 구역부터의 용지·단·머리말과 구역 안의 단 변경을 `section` 블록으로 만든다.
  * 구역이 하나이고 한 단이면 비어 있어, 보통 문서의 IR은 달라지지 않는다.
  * @returns {Map<object, object> & {first?:object}} 문단 → 그 앞에 넣을 블록
  */
-function readSectionLayout(sectionDocs, paragraphs, always = false) {
+function readSectionLayout(sectionDocs, paragraphs, always, own, alignOf) {
     const layout = new Map();
     const topLevel = new Set(paragraphs);
-    const state = { header: '', footer: '', pageNumber: '' };   // 한글은 뒤 구역에서 바꾸기 전까지 이어 쓴다
+    // 한글은 뒤 구역에서 바꾸기 전까지 이어 쓴다. 머리말·꼬리말은 홀수 쪽과 짝수 쪽이 따로 이어진다.
+    const empty = { text: '', number: 'none' };
+    const state = { header: { odd: empty, even: empty }, footer: { odd: empty, even: empty }, pageNumber: '' };
     let bodyWidth = 0;
-    const POSITIONS = { BOTTOM_CENTER: 'center', BOTTOM_RIGHT: 'right' };
+    const POSITIONS = { BOTTOM_CENTER: 'center', BOTTOM_RIGHT: 'right', ...(own ? { BOTTOM_LEFT: 'left' } : {}) };
+    /** 지금 홀수·짝수 쪽에 나오는 것 → IR 값. 자동 번호는 홀·짝이 나뉜 꼬리말에서만 읽는다. */
+    const furnitureNow = () => {
+        const view = side => ({ header: state.header[side].text, footer: state.footer[side].text,
+            pageNumber: state.pageNumber || [state.footer, state.header].map(area => area[side].number).find(number => number !== 'none') || '' });
+        const [odd, even] = [view('odd'), view('even')];
+        const evenPage = Object.fromEntries(Object.entries(even).filter(([key, value]) => value !== odd[key])
+            .map(([key, value]) => [key, key === 'pageNumber' ? value || 'none' : value]));
+        return { ...Object.fromEntries(Object.entries(odd).filter(([, value]) => value)), ...(Object.keys(evenPage).length ? { evenPage } : {}) };
+    };
     for (const [index, doc] of sectionDocs.entries()) {
-        for (const p of childElements(descendants(doc, 'sec')[0] || doc.documentElement, 'p')) {
+        const inSection = childElements(descendants(doc, 'sec')[0] || doc.documentElement, 'p');
+        for (const p of inSection) {
             if (!topLevel.has(p)) continue;
             const ctrls = childElements(p, 'run').flatMap(run => childElements(run, 'ctrl'));
             const secPr = childElements(p, 'run').flatMap(run => childElements(run, 'secPr'))[0];
             const direct = name => ctrls.flatMap(ctrl => childElements(ctrl, name))[0];
-            for (const name of ['header', 'footer']) if (direct(name)) state[name] = readNoteText(direct(name));
+            for (const ctrl of ctrls) for (const el of [...childElements(ctrl, 'header'), ...childElements(ctrl, 'footer')]) {
+                const type = el.getAttribute('applyPageType');
+                const area = readArea(el, alignOf);
+                if (type !== 'EVEN') state[localName(el)].odd = area;
+                if (type !== 'ODD') state[localName(el)].even = area;
+            }
             if (direct('pageNum')) state.pageNumber = POSITIONS[direct('pageNum').getAttribute('pos')] || '';
-            const furniture = Object.fromEntries(Object.entries(state).filter(([, value]) => value));
+            const furniture = furnitureNow();
 
             let pageSetup;
             if (secPr) {
@@ -1105,8 +1175,13 @@ function readSectionLayout(sectionDocs, paragraphs, always = false) {
             const colPr = ctrls.find(ctrl => childElements(ctrl, 'colPr').length);
             const columns = colPr ? readColumns(colPr, bodyWidth) : null;
             const pageStart = secPr ? Number(descendants(secPr, 'startNum')[0]?.getAttribute('page')) || 0 : 0;
-            const extra = { ...(columns ? { columns } : {}), ...(pageStart ? { pageStart } : {}) };
-            if (secPr && index === 0) layout.first = { ...extra, ...(sectionDocs.length > 1 || always ? { pageSetup, ...(state.pageNumber ? { pageNumber: state.pageNumber } : {}) } : {}) };
+            const firstPage = secPr ? readFirstPage(secPr, inSection, alignOf) : null;
+            const extra = { ...(columns ? { columns } : {}), ...(pageStart ? { pageStart } : {}), ...(firstPage ? { firstPage } : {}) };
+            if (secPr && index === 0) {
+                const { pageNumber, evenPage } = furniture;
+                layout.first = { ...extra, ...(sectionDocs.length > 1 || always || evenPage || firstPage ? { pageSetup, ...(pageNumber ? { pageNumber } : {}) } : {}) };
+                if (evenPage?.pageNumber) layout.evenNumber = evenPage.pageNumber;
+            }
             // 쪽 번호를 첫 문단이 아닌 곳에 넣은 문서도 많다. 한글은 그 쪽부터 매긴다.
             else if (index === 0 && always && state.pageNumber && layout.first && !layout.first.pageNumber) layout.first.pageNumber = state.pageNumber;
             if (secPr && index === 0) continue;
