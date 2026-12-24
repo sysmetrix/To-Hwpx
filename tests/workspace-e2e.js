@@ -117,7 +117,7 @@ function startServer() {
     await page.locator('.site-logo').click();
     await page.locator('#start-history').click();
     await page.locator('#history-list article').waitFor();
-    if ((await page.locator('.history-new-button').textContent()).trim() !== '＋새 문서 변환') throw new Error('history primary new-document action missing');
+    if ((await page.locator('#workspace-history .history-new-button').textContent()).trim() !== '＋새 문서 변환') throw new Error('history primary new-document action missing');
     if ((await page.locator('#history-list article button').textContent()).trim() !== '설정 재사용') throw new Error('history reuse action is unclear');
     await page.screenshot({ path: path.join(os.tmpdir(), 'to-hwpx-history-1280x900.png'), fullPage: true });
     await page.locator('#history-list article button').click();

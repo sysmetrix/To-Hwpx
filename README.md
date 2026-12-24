@@ -97,6 +97,8 @@ node js/core/cli.js 공문.hwpx --to html    # 공문.html
 
 ### 신구조문대비표
 
+웹앱 첫 화면의 `신구조문대비표`에서 두 문서를 넣으면 바로 만들 수 있습니다. 명령줄에서는 아래처럼 씁니다.
+
 ```bash
 node js/core/cli.js 개정안.txt --diff 현행.txt -o 신구조문대비표.hwpx
 node js/core/cli.js 개정안.txt --diff 현행.txt --changed-only
