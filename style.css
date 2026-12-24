@@ -7594,3 +7594,5 @@ body.is-admin .util-changelog-btn { cursor: pointer; }
 .compare-preview .is-bold { font-weight: 700; }
 .compare-preview .is-underline { text-decoration: underline; text-underline-offset: 3px; }
 @media (max-width: 768px) { .compare-layout { grid-template-columns: 1fr; } }
+.ocr-offer { margin-top: 14px; }
+.ocr-offer p { margin-top: 8px; font-size: 13px; line-height: 1.6; color: var(--c-text-muted); }

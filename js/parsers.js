@@ -3554,9 +3554,9 @@ const PARSERS = {
 };
 
 /** PDF 파서 지연 로드 — 초기 로딩에 pdf.js를 얹지 않는다. */
-async function parsePdfLazy(buffer, docType = 'plain') {
+async function parsePdfLazy(buffer, docType = 'plain', options = {}) {
     const { parsePdf } = await import('./pdf-parser.js');
-    return await parsePdf(buffer, { docType });
+    return await parsePdf(buffer, { ...options, docType });
 }
 
 /**
@@ -3572,7 +3572,7 @@ function getExtension(filename) {
  * [보안] 파일 크기 20MB 제한 적용
  * [수정 시] 지원 포맷 추가 후에는 이 함수 수정 불필요 (PARSERS 맵만 수정)
  */
-export async function fileToIR(file, docType = 'plain') {
+export async function fileToIR(file, docType = 'plain', options = {}) {
     const ext = getExtension(file.name);
     const parser = PARSERS[ext];
 
@@ -3587,17 +3587,17 @@ export async function fileToIR(file, docType = 'plain') {
         throw new Error(`파일 크기 초과: ${(file.size / 1024 / 1024).toFixed(1)}MB (최대 ${maxMb}MB)`);
     }
 
-    const ir = await parseBytes(ext, await file.arrayBuffer(), docType);
+    const ir = await parseBytes(ext, await file.arrayBuffer(), docType, options);
     return (ext === 'md' || ext === 'markdown' || ext === 'ipynb')
         ? await resolveMarkdownAssets(ir, ext === 'ipynb' ? 'ipynb' : 'md')
         : ir;
 }
 
 /** 바이트 → IR. 그림 주소는 아직 풀지 않는다(웹앱과 Node가 다르게 푼다). */
-export async function parseBytes(ext, buffer, docType = 'plain') {
+export async function parseBytes(ext, buffer, docType = 'plain', options = {}) {
     const parser = PARSERS[ext];
     if (!parser) throw new Error(`지원하지 않는 형식: .${ext}`);
-    return await parser.fn(parser.accept === 'text' ? decodeTextBuffer(buffer) : buffer, docType);
+    return await parser.fn(parser.accept === 'text' ? decodeTextBuffer(buffer) : buffer, docType, options);
 }
 
 // golden test의 page.evaluate()에서 전역 접근이 필요한 함수만 노출(과도기 — 추후 제거 예정)

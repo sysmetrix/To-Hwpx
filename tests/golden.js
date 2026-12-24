@@ -1436,7 +1436,7 @@ async function validateCommercialUx(page) {
   assert(await pdfCard.getAttribute('aria-disabled') !== 'true', 'ux: 지원 중인 PDF 카드가 비활성 상태임');
   await pdfCard.click();
   const pdfModalText = await page.locator('#format-modal').textContent();
-  assert(pdfModalText.includes('본문 그림') && pdfModalText.includes('스캔 이미지 PDF'),
+  assert(pdfModalText.includes('본문 그림') && pdfModalText.includes('글자 인식을 직접 고를 때만'),
     'ux: PDF 상세 안내가 실제 파서의 그림 보존/OCR 제한 계약과 다름');
   await page.keyboard.press('Escape');
   await tabs.nth(2).click();

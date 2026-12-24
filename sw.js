@@ -12,7 +12,7 @@
 'use strict';
 
 const CACHE_PREFIX = 'to-hwpx-v';
-const CACHE_VERSION = 'to-hwpx-v4.22.9';
+const CACHE_VERSION = 'to-hwpx-v4.22.10';
 
 // 설치 시 미리 캐시할 파일 목록 (앱 셸)
 // [주의] 절대경로(/)가 아닌 상대경로(./)를 사용해야 함.
@@ -44,6 +44,7 @@ const APP_SHELL = [
     './js/statute.js',
     './js/workspace-history.js',
     './js/pdf-parser.js',
+    './js/ocr.js',
     './js/pdf-style.js',
     './js/pdf-graphics.js',
     './js/pdf-table.js',
@@ -88,7 +89,7 @@ const APP_SHELL = [
     './legal.css',
 ];
 
-// 처음 쓸 때 받아서 보관하는 무거운 엔진(약 10MB). 첫 방문에 모두 받게 하지 않는다.
+// 처음 쓸 때 받아서 보관하는 무거운 엔진(약 20MB). 첫 방문에 모두 받게 하지 않는다.
 // 파일 이름에 버전이 들어 있어 내용이 바뀌지 않으므로, 새 앱 버전으로 넘어갈 때 옛 캐시에서 옮겨 온다.
 const LAZY_ENGINES = [
     './js/vendor/rhwp-core-0.8.4/rhwp.js',
@@ -98,6 +99,14 @@ const LAZY_ENGINES = [
     './js/vendor/pdfjs-6.3.289/cmaps/Adobe-Korea1-UCS2.bcmap',
     './js/vendor/pdfjs-6.3.289/cmaps/UniKS-UCS2-H.bcmap',
     './js/vendor/pdfjs-6.3.289/cmaps/UniKS-UCS2-V.bcmap',
+    './js/vendor/pdfjs-6.3.289/wasm/jbig2.wasm',
+    './js/vendor/pdfjs-6.3.289/wasm/openjpeg.wasm',
+    './js/vendor/tesseract-7.0.0/tesseract.esm.min.js',
+    './js/vendor/tesseract-7.0.0/worker.min.js',
+    './js/vendor/tesseract-7.0.0/tesseract-core-simd-lstm.js',
+    './js/vendor/tesseract-7.0.0/tesseract-core-simd-lstm.wasm',
+    './js/vendor/tesseract-7.0.0/kor.traineddata',
+    './js/vendor/tesseract-7.0.0/eng.traineddata',
 ];
 const LAZY_URLS = LAZY_ENGINES.map(url => new URL(url, self.location.href).href);
 

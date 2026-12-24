@@ -20,10 +20,10 @@
  *   문단 이어짐 = 줄 간격이 줄 높이의 1.6배 이내이고 글자 크기가 같을 때
  *
  * 하지 못하는 것 (v1)
- *   - 그림 추출: PDF 안 이미지는 가져오지 않는다.
  *   - 셀 병합·중첩 표: 좌표만으로 신뢰할 수 없다.
  *   - 글꼴·색·굵게: 스캔 PDF와 벡터 PDF의 표현이 제각각이라 v1에서 제외.
- *   - 스캔 이미지 PDF: 글자 레이어가 없으면 추출할 것이 없다(그 사실을 알린다).
+ *   - 스캔 이미지 PDF: 글자 레이어가 없으면 추출할 것이 없다. 사용자가 고르면
+ *     브라우저에서만 글자 인식(ocr.js)을 한다. 자동으로 하지는 않는다.
  * ===================================================================*/
 
 'use strict';
@@ -559,7 +559,8 @@ function linesToBlocks(pages) {
             if (t) audit.removedPageFurniture.push(t);
             return false;
         });
-        const lines = orderByColumns(kept, page.width || 595);
+        // 스캔한 쪽은 글자 인식이 이미 읽는 순서대로 준다.
+        const lines = page.ocr ? kept : orderByColumns(kept, page.width || 595);
         const colsCache = lines.map(l => splitColumns(l));
         const colsOf = i => colsCache[i] || [];
         const tableRuns = findTableRuns(lines, colsOf, bodySize);
@@ -664,7 +665,13 @@ function linesToBlocks(pages) {
             if (run) {
                 flushPara();
                 const rows = [];
-                for (let k = run.start; k <= run.end; k++) rows.push(colsOf(k).map(c => c.text));
+                for (let k = run.start; k <= run.end; k++) {
+                    // 글자 인식이 자신 없어 한 낱말의 표시는 표 안에서도 남아야 한다.
+                    rows.push(colsOf(k).map(c => {
+                        const runs = page.ocr ? runsForBlock(c.runs) : null;
+                        return runs ? { text: c.text, runs } : c.text;
+                    }));
+                }
                 // 첫 행을 머리행으로 볼 **근거**가 있는지 본다.
                 //   (1) 글자가 더 크거나
                 //   (2) 아래 행들과 다른 글꼴로 그려졌다(보통 굵은 변형)
@@ -844,7 +851,8 @@ function linesToBlocks(pages) {
  * PDF 바이트를 공통 IR로 바꾼다.
  *
  * @param {ArrayBuffer|Uint8Array} buffer
- * @param {{docType?:string, maxPages?:number}} [options]
+ * @param {{docType?:string, maxPages?:number, ocr?:boolean, onProgress?:(message:string)=>void}} [options]
+ *   ocr은 브라우저에서만 쓴다. 글자 레이어가 없는 쪽만 인식한다.
  * @returns {Promise<object>} IR ({title, doc_type, blocks, audit})
  */
 export async function parsePdf(buffer, options = {}) {
@@ -870,13 +878,18 @@ export async function parsePdf(buffer, options = {}) {
             // 끝 슬래시는 선택이 아니다 — pdf.js가 없으면 예외를 던진다.
             cMapUrl: `${PDFJS_DIR}cmaps/`,
             cMapPacked: true,
+            // JBIG2·JPEG2000 그림을 푸는 도구. 스캔한 PDF가 흔히 이 방식으로 저장된다.
+            wasmUrl: `${PDFJS_DIR}wasm/`,
         }).promise;
     } catch (err) {
         throw new Error('PDF를 열지 못했습니다(암호 보호되었거나 손상된 파일일 수 있습니다).');
     }
 
+    let ocr = null;
     try {
         const pageCount = Math.min(doc.numPages, maxPages);
+        const ocrPages = [];
+        let ocrLeft = 0;
         const pages = [];
         let rawItemCount = 0;
         let imageCounter = 0;
@@ -915,6 +928,25 @@ export async function parsePdf(buffer, options = {}) {
                     };
                 });
 
+            // 글자 레이어가 없는 쪽은 사용자가 골랐을 때만 그림에서 글자를 읽는다.
+            if (options.ocr && !items.some(item => item.s.trim())) {
+                const { openOcr, OCR_MAX_PAGES } = await import('./ocr.js');
+                if (ocrPages.length < OCR_MAX_PAGES) {
+                    options.onProgress?.(ocr ? `글자 인식 중 ${p}/${pageCount}쪽` : '글자 인식 엔진을 준비하는 중(처음 한 번 약 9MB)');
+                    ocr = ocr || await openOcr();
+                    options.onProgress?.(`글자 인식 중 ${p}/${pageCount}쪽`);
+                    const found = await ocr.readPage(page);
+                    if (found.length) {
+                        const base = page.getViewport({ scale: 1 });
+                        ocrPages.push(found);
+                        // 쪽 전체가 그림 한 장이라 그림은 넣지 않는다. 같은 내용이 두 번 나온다.
+                        pages.push({ number: p, width: base.width, height: base.height, yBottom: 0, lines: found, images: [], hLines: [], vLines: [], fills: [], ocr: true });
+                        page.cleanup();
+                        continue;
+                    }
+                } else ocrLeft++;
+            }
+
             // 머리말·꼬리말은 "쪽 가장자리에 있는가"로 판단하므로 쪽 크기가 필요하다.
             const view = page.view || [0, 0, 595, 842];
             pages.push({
@@ -932,15 +964,21 @@ export async function parsePdf(buffer, options = {}) {
             page.cleanup();
         }
 
+        if (ocrPages.length) {
+            const { levelHeights } = await import('./ocr.js');
+            levelHeights(ocrPages);
+        }
+
         const { blocks, audit } = linesToBlocks(pages);
         audit.truncatedPages = doc.numPages > pageCount ? doc.numPages - pageCount : 0;
 
         // 글자 레이어가 없는 스캔 PDF — 추출할 것이 없다는 사실을 분명히 말한다.
-        if (rawItemCount === 0 || blocks.every(b => b.type === 'blank' || b.type === 'image')) {
-            throw new Error(
-                'PDF에서 글자를 찾지 못했습니다. 스캔한 이미지로만 된 PDF일 수 있습니다'
-                + '(글자 인식(OCR)은 지원하지 않습니다).'
-            );
+        if ((rawItemCount === 0 && !ocrPages.length) || blocks.every(b => b.type === 'blank' || b.type === 'image')) {
+            throw Object.assign(new Error(options.ocr
+                ? '그림에서도 글자를 찾지 못했습니다. 더 선명하게 스캔한 파일로 다시 시도해 주세요.'
+                : 'PDF에서 글자를 찾지 못했습니다. 스캔한 이미지로만 된 PDF일 수 있습니다.'
+                    + (typeof document === 'undefined' ? ' 글자 인식은 웹 화면에서만 할 수 있습니다.' : '')
+            ), { code: options.ocr ? 'PDF_OCR_EMPTY' : 'PDF_NO_TEXT' });
         }
 
         // 첫 제목을 문서 제목으로 승격한다(다른 파서와 같은 규약).
@@ -955,18 +993,30 @@ export async function parsePdf(buffer, options = {}) {
         }
 
         audit.notes.push('PDF는 레이아웃 형식이라 문단·표·목록은 좌표와 글자 크기로 추론했습니다.');
-        audit.notes.push('그림, 셀 병합, 글꼴·색은 가져오지 않습니다.');
         if (audit.truncatedPages > 0) {
             audit.notes.push(`${doc.numPages}쪽 중 ${pageCount}쪽만 변환했습니다.`);
         }
+
+        const notices = [];
+        if (ocrPages.length) {
+            const ocrItems = ocrPages.flat().flatMap(line => line.items);
+            const words = ocrItems.reduce((sum, item) => sum + item.words, 0);
+            const unsure = ocrItems.reduce((sum, item) => sum + item.unsure, 0);
+            audit.ocr = { pages: ocrPages.length, words, unsure, skippedPages: ocrLeft };
+            notices.push({ code: 'OCR_TEXT', count: 1, message: `그림에서 글자를 인식한 문서입니다(${ocrPages.length}쪽). 틀린 글자가 있을 수 있으니 금액·날짜·이름은 원본과 꼭 대조하세요. 자신 없는 낱말 ${unsure.toLocaleString()}개는 붉은 글자로 표시했지만, 표시가 없어도 틀릴 수 있습니다` });
+            notices.push({ code: 'OCR_LAYOUT', count: 1, message: '스캔한 쪽의 표 선·사진·도장은 옮기지 않았습니다' });
+        }
+        if (ocrLeft) notices.push({ code: 'OCR_PAGE_LIMIT', count: 1, message: `글자 인식은 한 번에 ${ocrPages.length}쪽까지 합니다. 나머지 ${ocrLeft}쪽은 빠졌으니 PDF를 나눠 변환하세요` });
 
         return {
             title,
             doc_type: options.docType || 'plain',
             blocks,
             audit,
+            ...(notices.length && { notices }),
         };
     } finally {
+        try { await ocr?.close(); } catch { /* 정리 실패는 무시 */ }
         // pdf.js 버전에 따라 destroy가 없을 수 있다. 정리 실패가 변환 실패를
         // 덮어써서는 안 되므로 조용히 넘긴다.
         try { await doc.cleanup?.(); } catch { /* 정리 실패는 무시 */ }
