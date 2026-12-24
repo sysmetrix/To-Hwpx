@@ -253,8 +253,8 @@ function startServer() {
         // ⑦-e file_to_hwpx
         const fileOut = path.join(TMP, 'file.hwpx');
         const byDocx = await s.request('tools/call', { name: 'file_to_hwpx', arguments: { path: path.join(ROOT, 'tests/fixtures/sample.xlsx'), outputPath: fileOut } });
-        note(byDocx.result?.isError === false && byDocx.result.structuredContent.tables === 1 && fs.existsSync(fileOut), '⑦ file_to_hwpx로 엑셀 변환', (byDocx.result?.content?.[0]?.text || '').slice(0, 60));
-        note(byDocx.result?.structuredContent?.notices?.some(n => n.code === 'XLSX_SHEETS_SKIPPED'), '⑦ 옮기지 않은 시트를 알림');
+        note(byDocx.result?.isError === false && byDocx.result.structuredContent.tables === 2 && fs.existsSync(fileOut), '⑦ file_to_hwpx로 엑셀 변환', (byDocx.result?.content?.[0]?.text || '').slice(0, 60));
+        note(byDocx.result?.structuredContent?.notices?.some(n => n.code === 'XLSX_SHEETS_MERGED'), '⑦ 여러 시트를 옮긴 것을 알림');
         const oldHwp = await s.request('tools/call', { name: 'file_to_hwpx', arguments: { path: 'x.hwp' } });
         note(oldHwp.result?.isError === true && /HWPX로 저장/.test(oldHwp.result.content[0].text), '⑦ 구형 HWP는 대안과 함께 거절');
 

@@ -151,9 +151,14 @@ async function main() {
     // ── XLSX ──
     const xlsx = await buildXlsx();
     ir = await parse('a.xlsx', xlsx);
-    check(!has(ir, '숨김값') && has(ir, '일자'), 'XLSX 숨김 시트를 건너뛰고 보이는 시트 사용', JSON.stringify(ir.blocks));
+    check(!has(ir, '숨김값') && has(ir, '일자') && has(ir, '참고값') && ir.title === '실적' && ir.blocks.some(b => b.type === 'heading' && b.text === '참고'),
+      'XLSX 숨김 시트를 건너뛰고 보이는 시트를 모두 사용', JSON.stringify(ir.blocks));
     check(has(ir, '2026-12-24'), 'XLSX 날짜를 연-월-일로', JSON.stringify(ir.blocks));
-    check(codes(ir).includes('XLSX_SHEETS_SKIPPED') && codes(ir).includes('XLSX_FORMULA_WITHOUT_VALUE'), 'XLSX 옮기지 않은 시트·빈 수식을 알림', JSON.stringify(ir.notices));
+    check(codes(ir).includes('XLSX_SHEETS_MERGED') && codes(ir).includes('XLSX_FORMULA_WITHOUT_VALUE'), 'XLSX 여러 시트를 옮긴 것과 빈 수식을 알림', JSON.stringify(ir.notices));
+    ir = await parse('sample.xlsx', fs.readFileSync(path.join(ROOT, 'tests/fixtures/sample.xlsx')));
+    const merged = ir.blocks.filter(b => b.type === 'table')[1];
+    check(merged?.header.length === 1 && merged.header[0].colSpan === 3 && merged.rows[1][0].text === '사업비' && merged.rows[1][0].rowSpan === 2
+      && JSON.stringify(merged.rows[2]) === '["재료비","30000"]', 'XLSX 병합 칸 보존(빈 행을 뺀 만큼 병합도 줄임)', JSON.stringify(merged));
 
     // ── IPYNB ──
     ir = await parse('a.ipynb', JSON.stringify({ nbformat: 4, metadata: {}, cells: [
