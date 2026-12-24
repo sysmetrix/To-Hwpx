@@ -136,7 +136,7 @@ async function main() {
 
     const ir = JSON.parse(await page.locator('#ir-content').textContent());
     const zip = await JSZip.loadAsync(fs.readFileSync(outputPath), { checkCRC32: true });
-    const section = await zip.file('Contents/section0.xml').async('string');
+    const section = (await Promise.all(zip.file(/^Contents\/section\d+\.xml$/).map(file => file.async('string')))).join('');
     const output = outputMetrics(section);
     const result = checkReport(ir, output, section);
     report = {

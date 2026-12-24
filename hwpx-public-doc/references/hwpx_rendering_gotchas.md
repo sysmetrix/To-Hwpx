@@ -229,3 +229,11 @@ HWPX 출처 문서에는 `[HML_SOURCE_REQUIRED]`로 거부된다. UI에 형식 �
 
 - 한글은 쓰지 않는 서식도 요소로 적는다. `<hh:strikeout shape="3D"/>`와 `<hh:underline type="NONE"/>`은 서식이 없다는 뜻이다. 요소가 있는지만 보면 본문 전체가 취소선으로 읽힌다.
 - 문단·글자 모양의 번호는 파일마다 다르다. 우리 렌더러의 번호 규약을 남의 파일에 적용하면 엉뚱한 제목과 목록이 생긴다.
+
+## 8. 구역과 다단 (v4.22.9, 한글 2024에서 확인)
+
+- 새 쪽에서 시작하는 구역은 `Contents/section1.xml`처럼 파일을 나눈다. `header.xml`의 `secCnt`, `content.hpf`의 item과 spine, `manifest.xml`, `container.rdf`에 모두 등록한다.
+- 한글은 앞 구역의 머리말·꼬리말·쪽 번호를 이어 쓴다. 뒤 구역에서 없애려면 빈 `hp:header`·`hp:footer`와 `hp:pageNum pos="NONE"`을 적는다. 요소를 빼기만 하면 앞 구역 것이 그대로 나온다.
+- 같은 쪽 안에서 단을 바꾸려면 문단 맨 앞 run에 `hp:ctrl > hp:colPr`을 넣는다. 단의 길이를 고르게 맞추려면 `type="BALANCED_NEWSPAPER"`다.
+- 너비가 다른 단의 `hp:colSz@width`와 `@gap`은 길이가 아니라 **합이 32768인 비율**이다. HWPUNIT을 그대로 넣으면 오류 없이 엉뚱한 자리에 단이 놓인다.
+- 다단에서 표와 그림의 최대 폭은 본문 폭이 아니라 한 단의 폭이다.

@@ -53,6 +53,7 @@ DOCX 경로가 추가하는 공통 메타데이터는 다음과 같다.
   audit: { sourceFormat, status, issues, repairs, metrics },
   pageSetup: { widthHwp, heightHwp, orientation, marginsHwp },
   typography: { baseFontSizePt, lineSpacingPercent },
+  columns, header, footer, pageNumber, pageStart,   // 첫 구역. 다음 구역은 {type:'section', ...} 블록으로 시작
   blocks: [{
     type: 'table', widthHwp, columnWidthsHwp, align, cellMarginsHwp, rowMeta,
     header: [{ text, blocks, colSpan, rowSpan, widthHwp, vertAlign, marginsHwp }],

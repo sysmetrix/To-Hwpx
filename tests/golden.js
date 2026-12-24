@@ -2391,7 +2391,19 @@ async function validateCoreParityHook(page) {
   assert(pictures.good.images === 2 && pictures.good.lost === 0, `docx-images: 정상 그림 ${JSON.stringify(pictures.good)}`);
   assert(pictures.mixed.images === 1 && pictures.mixed.lost === 2, `docx-images: 못 읽는 그림 알림 ${JSON.stringify(pictures.mixed)}`);
 
-  console.log('PASS CORE  parity hook + browser concurrent render isolation + unreadable pictures reported');
+  // 구역이 여럿인 DOCX: 화면에서도 구역 파일을 나누고, 미리보기가 쪽 나눔을 따른다.
+  const { makeSectionDocx } = await import('./make-section-docx.mjs');
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => window.JSZip && window.marked && window.__appReady, null, { timeout: 30000 });
+  await page.setInputFiles('#file-input', { name: 'sections.docx', mimeType: 'application/octet-stream', buffer: await makeSectionDocx() });
+  const sectionDownload = page.waitForEvent('download');
+  await page.locator('#convert-btn').click();
+  const sectionZip = await JSZip.loadAsync(fs.readFileSync(await (await sectionDownload).path()));
+  assert(sectionZip.file(/^Contents\/section\d+\.xml$/).length === 3, `sections: 구역 파일이 3개가 아님 ${Object.keys(sectionZip.files).join(' ')}`);
+  await page.locator('.result-card').waitFor();
+  assert(await page.locator('.result-card--error').count() === 0, 'sections: 구역이 여럿인 문서 변환 실패');
+
+  console.log('PASS CORE  parity hook + browser concurrent render isolation + unreadable pictures reported + sections');
 }
 
 

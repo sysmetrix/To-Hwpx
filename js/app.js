@@ -1010,7 +1010,7 @@ function updateFormatExpectation(ext, waiting = false) {
         markdown: { ok: ['제목·문단·목록', '표·코드·링크', '이미지·각주'],  warn: ['접근 차단 이미지', '복잡한 HTML'] },
         html:     { ok: ['제목·문단·목록', '병합 표·인라인 서식'],           warn: ['CSS 레이아웃', '이미지·SVG'] },
         htm:      { ok: ['제목·문단·목록', '표·strong/em'],                  warn: ['CSS 레이아웃', '이미지·SVG'] },
-        docx:     { ok: ['OOXML 감사·안전 복구', '원본 용지·표 격자·셀 문단'], warn: ['섹션별 전환·복잡한 개체', 'Word와 한컴의 페이지 나눔 차이'] },
+        docx:     { ok: ['OOXML 감사·안전 복구', '구역별 용지·다단·표 격자'], warn: ['텍스트 상자·복잡한 개체', 'Word와 한컴의 페이지 나눔 차이'] },
         txt:      { ok: ['전체 텍스트', '문단·줄바꿈'],                       warn: ['제목·표·서식 없음'] },
         text:     { ok: ['전체 텍스트', '문단·줄바꿈'],                       warn: ['제목·표·서식 없음'] },
         csv:      { ok: ['표 행/열·머리글'],                                  warn: ['수식·색상·차트·이미지'] },
@@ -1401,11 +1401,12 @@ const FORMAT_INFO = {
             '원본 용지·방향·여백과 기본 글자 크기·줄 간격, 제목·문단·번호·글머리 목록 추출',
             '굵게/기울임/밑줄/취소선/글자색·강조색, 가운데·오른쪽 정렬 일부 보존',
             '표 폭·열 비율·정렬·셀 여백·다중 문단·수동 줄바꿈과 가로·세로 병합 보존',
-            'PNG/JPG/GIF/BMP/WebP 본문 이미지, 각주·미주, 주석, 기본 머리글/바닥글과 쪽 번호 추출',
+            '구역마다 다른 용지 방향·여백·머리글/바닥글·쪽 번호와 다단, 쪽 나눔·단 나눔 보존',
+            'PNG/JPG/GIF/BMP/WebP 본문 이미지, 각주·미주, 주석 추출',
             '클릭 가능한 하이퍼링크(http/https/mailto) 보존',
             'WMF/EMF 벡터 이미지 — 대체 텍스트가 있으면 안내 문구로 보존',
         ],
-        limits: ['Word와 한컴의 줄·표 나눔 엔진 차이로 페이지 수·줄 위치는 달라질 수 있음', '현재 최종 섹션의 페이지 설정과 문서 기본 글자 크기·줄 간격을 사용하며 섹션별 전환·테마는 단순화', 'WMF/EMF 실제 그림, 변경 추적 표시, 텍스트 상자·수식 등 복잡한 개체는 손실 가능'],
+        limits: ['Word와 한컴의 줄·표 나눔 엔진 차이로 페이지 수·줄 위치는 달라질 수 있음', '첫 쪽·짝수 쪽 전용 머리글/바닥글은 기본 것 하나로 합치고 테마는 단순화', 'WMF/EMF 실제 그림, 변경 추적 표시, 텍스트 상자·수식 등 복잡한 개체는 손실 가능'],
     },
     hwp: {
         icon: '🇰🇷', name: '한글 문서 (HWP)',
@@ -4747,8 +4748,8 @@ function getConversionSummaryForExt(ext) {
             lossy: 'CSS 레이아웃, 이미지, SVG, 스크립트, 외부 리소스',
         },
         docx: {
-            preserved: 'OOXML 결함 안전 복구, 원본 용지·여백·기본 글자 크기·줄 간격, 본문·제목·목록, 표 폭·열 비율·셀 다중 문단·병합, 수동 줄바꿈, 링크·인라인 서식·강조색·이미지, 각주·미주, 가나다·원문자·로마자 번호, 기본 머리글·바닥글과 쪽 번호',
-            lossy: '섹션별 용지 전환·Word 테마·정밀 페이지 배치, WMF/EMF 실제 그림, 변경 추적 표시, 텍스트 상자·수식 등 복잡한 개체',
+            preserved: 'OOXML 결함 안전 복구, 원본 용지·여백·기본 글자 크기·줄 간격, 본문·제목·목록, 표 폭·열 비율·셀 다중 문단·병합, 수동 줄바꿈, 링크·인라인 서식·강조색·이미지, 각주·미주, 가나다·원문자·로마자 번호, 구역별 용지·다단·머리글·바닥글·쪽 번호, 쪽 나눔',
+            lossy: '첫 쪽·짝수 쪽 전용 머리글, Word 테마·정밀 페이지 배치, WMF/EMF 실제 그림, 변경 추적 표시, 텍스트 상자·수식 등 복잡한 개체',
         },
         pptx: {
             preserved: '슬라이드 순서, 제목·본문 텍스트, 글머리 목록, 슬라이드 안 표(병합 포함), 그림, 그룹 도형 내부 콘텐츠, 발표자 노트',
@@ -5997,14 +5998,17 @@ async function renderBuiltInPreview(blob, sourceError, loading, countEl) {
     if (typeof JSZip === 'undefined') throw new Error('JSZip이 로드되지 않았습니다.');
 
     const zip = await JSZip.loadAsync(await blob.arrayBuffer());
-    const sectionFile = zip.file('Contents/section0.xml');
-    if (!sectionFile) throw new Error('Contents/section0.xml을 찾을 수 없습니다.');
+    const sectionFiles = zip.file(/^Contents\/section\d+\.xml$/).sort((a, b) => parseInt(a.name.replace(/\D/g, ''), 10) - parseInt(b.name.replace(/\D/g, ''), 10));
+    if (!sectionFiles.length) throw new Error('Contents/section0.xml을 찾을 수 없습니다.');
 
-    const [sectionXml, previewText] = await Promise.all([
-        sectionFile.async('string'),
+    const [sectionXmls, previewText] = await Promise.all([
+        Promise.all(sectionFiles.map(file => file.async('string'))),
         zip.file('Preview/PrvText.txt')?.async('string').catch(() => '') || '',
     ]);
-    const { margins, tableCount, paragraphs } = buildFallbackParagraphs(sectionXml, previewText);
+    const sections = sectionXmls.map((xml, i) => buildFallbackParagraphs(xml, i ? '' : previewText));
+    const { margins } = sections[0];
+    const tableCount = sections.reduce((sum, section) => sum + section.tableCount, 0);
+    const paragraphs = sections.flatMap(section => section.paragraphs);
     const fileName = (state.file?.name || 'document').replace(/\.[^.]+$/, '') + '.hwpx';
     const shown = paragraphs.slice(0, 120);
     const marginItems = margins ? [
@@ -6154,6 +6158,7 @@ function applyIrStyles(root) {
 function irBlocksToHtml(blocks) {
     let h = '';
     for (const b of (blocks || [])) {
+        if (b.breakBefore === 'page' || (b.type === 'section' && !b.continuous)) h += '<div class="ir-page-break"></div>';
         switch (b.type) {
             case 'heading': { const l = Math.min(b.level || 1, 6); h += `<h${l}>${escHtml(b.text || '')}</h${l}>`; break; }
             case 'para':
@@ -6297,6 +6302,10 @@ function paginatePreview(irBox) {
     const growPage = () => { current().style.height = 'auto'; current().style.aspectRatio = 'auto'; };
 
     for (const node of content) {
+        if (node.classList.contains('ir-page-break')) {
+            if (current().children.length) addPage();
+            continue;
+        }
         current().appendChild(node);
         if (!overflows()) continue;
         node.remove();
