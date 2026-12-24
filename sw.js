@@ -12,7 +12,7 @@
 'use strict';
 
 const CACHE_PREFIX = 'to-hwpx-v';
-const CACHE_VERSION = 'to-hwpx-v4.22.14';
+const CACHE_VERSION = 'to-hwpx-v4.22.15';
 
 // 설치 시 미리 캐시할 파일 목록 (앱 셸)
 // [주의] 절대경로(/)가 아닌 상대경로(./)를 사용해야 함.
@@ -41,6 +41,7 @@ const APP_SHELL = [
     './js/direct-input.js',
     './js/workspace.js',
     './js/compare-page.js',
+    './js/form-page.js',
     './js/diff-table.js',
     './js/statute.js',
     './js/workspace-history.js',

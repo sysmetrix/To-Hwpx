@@ -3,7 +3,7 @@ import {
     savePreset, setHistoryEnabled,
 } from './workspace-history.js';
 
-const ROUTES = new Set(['start', 'prepare', 'settings', 'result', 'history', 'guide', 'compare']);
+const ROUTES = new Set(['start', 'prepare', 'settings', 'result', 'history', 'guide', 'compare', 'form']);
 let callbacks = {};
 let queueCount = 0;
 let resultReady = false;
@@ -75,13 +75,15 @@ function renderRoute() {
     const formats = document.getElementById('formats');
     const historyPage = document.getElementById('workspace-history');
     const comparePage = document.getElementById('workspace-compare');
+    const formPage = document.getElementById('workspace-form');
     const steps = document.getElementById('workspace-steps');
     if (hero) hero.hidden = route !== 'start';
     if (converter) converter.hidden = !['settings', 'result'].includes(route);
     if (formats) formats.hidden = route !== 'guide';
     if (historyPage) historyPage.hidden = route !== 'history';
     if (comparePage) comparePage.hidden = route !== 'compare';
-    if (steps) steps.hidden = !queueCount || ['start', 'history', 'guide', 'compare'].includes(route);
+    if (formPage) formPage.hidden = route !== 'form';
+    if (steps) steps.hidden = !queueCount || ['start', 'history', 'guide', 'compare', 'form'].includes(route);
 
     document.querySelectorAll('[data-workspace-route]').forEach(button => {
         const target = button.dataset.workspaceRoute;
@@ -101,7 +103,7 @@ function renderRoute() {
         if (!previousRoute || previousRoute === route) return;
         const active = document.activeElement;
         if (active && active !== document.body && active.getClientRects().length) return;
-        const target = [hero, converter, formats, historyPage, comparePage].find(node => node && !node.hidden);
+        const target = [hero, converter, formats, historyPage, comparePage, formPage].find(node => node && !node.hidden);
         if (!target) return;
         target.tabIndex = -1;
         target.focus({ preventScroll: true });

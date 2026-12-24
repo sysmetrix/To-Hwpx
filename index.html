@@ -188,7 +188,7 @@
                     </li>
                     <li>
                         <!-- [주의] id="open-changelog"는 app.js에서 관리자 모드일 때 업데이트 내역 모달을 여는 연결값 -->
-                        <button class="util-changelog-btn" id="open-changelog" aria-label="버전 정보">📋 v4.22.14</button>
+                        <button class="util-changelog-btn" id="open-changelog" aria-label="버전 정보">📋 v4.22.15</button>
                     </li>
                 </ul>
             </nav>
@@ -270,6 +270,9 @@
                     </button>
                     <button type="button" class="start-action" id="start-compare" data-workspace-route="compare">
                         <strong>신구조문대비표</strong><span>현행과 개정안 두 문서 비교</span>
+                    </button>
+                    <button type="button" class="start-action" id="start-form" data-workspace-route="form">
+                        <strong>양식 채우기</strong><span>HWPX 누름틀에 글 넣기</span>
                     </button>
                     <button type="button" class="start-action" id="start-samples">
                         <strong>샘플 체험</strong><span>내 파일 없이 흐름 확인</span>
@@ -941,6 +944,30 @@
     </div>
 </section>
 
+<section id="workspace-form" class="workspace-page workspace-form" aria-labelledby="workspace-form-title" hidden>
+    <div class="container">
+        <div class="workspace-page-head">
+            <div><span class="eyebrow">신청서·보고 양식</span><h1 id="workspace-form-title">양식의 누름틀 채우기</h1></div>
+        </div>
+        <div class="history-privacy"><strong>양식과 적은 글은 이 브라우저 안에서만 다룹니다.</strong><span>저장하지 않으니 다 적은 뒤 파일로 내려받으세요. 누름틀은 한글에서 "이곳을 마우스로 누르고 입력하세요"처럼 보이는 칸입니다.</span></div>
+        <section class="history-card compare-side" id="form-source" aria-labelledby="form-source-title">
+            <div class="history-card-head">
+                <h2 id="form-source-title">HWPX 양식</h2>
+                <div><button type="button" id="form-pick">양식 파일 선택</button><button type="button" id="form-clear" aria-label="양식 파일 빼기" hidden>빼기</button></div>
+            </div>
+            <p id="form-name" class="compare-file" aria-live="polite"></p>
+            <input type="file" id="form-file" hidden accept=".hwpx">
+            <p id="form-status" class="compare-status" role="status"></p>
+            <div id="form-fields" hidden>
+                <div id="form-field-list" class="form-field-list"></div>
+            </div>
+            <p id="form-locked" class="compare-status"></p>
+            <button type="button" id="form-run" class="history-new-button" hidden disabled>채운 양식 만들기</button>
+        </section>
+        <section id="form-result" class="history-card compare-result" aria-label="채운 결과" hidden></section>
+    </div>
+</section>
+
 <section id="workspace-history" class="workspace-page workspace-history" aria-labelledby="workspace-history-title" hidden>
     <div class="container">
         <div class="workspace-page-head">
@@ -1360,7 +1387,7 @@
                 <p>여러 문서를 브라우저 안에서 한글(HWPX)로 변환합니다.</p>
             </div>
             <nav class="footer-nav" aria-label="하단 메뉴">
-                <a href="https://sysmetrix.github.io/To-Hwpx/legacy/v4.22.13/" target="_blank" rel="noopener">이전 버전 v4.22.13</a>
+                <a href="https://sysmetrix.github.io/To-Hwpx/legacy/v4.22.14/" target="_blank" rel="noopener">이전 버전 v4.22.14</a>
                 <!-- 헤더를 단순화하고 필요 시 찾는 지원·설치 정보는 하단에서 제공한다. -->
                 <button type="button" id="open-env-guide">지원 환경·설치</button>
                 <a href="https://md-to-hwpx.vercel.app/" target="_blank" rel="noopener">MD→HWPX</a>
