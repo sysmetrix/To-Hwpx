@@ -260,3 +260,10 @@ HWPX 출처 문서에는 `[HML_SOURCE_REQUIRED]`로 거부된다. UI에 형식 �
 - 같은 쪽 안에서 단을 바꾸려면 문단 맨 앞 run에 `hp:ctrl > hp:colPr`을 넣는다. 단의 길이를 고르게 맞추려면 `type="BALANCED_NEWSPAPER"`다.
 - 너비가 다른 단의 `hp:colSz@width`와 `@gap`은 길이가 아니라 **합이 32768인 비율**이다. HWPUNIT을 그대로 넣으면 오류 없이 엉뚱한 자리에 단이 놓인다.
 - 다단에서 표와 그림의 최대 폭은 본문 폭이 아니라 한 단의 폭이다.
+
+### 첫 쪽·짝수 쪽 머리말 (v4.23.6, 한글 2024에서 확인)
+
+- `applyPageType`의 `ODD`와 `EVEN`은 따로 이어진다. 뒤에 나온 `BOTH`는 둘을 모두 덮고, `EVEN`만 적으면 짝수 쪽만 바뀐다. 한 쪽에 같은 종류가 둘이면 뒤의 것이 이긴다.
+- 한글에는 첫 쪽 **전용** 머리말이 없고 감추기만 있다. 머리말을 둘째 쪽에서 다시 정의하는 방법은 둘째 쪽이 어디서 시작하는지 알 때만 맞는다. 그래서 감춘 자리에 테두리 없는 글상자(`hp:rect > hp:drawText`)를 종이 기준(`vertRelTo="PAPER"`)으로 놓는다. 글자 자리가 진짜 머리말과 같다. `hp:shapeComment`의 `첫 쪽 머리말`·`첫 쪽 꼬리말`로 되읽는다.
+- 감추기는 구역 첫 문단의 `hp:ctrl > hp:pageHiding`을 쓴다. `hp:visibility@hideFirstHeader/Footer/PageNum`도 한글에서 되지만, 앱의 HWP 저장 엔진이 `hideFirstPageNum`을 버려 표지에 `- 1 -`이 나온다.
+- `hp:pageNum`은 홀수·짝수 쪽의 자리를 따로 정하지 못한다. 자리가 다르면 `ODD`·`EVEN` 꼬리말 안에 `hp:autoNum numType="PAGE"`를 넣는다.

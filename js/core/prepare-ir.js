@@ -32,6 +32,15 @@ export function checkIr(ir) {
             if (!run || typeof run !== 'object' || typeof (run.text ?? '') !== 'string') fail(`${at}[${i}]`, '{text: "글"} 모양이어야 합니다.');
         });
     };
+    const pages = (section, at) => {
+        for (const key of ['firstPage', 'evenPage']) {
+            const page = section[key];
+            if (page === undefined) continue;
+            if (!page || typeof page !== 'object' || Array.isArray(page)) { fail(at + key, '{header, footer, pageNumber} 객체여야 합니다.'); continue; }
+            for (const name of ['header', 'footer']) if (typeof (page[name] ?? '') !== 'string') fail(`${at}${key}.${name}`, '글자여야 합니다.');
+            if (!['none', 'left', 'center', 'right'].includes(page.pageNumber ?? 'none')) fail(`${at}${key}.pageNumber`, 'none·left·center·right 가운데 하나여야 합니다.');
+        }
+    };
     const cell = (value, at) => {
         if (value === null || ['string', 'number', 'boolean'].includes(typeof value)) return;
         if (typeof value !== 'object' || Array.isArray(value)) return fail(at, '칸은 글자이거나 {text} 객체여야 합니다.');
@@ -73,6 +82,8 @@ export function checkIr(ir) {
         });
     };
     blocks(ir.blocks, 'blocks');
+    pages(ir, '');
+    ir.blocks.forEach((block, i) => { if (block?.type === 'section') pages(block, `blocks[${i}].`); });
     return errors;
 }
 

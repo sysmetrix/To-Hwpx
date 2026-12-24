@@ -221,7 +221,7 @@ async function main() {
     check(has(ir, '_n^2(p/(q+1))'), 'DOCX 바꾸지 못한 수식은 뜻이 남는 한 줄 글자로', lines.join('|'));
     check(['TEXT_BOX_FLATTENED', 'EQUATION_KEPT_AS_TEXT'].every(code => codes(ir).includes(code)), 'DOCX 글상자·수식 알림', JSON.stringify(ir.notices));
     check(ir.blocks.filter(b => b.type === 'image').length === 2, 'DOCX 한 문단의 그림 2개', flat.slice(0, 900));
-    check(JSON.stringify(ir).includes('기본머리글') && !JSON.stringify(ir).includes('첫쪽전용머리글'), 'DOCX 기본 머리글 선택');
+    check(ir.header === '기본머리글' && ir.firstPage?.header === '첫쪽전용머리글' && !JSON.stringify(ir.blocks).includes('머리글'), 'DOCX 기본 머리글과 첫 쪽 머리글 구분');
 
     ir = await parse('o.docx', await buildObjectDocx());
     const charts = ir.blocks.filter(b => b.type === 'table');
@@ -473,7 +473,9 @@ async function main() {
     await page.waitForFunction(() => !document.getElementById('convert-btn').disabled);
     await page.locator('#convert-btn').evaluate(node => node.click());
     await page.locator('.result-source-audit').waitFor({ state: 'attached', timeout: 30000 });
-    check(await page.locator('.result-notices').count() === 0, '화면 온전한 DOCX에는 손실 알림 없음', await page.locator('#result-area').textContent());
+    // 이 표본에서 바뀌는 것은 첫 쪽 전용 머리글(글상자로 옮김)뿐이다.
+    const plan = await page.locator('.result-notices li').allTextContents();
+    check(plan.length === 1 && /첫 쪽에만 있는 머리글/.test(plan[0]), '화면 온전한 DOCX에는 손실 알림 없이 첫 쪽 머리글 안내만', plan.join(' / '));
     check(pageErrors.length === 0, '화면 스크립트 오류 없음', pageErrors.join(' | '));
   } finally {
     await browser.close();

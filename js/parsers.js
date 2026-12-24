@@ -2290,6 +2290,7 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
     // styles.xml의 rPr@color로만 정의하는 경우가 많아(예: "heading 2" → 12326E), 직접 run에
     // 색이 없을 때 이 맵으로 제목 색을 복원한다(basedOn 상속은 따라가지 않고 스타일 자체 값만 봄).
     const styleColorMap = {};
+    const styleAlignMap = {};
     // 스타일 ID → 그 스타일이 정의하는 글자 서식 전체({bold,italic,underline,strike,color,highlight}).
     // 문자 스타일(w:rStyle, 예: "lbl2" = 굵게+#8A5A08)과 문단 스타일(w:pStyle, 예: "none1" =
     // 기울임+#8B95A1)은 서식을 run마다 반복하지 않고 styles.xml에만 두는 경우가 많다. 이 맵이
@@ -2323,6 +2324,7 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
                 }
                 const styleColor = docxRunColor(style);
                 if (sid && styleColor) styleColorMap[sid] = styleColor;
+                if (sid) styleAlignMap[sid] = docxAttr(style.getElementsByTagNameNS(DOCX_NS, 'jc')[0], 'val', '');
                 if (sid) rawStyleNodes[sid] = style;
                 const styleType = docxAttr(style, 'type', '');
                 const isDefault = docxAttr(style, 'default', '') === '1' || sid === 'Normal';
@@ -2414,12 +2416,12 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
         } catch (_) {}
     }
 
-    // 머리글/바닥글: 구역이 참조하는 기본(default) 것을 쓴다. 관계 파일 순서로 고르면
-    // 첫 쪽 전용이나 짝수 쪽용이 뽑힐 수 있다. 참조가 없는 구역은 앞 구역 것을 이어 쓴다(null).
-    const furniture = async (sectPr, kind, isFirst) => {
+    // 머리글/바닥글은 종류(default·first·even)마다 따로 있다. 관계 파일 순서로 고르면
+    // 다른 종류가 뽑힐 수 있다. 그 종류의 참조가 없는 구역은 앞 구역 것을 이어 쓴다(null).
+    const furniture = async (sectPr, kind, type, isFirst) => {
         const refs = sectPr ? docxDirectChildren(sectPr, `${kind}Reference`) : [];
-        if (!refs.length && !isFirst) return null;
-        const ref = refs.find(el => docxAttr(el, 'type', 'default') === 'default') || refs[0];
+        const ref = refs.find(el => docxAttr(el, 'type', 'default') === type);
+        if (!ref && !(isFirst && type === 'default')) return null;
         const relId = ref ? (ref.getAttributeNS(DOCX_NS_R, 'id') || ref.getAttribute('r:id') || '') : '';
         const target = relsMap[relId]?.target
             || (isFirst && !hasFurnitureRefs && Object.values(relsMap).find(rel => rel.type.endsWith(`/${kind}`))?.target);
@@ -2429,7 +2431,10 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
             const doc = new DOMParser().parseFromString(await f.async('string'), 'application/xml');
             hoistDocxTextBoxes(doc);
             const hasPage = /<w:instrText[^>]*>\s*PAGE\b|w:instr="\s*PAGE\b/.test(new XMLSerializer().serializeToString(doc));
+            // 쪽마다 다른 머리글을 쓰는 문서만 자리를 자세히 읽는다. 다른 문서의 결과는 바꾸지 않는다.
+            const side = hasPage && variants ? takeDocxPageField(doc, styleAlignMap) : '';
             const text = docxParagraphsText(doc, ' ');
+            if (side) return { text: /^(?:[\s\d/|·•\-–—]|쪽|페이지|page|of)*$/i.test(text) ? '' : text.trim(), hasPage, side };
             // 쪽 번호 필드에 저장된 숫자와 장식(- 1 -)은 글자가 아니라 쪽 번호다.
             return { text: hasPage && !/[^\s\d/|·•\-–—]/.test(text) ? '' : text, hasPage, right: !!doc.querySelector && /<w:jc[^>]*w:val="(?:right|end)"/.test(new XMLSerializer().serializeToString(doc)) };
         } catch (_) { return null; }
@@ -2447,26 +2452,32 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
     // 구역: 중간 구역의 설정은 그 구역 마지막 문단에, 마지막 구역의 설정은 본문 끝에 있다.
     const sectPrs = [...docxUnwrappedChildren(body, 'p').map(docxSectPrOf).filter(Boolean), docxDirectChildren(body, 'sectPr').at(-1) || null];
     const sections = [];
-    let area = { header: null, footer: null };
+    const hasTitlePage = sectPr => !!sectPr && docxFlag(docxDirectChildren(sectPr, 'titlePg')[0]);
+    const settings = await zip.file('word/settings.xml')?.async('string').catch(() => '') || '';
+    const evenAndOddTag = /<w:evenAndOddHeaders\b[^>]*>/.exec(settings);
+    const evenAndOdd = !!evenAndOddTag && !/w:val=["'](?:0|false|off)["']/i.test(evenAndOddTag[0]);
+    const variants = evenAndOdd || sectPrs.some(hasTitlePage);
+    const areas = { default: {}, first: {}, even: {} };
     for (const [i, sectPr] of sectPrs.entries()) {
-        area = {
-            header: await furniture(sectPr, 'header', i === 0) || area.header,
-            footer: await furniture(sectPr, 'footer', i === 0) || area.footer,
-        };
-        const { header, footer } = area;
+        for (const [type, area] of Object.entries(areas)) {
+            for (const kind of ['header', 'footer']) area[kind] = await furniture(sectPr, kind, type, i === 0) || area[kind];
+        }
+        const { header, footer } = areas.default;
         const pgNum = sectPr && docxDirectChildren(sectPr, 'pgNumType')[0];
         const columns = sectPr && extractDocxColumns(sectPr);
         const pageStart = pgNum ? Number(docxAttr(pgNum, 'start', '')) || 0 : 0;
         const typeEl = sectPr && docxDirectChildren(sectPr, 'type')[0];
+        const special = variants ? docxSpecialPages(areas, hasTitlePage(sectPr), evenAndOdd, i === 0 && !pageStart) : null;
         sections.push({
             startsNewPage: !typeEl || docxAttr(typeEl, 'val', 'nextPage') !== 'continuous',
             props: {
                 pageSetup: extractDocxPageSetup(sectPr),
                 ...(header?.text ? { header: header.text } : {}),
                 ...(footer?.text ? { footer: footer.text } : {}),
-                ...(header?.hasPage || footer?.hasPage ? { pageNumber: (footer?.hasPage ? footer : header).right ? 'right' : 'center' } : {}),
+                ...(header?.hasPage || footer?.hasPage ? { pageNumber: (footer?.hasPage ? footer : header).side || ((footer?.hasPage ? footer : header).right ? 'right' : 'center') } : {}),
                 ...(columns ? { columns } : {}),
                 ...(pageStart ? { pageStart } : {}),
+                ...special,
             },
         });
     }
@@ -2481,7 +2492,9 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
         const { props, startsNewPage } = sections[++sectionIndex];
         // 용지가 달라지면 Word도 새 쪽에서 시작한다.
         const continuous = !startsNewPage && JSON.stringify(props.pageSetup) === JSON.stringify(before.pageSetup);
-        if (continuous && JSON.stringify(props) === JSON.stringify(before)) return;
+        // 같은 쪽에 이어지는 구역의 첫 쪽에는 앞 구역의 머리글이 나온다.
+        if (continuous) delete props.firstPage;
+        if (continuous && JSON.stringify(props) === JSON.stringify({ ...before, firstPage: undefined })) return;
         ir.blocks.push({ type: 'section', ...props, ...(continuous ? { continuous } : {}) });
         if (!continuous) pendingBreak = null;
     };
@@ -2529,6 +2542,8 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
     if (removedBreaks) ir.audit.metrics.lineBreaks -= removedBreaks;
 
     addNotice(ir, 'IMAGE_NOT_EMBEDDED', IMAGE_LOST_MESSAGE, imageCounter.lost || 0);
+    addNotice(ir, 'FIRST_PAGE_AREA_BOXED', '첫 쪽에만 있는 머리글·바닥글은 그 쪽의 글상자로 옮겼습니다. 한글에서 고칠 때는 머리말이 아니라 글상자를 누르세요.',
+        [ir, ...ir.blocks.filter(block => block.type === 'section')].filter(({ firstPage: f }) => f && (f.header || f.footer || (f.pageNumber && f.pageNumber !== 'none'))).length);
     addNotice(ir, 'TEXT_BOX_FLATTENED', '글상자의 글을 본문 문단으로 옮겼습니다. 글상자의 위치와 테두리는 옮기지 않으니 글의 순서를 확인해 주세요.', textBoxes);
     addNotice(ir, 'EQUATION_KEPT_AS_TEXT', '한글 수식으로 바꾸지 못한 수식은 한 줄 글자로 남겼습니다. 원본과 견주어 확인해 주세요.', keptMath);
     addNotice(ir, 'DOCX_OBJECT_FLATTENED', '차트는 한글 차트와 값 표로, 스마트아트는 글 목록으로 옮겼습니다. 차트의 글꼴과 간격은 조금 다를 수 있습니다. 필요 없는 쪽은 한글에서 지우세요.', imageCounter.converted || 0);
@@ -2558,6 +2573,61 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
     stripInvisibleWhiteRuns(ir.blocks);
 
     return ir;
+}
+
+/** 켜고 끄는 요소. 있으면 켜짐이고 w:val이 0·false·off면 꺼짐이다. */
+function docxFlag(el) {
+    return !!el && !/^(?:0|false|off)$/i.test(docxAttr(el, 'val', '1'));
+}
+
+/** 쪽 번호 필드의 자리를 읽고, 필드에 저장된 옛 숫자를 지운다. */
+function takeDocxPageField(doc, styleAlignMap) {
+    let side = 'left';
+    for (const p of Array.from(doc.getElementsByTagNameNS(DOCX_NS, 'p'))) {
+        let tabs = 0, code = null, inResult = false, found = false, aligned = '';
+        for (const el of Array.from(p.getElementsByTagName('*'))) {
+            const name = el.localName;
+            if (name === 'tab' && el.parentNode.localName === 'r' && !found) tabs++;
+            else if (name === 'ptab' && !found) aligned = docxAttr(el, 'alignment', '');
+            else if (name === 'fldSimple' && /^\s*PAGE\b/.test(docxAttr(el, 'instr', ''))) {
+                found = true;
+                for (const t of Array.from(el.getElementsByTagNameNS(DOCX_NS, 't'))) t.remove();
+            } else if (name === 'fldChar') {
+                const type = docxAttr(el, 'fldCharType', '');
+                if (type === 'begin') { code = ''; inResult = false; }
+                else if (type === 'separate') inResult = /^\s*PAGE\b/.test(code || '');
+                else { found = found || /^\s*PAGE\b/.test(code || ''); code = null; inResult = false; }
+            } else if (name === 'instrText' && code !== null) code += el.textContent;
+            else if (name === 't' && inResult) el.remove();
+        }
+        if (!found) continue;
+        const pPr = docxDirectChildren(p, 'pPr')[0];
+        const value = aligned || docxAttr(pPr && docxDirectChildren(pPr, 'jc')[0], 'val', '')
+            || docxAttr(pPr && docxDirectChildren(pPr, 'framePr')[0], 'xAlign', '') || ['', 'center'][tabs] || (tabs ? 'right' : '')
+            || styleAlignMap[docxAttr(pPr && docxDirectChildren(pPr, 'pStyle')[0], 'val', '')];
+        side = /^(?:right|end|outside)$/.test(value) ? 'right' : value === 'center' ? 'center' : 'left';
+    }
+    return side;
+}
+
+/**
+ * 첫 쪽·짝수 쪽이 보통 쪽과 다른 값만 모은다. 켜졌는데 정의가 없으면 Word처럼 빈 쪽이 된다.
+ * @returns {{firstPage?:object, evenPage?:object}}
+ */
+function docxSpecialPages(areas, titlePage, evenAndOdd, startsOdd) {
+    const view = ({ header, footer }) => {
+        const numbered = footer?.hasPage ? footer : header?.hasPage ? header : null;
+        return { header: header?.text || '', footer: footer?.text || '', pageNumber: numbered ? numbered.side : 'none' };
+    };
+    const differing = (page, others) => {
+        const entries = Object.entries(page).filter(([key, value]) => others.some(other => other[key] !== value));
+        return entries.length ? Object.fromEntries(entries) : null;
+    };
+    const base = view(areas.default);
+    const even = evenAndOdd ? view(areas.even) : base;
+    const evenPage = differing(even, [base]);
+    const firstPage = titlePage ? differing(view(areas.first), startsOdd ? [base] : [base, even]) : null;
+    return { ...(firstPage ? { firstPage } : {}), ...(evenPage ? { evenPage } : {}) };
 }
 
 /** 문단에 붙은 구역 설정(w:pPr/w:sectPr). 이 문단이 그 구역의 끝이다. */

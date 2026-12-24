@@ -89,6 +89,20 @@ const count = (text, pattern) => (text.match(pattern) || []).length;
         const again = await convert('다시.hwpx', table.bytes);
         assert(count(again.section, /<hp:tbl /g) === 3 && count(again.section, /<hp:pic /g) === 2, 'HWPX를 넣어도 표·그림 보존');
 
+        // 첫 쪽·짝수 쪽 머리말: 워드 → HWPX → HWP → HWPX로 돌아도 남고 본문에 새지 않아야 한다.
+        const { makeHeaderDocx } = await import('./make-section-docx.mjs');
+        const headed = await convert('머리글.docx', await makeHeaderDocx([{ titlePg: '<w:titlePg/>', pages: ['표지', '둘째', '셋째'],
+            refs: { 'header.default': '홀수머리', 'header.even': '짝수머리', 'header.first': '첫머리', 'footer.default': { page: ['', 'right'] }, 'footer.even': { page: ['', 'left'] } } }], { evenAndOdd: true }));
+        const engine = await import('../js/vendor/rhwp-core-0.8.4/rhwp.js');
+        engine.initSync({ module: fs.readFileSync(path.join(ROOT, 'js/vendor/rhwp-core-0.8.4/rhwp_bg.wasm')) });
+        const headedHwp = Buffer.from(new engine.HwpDocument(new Uint8Array(headed.bytes)).exportHwp());
+        const expectedPages = JSON.stringify(['홀수머리', 'right', { header: '첫머리', pageNumber: 'none' }, { header: '짝수머리', pageNumber: 'left' }]);
+        for (const [label, result] of [['워드', headed], ['HWPX', await convert('머리글.hwpx', headed.bytes)], ['HWP', await convert('머리글.hwp', headedHwp)]]) {
+            const { header, pageNumber, firstPage, evenPage, blocks } = result.ir;
+            const pages = JSON.stringify([header, pageNumber, firstPage && { header: firstPage.header, pageNumber: firstPage.pageNumber }, evenPage]);
+            assert(pages === expectedPages && !blocks.some(block => /머리/.test(block.text)), `${label} 입력의 첫 쪽·짝수 쪽 머리말`, pages);
+        }
+
         // EMF·WMF: 워드 → HWPX → HWP → HWPX로 돌아도 같은 바이트가 남아야 한다.
         const samples = [makeEmf(), makeWmf(), makeWmf(false)];
         const vector = await convert('벡터.docx', await makePictureDocx(['a.emf', 'b.wmf', 'c.wmf'].map((name, i) => ({ name, data: samples[i], cx: 914400, cy: 457200 }))));
