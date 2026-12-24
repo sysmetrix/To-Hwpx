@@ -1173,8 +1173,11 @@ function irPolicySignature(file) {
     ].join('|');
 }
 
+/** 사용자가 글자 인식을 고른 파일. 고르지 않으면 하지 않는다. */
+const ocrFiles = new WeakSet();
+
 function irParseSignature(file) {
-    return [file?.name || '', file?.size || 0, file?.lastModified || 0, state.docType].join('|');
+    return [file?.name || '', file?.size || 0, file?.lastModified || 0, state.docType, ocrFiles.has(file) ? 'ocr' : ''].join('|');
 }
 
 function applyCurrentTitlePolicy(ir, file) {
@@ -1199,7 +1202,9 @@ async function getParsedIrForItem(item) {
     }
 
     const docType = state.docType;
-    const promise = fileToIR(item.file, docType);
+    const promise = fileToIR(item.file, docType, ocrFiles.has(item.file)
+        ? { ocr: true, onProgress: message => setStatusText(message) }
+        : {});
     item.analysisPromise = promise;
     item.analysisPromiseSignature = signature;
     try {
@@ -1354,7 +1359,7 @@ const FORMAT_INFO = {
         limits: [
             '중첩 표와 글꼴 이름은 제외합니다',
             '표 밖의 도형·벡터 장식과 테두리 색·굵기는 제외합니다',
-            '스캔 이미지 PDF는 글자 레이어가 없어 변환할 수 없습니다(글자 인식 미지원)',
+            '스캔한 PDF는 글자 인식을 직접 고를 때만 변환합니다. 틀린 글자가 있을 수 있고 표 선·사진·도장은 빠집니다',
             '단 나눔·머리말/꼬리말·각주는 본문 흐름에 섞일 수 있습니다',
         ],
         tip: {
@@ -3918,7 +3923,7 @@ async function convertOneFile(file, statusPrefix = '', outputFontName = state.do
     try {
         ir = await getPreparedIrForFile(file);
     } catch (e) {
-        throw new Error('파일 파싱 실패: ' + e.message);
+        throw Object.assign(new Error('파일 파싱 실패: ' + e.message), { code: e.code });
     }
 
     // 공문서 항목 들여쓰기 — 파싱 뒤, 렌더 전에 IR에 깊이를 표시한다.
@@ -4645,6 +4650,19 @@ function showFailureResult(err) {
             </div>
         </div>
     `;
+    if (err?.code === 'PDF_NO_TEXT') {
+        area.querySelector('.result-card').insertAdjacentHTML('beforeend', `
+            <div class="ocr-offer">
+                <button type="button" class="btn-secondary" id="ocr-run">글자 인식으로 변환</button>
+                <p>글자를 잘못 읽을 수 있어 원본과 대조해야 합니다. 쪽마다 몇 초씩 걸리고, 처음 한 번 약 9MB를 받습니다. 파일은 이 브라우저 밖으로 나가지 않습니다.</p>
+            </div>`);
+    }
+    document.getElementById('ocr-run')?.addEventListener('click', () => {
+        const item = state.queue[0];
+        if (!item || state.queue.length !== 1 || state.isConverting) return;
+        ocrFiles.add(item.file);
+        runConversionPipeline();
+    });
     area.style.display = 'block';
     area.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
@@ -4672,6 +4690,16 @@ function formatSpecificRecovery(ext) {
 function classifyConversionError(err, ext = '') {
     const msg = String(err?.message || err || '');
     const recovery = formatSpecificRecovery(ext);
+    if (err?.code === 'PDF_NO_TEXT') {
+        return {
+            category: '스캔한 PDF',
+            title: '글자 정보가 없는 PDF입니다.',
+            reason: msg.replace(/^파일 파싱 실패: /, ''),
+            action: state.queue.length > 1
+                ? '원본 문서 파일로 변환하세요. 이 파일만 따로 올리면 글자 인식을 쓸 수 있습니다.'
+                : '원본 문서 파일이 있으면 그 파일로 변환하세요. 없으면 글자 인식으로 변환할 수 있습니다.',
+        };
+    }
     if (/지원하지 않는|unsupported|확장자|format/i.test(msg)) {
         return {
             category: '지원하지 않는 포맷',
@@ -4729,7 +4757,7 @@ function getConversionSummaryForExt(ext) {
     const summaries = {
         pdf: {
             preserved: '본문 글자와 문단, 추론한 제목 단계, 괘선 표(가로·세로 병합·셀 음영·열 너비), 들여쓴 목록, 굵게·기울임·글자색, 본문 그림, 2단 읽기 순서',
-            lossy: '중첩 표, 글꼴 이름, 페이지 배치, 표 밖의 도형·벡터 장식, 테두리 색·굵기. 스캔 이미지 PDF는 글자 레이어가 없어 변환 불가',
+            lossy: '중첩 표, 글꼴 이름, 페이지 배치, 표 밖의 도형·벡터 장식, 테두리 색·굵기. 스캔 이미지 PDF는 글자 인식을 고를 때만 변환하며 틀린 글자가 있을 수 있음',
         },
         md: {
             preserved: '제목, 문단, 목록, 표, 코드블록, 클릭 가능한 본문·표 안 링크, PNG/JPEG/GIF/BMP/WebP 이미지, GFM 각주, YAML frontmatter 제목',

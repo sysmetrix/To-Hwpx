@@ -1,6 +1,6 @@
 {
   "name": "to-hwpx",
-  "version": "4.22.9",
+  "version": "4.22.10",
   "private": true,
   "bin": {
     "tohwpx": "js/core/cli.js",
@@ -40,13 +40,14 @@
     "mcp": "node js/core/mcp-server.js",
     "test:docx": "node tests/make-docx-fidelity-fixture.js && node qa/docx-fidelity-harness.js tests/fixtures/docx-fidelity.docx",
     "test:package": "node qa/package-gate.js",
-    "test:release": "npm run lint && npm run test:commercial && npm run test:impact && npm run test:docx && npm run test:golden && npm run test:input && npm run test:official && npm run test:preview && npm run test:package && npm run test:reverse && npm run test:export-ui && npm run test:core && npm run test:input-parity && npm run test:structure && npm run test:roundtrip && npm run test:pdf && npm run test:pdf-fidelity && npm run test:korean-join && npm run test:gov && npm run test:diff && npm run test:section && npm run test:compare && npm run test:roadmap && npm run test:cli && npm run test:mcp && npm run test:agents && npm run test:workspace && npm run test:direct-input && npm run test:legacy && npm run test:accessibility && npm run test:performance",
+    "test:release": "npm run lint && npm run test:commercial && npm run test:impact && npm run test:docx && npm run test:golden && npm run test:input && npm run test:official && npm run test:preview && npm run test:package && npm run test:reverse && npm run test:export-ui && npm run test:core && npm run test:input-parity && npm run test:structure && npm run test:roundtrip && npm run test:pdf && npm run test:pdf-fidelity && npm run test:korean-join && npm run test:gov && npm run test:diff && npm run test:ocr && npm run test:section && npm run test:compare && npm run test:roadmap && npm run test:cli && npm run test:mcp && npm run test:agents && npm run test:workspace && npm run test:direct-input && npm run test:legacy && npm run test:accessibility && npm run test:performance",
     "version:next": "node qa/bump-version.js",
     "lint": "eslint js/",
     "test:pdf-fidelity": "node tests/make-pdf-hard-fixtures.js && node qa/pdf-fidelity-gate.js",
     "test:korean-join": "node tests/korean-join-test.mjs",
     "test:compare": "node tests/compare-e2e.js",
-    "test:section": "node qa/section-gate.mjs"
+    "test:section": "node qa/section-gate.mjs",
+    "test:ocr": "node tests/ocr-e2e.js"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.12.1",

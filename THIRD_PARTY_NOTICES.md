@@ -51,6 +51,20 @@ To HWPX 본체는 루트 `LICENSE`의 MIT License로 배포됩니다. 아래 구
 - 사용 범위: 명령줄·AI 도구에서 HTML 해석. 웹앱은 브라우저의 해석기를 쓰므로 내려받지 않습니다.
 - 만든 방법: 공식 npm 배포본의 `parse`만 esbuild 0.28.2로 한 파일(CommonJS, minify)로 묶음. 내용은 고치지 않았습니다.
 
+## Tesseract.js · tesseract.js-core · tessdata_fast
+
+- 버전: 7.0.0 · 7.0.0 · 한국어와 영어 자료
+- 라이선스: Apache License 2.0
+- 전문: [js/vendor/TESSERACT-LICENSE.txt](js/vendor/TESSERACT-LICENSE.txt)
+- 사용 범위: 스캔 PDF의 글자 인식. 사용자가 고를 때만 지연 로드하며, 같은 서비스 도메인에서 제공합니다. 쪽 그림은 밖으로 보내지 않습니다.
+
+## OpenJPEG · PDFium JBIG2
+
+- 버전: pdfjs-dist 6.3.289에 동봉된 WebAssembly
+- 라이선스: BSD-2-Clause · BSD-3-Clause/Apache-2.0
+- 전문: [js/vendor/pdfjs-6.3.289/wasm/](js/vendor/pdfjs-6.3.289/wasm/)
+- 사용 범위: PDF 안의 JPEG2000·JBIG2·팩스(CCITT) 그림 풀기
+
 ## pdf.js (pdfjs-dist)
 
 - 버전: 6.3.289 (legacy 빌드)

@@ -389,13 +389,15 @@
     },
     {
       "whenChanged": [
-        "js/pdf-parser.js"
+        "js/pdf-parser.js",
+        "js/ocr.js"
       ],
       "requiresChanged": [
         "hwpx-public-doc/references/format_conversion_playbook.md"
       ],
       "tests": [
         "npm run test:pdf",
+        "npm run test:ocr",
         "npm run test:core"
       ]
     },

@@ -1163,3 +1163,8 @@ UX 결정:
 - `npm run test:section` — DOCX → HWPX → IR 왕복에서 구역별 용지·단·머리말·쪽 번호 대조.
 - `node qa/section-gate.mjs --hancom` — 한글 PDF에서 쪽 방향, 머리말 교체와 제거, 7부터 시작하는 쪽 번호, 단의 위치.
 - 사람이 볼 것: 가로 표가 중간에 낀 실제 보고서, 첫 쪽만 머리글이 다른 문서.
+
+## v4.22.10 스캔 PDF 글자 인식
+
+- `npm run test:ocr` — 시험 안에서 만든 두 쪽짜리 스캔본과 팩스 압축 표본(`tests/fixtures/scan-fax.pdf`)을 운영과 같은 CSP로 변환한다.
+- 사람이 볼 것: 실제 스캔본에서 틀린 글자의 양, 도장이 겹친 글자, 휴대폰에서 걸리는 시간.

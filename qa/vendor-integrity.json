@@ -7,5 +7,13 @@
   "js/vendor/pdfjs-6.3.289/pdf.min.mjs": "f401927e692efc7735e0cd528c490d0dd31b7f0972c122b7040df805be45cce4",
   "js/vendor/pdfjs-6.3.289/pdf.worker.min.mjs": "a33cfe728c584fdba4fcc1fd54bcdc2f9f2f13889ddbb5b2bd1d0f8cbe49b84e",
   "js/vendor/pdfjs-6.3.289/cmaps/": "728d30ad2230632a9aae2b305e5091367270ebda3fb4fbb5e4482aa375ee5cd2",
-  "js/vendor/parse5-8.1.1.min.js": "6ac298a5320967a3805dc4a4727fd700de0e21554667f35b7e8d0f72e425114a"
+  "js/vendor/parse5-8.1.1.min.js": "6ac298a5320967a3805dc4a4727fd700de0e21554667f35b7e8d0f72e425114a",
+  "js/vendor/pdfjs-6.3.289/wasm/jbig2.wasm": "e6bee67724a7b5436fe8162638e3708cfc8d52b6342db69a49715e30ff27cfdc",
+  "js/vendor/pdfjs-6.3.289/wasm/openjpeg.wasm": "004a0e62db930ba9ff2a22212f4554d0bb57a0635a8287caf70f98117cee14ba",
+  "js/vendor/tesseract-7.0.0/tesseract.esm.min.js": "64871d76c75609fd5413b88a8171e2ef40deedd77d5875ba23df104b2d05eb29",
+  "js/vendor/tesseract-7.0.0/worker.min.js": "576b7df7e3393e137e51849357c9adb53fe7ac1bb69bfa06cf3d61520f182c6d",
+  "js/vendor/tesseract-7.0.0/tesseract-core-simd-lstm.js": "e48e2f02ddae3716c8dd24bf41cd290d4efa96892d689cdc4013c2545d63f469",
+  "js/vendor/tesseract-7.0.0/tesseract-core-simd-lstm.wasm": "34e8d50cac216427d86bf397d610fdd9f49492539bbcdfbfccc4eda20c810bea",
+  "js/vendor/tesseract-7.0.0/kor.traineddata": "6b85e11d9bbf07863b97b3523b1b112844c43e713df8b66418a081fd1060b3b2",
+  "js/vendor/tesseract-7.0.0/eng.traineddata": "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2"
 }
