@@ -492,12 +492,19 @@ function buildHeaderXml(fontName, basePt, customBfMap = new Map(), imageBlocks =
       </hh:charPr>`;
     };
 
+    // 0번은 탭 설정 없음. 한글 원본의 탭 자리와 채움 선(목차 점선)만 1번부터 더한다.
+    const tabIds = new Map();
+    for (const { shape } of paraShapes.values()) {
+        const key = shape.tabs && JSON.stringify(shape.tabs);
+        if (key && !tabIds.has(key)) tabIds.set(key, tabIds.size + 1);
+    }
+
     // 글머리(·, 1. 등)와 뒤 공백이 글자 1.5개 폭이다. 그만큼 내어써야 둘째 줄이 내용 첫 글자에 맞는다.
     const listHanging = Math.round(basePt * 150);
     // 내어쓰기(음수 intent)일 때 left는 첫 줄 위치이고, 둘째 줄부터 |intent|만큼 안쪽에서 시작한다(한글 2024 실측).
     // 여백 값 요소(intent·left·right·prev·next)는 hc:다. hh:로 쓰면 한글이 오류 없이 무시한다.
-    const paraBase = (id, align, spacing, prev, next, indentLeft = 0, borderRef = '1', intent = 0, { level = OUTLINE_LEVELS[id], right = 0, spacingType = 'PERCENT', breakWord = false, condense = 0 } = {}) =>
-        `      <hh:paraPr id="${id}" tabPrIDRef="0" condense="${condense}" fontLineHeight="0" snapToGrid="1" suppressLineNumbers="0" checked="0">
+    const paraBase = (id, align, spacing, prev, next, indentLeft = 0, borderRef = '1', intent = 0, { level = OUTLINE_LEVELS[id], right = 0, spacingType = 'PERCENT', breakWord = false, condense = 0, tabs = null } = {}) =>
+        `      <hh:paraPr id="${id}" tabPrIDRef="${tabs ? tabIds.get(JSON.stringify(tabs)) : 0}" condense="${condense}" fontLineHeight="0" snapToGrid="1" suppressLineNumbers="0" checked="0">
         <hh:align horizontal="${align}" vertical="BASELINE"/>
         ${level ? `<hh:heading type="OUTLINE" idRef="0" level="${level - 1}"/>` : '<hh:heading type="NONE" idRef="0" level="0"/>'}
         <hh:breakSetting breakLatinWord="KEEP_WORD" breakNonLatinWord="${breakWord ? 'BREAK_WORD' : 'KEEP_WORD'}" widowOrphan="0" keepWithNext="0" keepLines="0" pageBreakBefore="0" lineWrap="BREAK"/>
@@ -543,7 +550,11 @@ ${[...customCharMap.entries()].map(([key, cid]) => {
         { underline: flags[2] === '1', strike: flags[3] === '1', color, highlight, typeface: typeface ? typefaces[typeface] : null });
 }).join('\n')}
     </hh:charProperties>
-    <hh:tabProperties itemCnt="1"><hh:tabPr id="0" autoTabLeft="0" autoTabRight="0"/></hh:tabProperties>
+    <hh:tabProperties itemCnt="${1 + tabIds.size}"><hh:tabPr id="0" autoTabLeft="0" autoTabRight="0"/>${[...tabIds].map(([key, id]) => {
+        const { items, autoRight } = JSON.parse(key);
+        return `<hh:tabPr id="${id}" autoTabLeft="0" autoTabRight="${autoRight ? 1 : 0}">${items.map(item =>
+            `<hh:tabItem pos="${item.posHwp}" type="${xmlEsc(item.type)}" leader="${xmlEsc(item.leader)}"/>`).join('')}</hh:tabPr>`;
+    }).join('')}</hh:tabProperties>
     <!-- 개요 번호 모양: 글자를 비워 두면 번호 없이 개요 수준만 가진다(원문 번호와 겹치지 않게). -->
     <hh:numberings itemCnt="1"><hh:numbering id="1" start="0">${Array.from({ length: 7 }, (_, i) =>
         `<hh:paraHead start="1" level="${i + 1}" align="LEFT" useInstWidth="0" autoIndent="0" widthAdjust="0" textOffsetType="PERCENT" textOffset="0" numFormat="DIGIT" charPrIDRef="4294967295" checkable="0"/>`).join('')}</hh:numbering></hh:numberings>
@@ -587,7 +598,7 @@ ${[...govParaMap.entries()].map(([key, { paraId, leftHwp, hangingHwp }]) =>
 ).join('\n')}
 ${[...paraShapes.values()].map(({ paraId, shape, level, intentHwp }) =>
     paraBase(paraId, shape.align, shape.spacing || bodyLineSpacing, shape.prevHwp, shape.nextHwp, shape.leftHwp, '1', intentHwp,
-        { level, right: shape.rightHwp, spacingType: shape.spacing ? shape.spacingType : 'PERCENT', breakWord: shape.breakWord, condense: shape.condense })
+        { level, right: shape.rightHwp, spacingType: shape.spacing ? shape.spacingType : 'PERCENT', breakWord: shape.breakWord, condense: shape.condense, tabs: shape.tabs })
 ).join('\n')}
     </hh:paraProperties>
     <hh:borderFills itemCnt="${19 + customBfMap.size + customQuoteMap.size}">
@@ -842,7 +853,7 @@ const PARA_ALIGNS = ['JUSTIFY', 'LEFT', 'RIGHT', 'CENTER', 'DISTRIBUTE', 'DISTRI
 
 /** 원본 문단 모양(IR `paraShape`)의 구분 키. 제목은 개요 수준이 다르면 다른 모양이다. */
 function paraShapeKey(shape, level = 0) {
-    return JSON.stringify([shape.align, shape.leftHwp, shape.rightHwp, shape.intentHwp, shape.prevHwp, shape.nextHwp, shape.spacingType, shape.spacing, shape.hang || '', level, !!shape.breakWord, shape.condense || 0]);
+    return JSON.stringify([shape.align, shape.leftHwp, shape.rightHwp, shape.intentHwp, shape.prevHwp, shape.nextHwp, shape.spacingType, shape.spacing, shape.hang || '', level, !!shape.breakWord, shape.condense || 0, shape.tabs || null]);
 }
 
 /** 원본 문단 모양이 있으면 그 paraPr id, 없으면 기본 id */
@@ -1554,6 +1565,7 @@ function buildTable(header, rows, contentWidthHwp = 48000, customBfMap = new Map
     const tableAlign = ['left', 'center', 'right'].includes(String(tableBlock.align || '').toLowerCase())
         ? String(tableBlock.align).toUpperCase()
         : 'RIGHT';
+    const offsetHwp = tableAlign === 'LEFT' ? Math.max(0, Math.min(Number(tableBlock.offsetHwp) || 0, contentWidthHwp - tableWidth)) : 0;
 
     // 단일 셀(hp:tc) XML 생성 — 실제 셀과 격자 보충용 더미 셀이 공유
     // 자식 순서: subList → cellAddr → cellSpan → cellSz → cellMargin
@@ -1664,7 +1676,7 @@ function buildTable(header, rows, contentWidthHwp = 48000, customBfMap = new Map
         `repeatHeader="${repeatHeader ? '1' : '0'}" rowCnt="${nRows}" colCnt="${nCols}" cellSpacing="0" borderFillIDRef="1">` +
         `<hp:sz width="${tableWidth}" widthRelTo="ABSOLUTE" height="0" heightRelTo="ABSOLUTE" protect="0"/>` +
         `<hp:pos treatAsChar="0" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" ` +
-        `vertRelTo="PARA" horzRelTo="COLUMN" vertAlign="TOP" horzAlign="${tableAlign}" vertOffset="0" horzOffset="0"/>` +
+        `vertRelTo="PARA" horzRelTo="COLUMN" vertAlign="TOP" horzAlign="${tableAlign}" vertOffset="0" horzOffset="${offsetHwp}"/>` +
         `<hp:outMargin left="0" right="0" top="0" bottom="${mmToHwp(3)}"/>` +
         `<hp:inMargin left="650" right="650" top="220" bottom="220"/>` +
         `${rowsXml}` +
