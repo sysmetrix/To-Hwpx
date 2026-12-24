@@ -170,6 +170,26 @@ async function buildForm(temp) {
 
         await page.locator('#form-roster-name').selectOption({ label: '번호' });
         assert(await page.locator('#form-result').isHidden(), '파일 이름 열을 바꾸면 옛 결과를 치움');
+        // ── 한 문서로 잇기 ──
+        await page.locator('#form-roster-bundle').selectOption('single');
+        assert(await page.locator('#form-roster-naming').isHidden(), '한 문서로 받을 때는 파일 이름 열을 묻지 않음');
+        await page.locator('#form-run').click();
+        await page.locator('#form-download').waitFor();
+        assert(await page.locator('#form-result .compare-warning').count() === 0, '이어 붙인 문서에 새 구조 문제 없음');
+        const one = await grab('#form-download');
+        const whole = await JSZip.loadAsync(fs.readFileSync(one.target));
+        const parts = await Promise.all([0, 1, 2].map(index => whole.file(`Contents/section${index}.xml`).async('string')));
+        const words = xml => [...xml.matchAll(/<hp:t>([^<]*)<\/hp:t>/g)].map(match => match[1]).join('|');
+        assert(one.name === '신청 양식_3장.hwpx' && !whole.file('Contents/section3.xml') && parts.every((xml, index) => words(xml) === words(copies[index])), '구역마다 한 장, 글은 ZIP으로 받은 것과 같음');
+        const hpf = await whole.file('Contents/content.hpf').async('string');
+        const rdf = await whole.file('META-INF/container.rdf').async('string');
+        const head = await whole.file('Contents/header.xml').async('string');
+        assert([0, 1, 2].every(index => hpf.includes(`href="Contents/section${index}.xml"`) && hpf.includes(`idref="section${index}"`) && rdf.includes(`rdf:about="Contents/section${index}.xml"`)) && head.includes('secCnt="3"'), '늘어난 구역이 목록에 모두 적힘');
+        const begins = parts.flatMap(xml => [...xml.matchAll(/<hp:fieldBegin id="(\d+)"/g)].map(match => match[1]));
+        const ends = parts.flatMap(xml => [...xml.matchAll(/beginIDRef="(\d+)"/g)].map(match => match[1]));
+        assert(begins.length === 12 && new Set(begins).size === 12 && begins.join() === ends.join(), '누름틀 번호가 장마다 다르고 시작과 끝이 맞음');
+        assert(parts.every(xml => /<hp:startNum [^>]*page="1"/.test(xml)), '장마다 쪽 번호를 1부터 셈');
+        await page.locator('#form-roster-bundle').selectOption('files');
         await page.locator('#form-roster-clear').click();
         assert(await page.getByLabel('부서 & 팀').inputValue() === '손으로 적은 글' && await page.locator('#form-run').innerText() === '채운 양식 만들기', '명단을 빼면 적어 둔 글이 돌아옴');
 

@@ -57,7 +57,8 @@ function sync() {
     $('form-run').disabled = !form || (!roster && !Object.keys(changedValues()).length);
     $('form-run').textContent = roster ? `${roster.entries.length}장 만들기` : '채운 양식 만들기';
     $('form-roster-clear').hidden = !roster;
-    $('form-roster-naming').hidden = !roster;
+    $('form-roster-output').hidden = !roster;
+    $('form-roster-naming').hidden = !roster || $('form-roster-bundle').value === 'single';
     $('form-roster-notes').hidden = !$('form-roster-notes').childElementCount;
 }
 
@@ -214,20 +215,37 @@ function renderResult({ heading, label, blob, fileName, newIssues }) {
     title.focus();
 }
 
+/** 명단 한 줄의 글. 명단에 없는 칸은 화면에 적은 글을 쓴다. */
+function rowValues(row, typed) {
+    const values = Object.assign(Object.create(null), typed);
+    for (const [field, column] of roster.columns) values[field] = row[column];
+    return values;
+}
+
+/** 명단 전체를 한 문서로 잇는다. */
+async function fillTogether(typed, before) {
+    const { fillCopies } = await import('./template.js');
+    const { entries } = roster;
+    const { bytes } = await fillCopies(form.bytes, entries.map(row => rowValues(row, typed)));
+    return {
+        heading: `${entries.length}장을 한 문서로 만들었습니다`, label: 'HWPX 내려받기', blob: callbacks.toBlob(bytes),
+        fileName: `${baseName()}_${entries.length}장.hwpx`,
+        newIssues: (await callbacks.validate(bytes)).issues.filter(issue => !before.has(issue)),
+    };
+}
+
 /** 명단 한 줄에 한 장씩 만들어 ZIP으로 묶는다. 그사이 칸이나 파일이 바뀌면 멈춘다. */
 async function fillRoster(fill, typed, turn) {
     const { requireZip } = await import('./core/runtime.js');
     const zip = new (requireZip())();
-    const { entries, columns } = roster;
+    const { entries } = roster;
     const nameColumn = Number($('form-roster-name').value);
     const digits = Math.max(2, String(entries.length).length);
     const newIssues = [];
     for (const [index, row] of entries.entries()) {
         if (turn !== generation) return null;
         setStatus(`${entries.length}장 가운데 ${index + 1}번째를 만드는 중입니다.`);
-        const values = Object.assign(Object.create(null), typed);
-        for (const [field, column] of columns) values[field] = row[column];
-        const result = await fill(values);
+        const result = await fill(rowValues(row, typed));
         const label = callbacks.safeName(row[nameColumn].replace(/\s+/g, ' ')).slice(0, 60);
         const fileName = `${String(index + 1).padStart(digits, '0')}${label ? `_${label}` : ''}.hwpx`;
         zip.file(fileName, result.bytes);
@@ -252,7 +270,8 @@ async function run() {
             const result = await fillFields(form.bytes, values);
             return { ...result, newIssues: (await callbacks.validate(result.bytes)).issues.filter(issue => !before.has(issue)) };
         };
-        const done = roster ? await fillRoster(fill, typed, turn) : await fill(typed).then(result => ({
+        const single = roster && $('form-roster-bundle').value === 'single';
+        const done = single ? await fillTogether(typed, before) : roster ? await fillRoster(fill, typed, turn) : await fill(typed).then(result => ({
             heading: `누름틀 ${result.filled.length}개를 채웠습니다`, label: 'HWPX 내려받기',
             blob: callbacks.toBlob(result.bytes), fileName: `${baseName()}_작성.hwpx`, newIssues: result.newIssues,
         }));
@@ -303,7 +322,9 @@ export function initFormPage(options) {
         sync();
         $('form-roster-pick').focus();
     });
-    $('form-roster-name').addEventListener('change', () => { generation++; clearResult(); setStatus(''); sync(); });
+    for (const id of ['form-roster-name', 'form-roster-bundle']) {
+        $(id).addEventListener('change', () => { generation++; clearResult(); setStatus(''); sync(); });
+    }
     $('form-run').addEventListener('click', run);
     sync();
 }
