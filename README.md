@@ -47,7 +47,7 @@ AX Challenger 2026 프로젝트로 제작된 브라우저에서 바로 실행되
 | **PPTX** (PowerPoint) | ★☆☆ | 지원됨(베타). 슬라이드 순서대로 제목·본문·목록·표·그림(EMF·WMF 포함)·발표자 노트 추출. 굵게·글자색·링크와 표 칸 색을 유지하고, 흰 종이에서 읽기 어려운 밝은 글자색은 검은 글자로 바꿈. 차트는 편집할 수 있는 한글 차트와 값 표로, 스마트아트는 글 목록으로 옮김. 레이아웃·애니메이션·도형 위치는 손실. |
 | **PDF** | ★★☆ | 글자·제목·표·목록·그림을 좌표에서 추론. 스캔본은 고를 때만 브라우저 안에서 글자를 인식하며 틀린 글자가 있을 수 있음. |
 | **ODT / RTF** | ★★☆ | 개발 예정. |
-| **EPUB** | ★★☆ | 개발 예정. |
+| **EPUB** (전자책 2·3) | ★★☆ | 지원됨(베타). 책의 차례대로 장을 이어 글·제목·목록·표·그림·표지를 옮기고 장마다 새 쪽에서 시작. 표시가 있는 각주·미주는 한글 각주로, 루비는 `글(읽기)`로. 글꼴·배치(CSS)·SVG·수식 모양·목차 쪽은 옮기지 않고, 잠긴 책(DRM)은 변환하지 않음. |
 
 ---
 
@@ -77,7 +77,7 @@ node js/core/cli.js 수료증.hwpx --roster 명단.xlsx --out-dir 수료증   # 
 node js/core/cli.js --help
 ```
 
-지원 입력은 `.md` `.txt` `.csv` `.tsv` `.json` `.html` `.ipynb` `.docx` `.pptx` `.xlsx` `.xls` `.pdf`입니다. 웹앱과 같은 파서로 읽으며, 같은 결과인지는 `npm run test:input-parity`가 검사합니다. `.docx`는 원본의 용지·여백·글자 크기를 따르고 `--paper`·`--size`·`--template`을 주면 그 값을 씁니다. 구형 `.hwp`는 웹앱에서만 읽습니다.
+지원 입력은 `.md` `.txt` `.csv` `.tsv` `.json` `.html` `.ipynb` `.docx` `.pptx` `.epub` `.xlsx` `.xls` `.pdf`입니다. 웹앱과 같은 파서로 읽으며, 같은 결과인지는 `npm run test:input-parity`가 검사합니다. `.docx`는 원본의 용지·여백·글자 크기를 따르고 `--paper`·`--size`·`--template`을 주면 그 값을 씁니다. 구형 `.hwp`는 웹앱에서만 읽습니다.
 
 이미 있는 결과 파일은 덮어쓰지 않습니다. 바꾸려면 `--force`를 붙이세요. Markdown·HTML의 상대 경로 그림은 문서와 같은 폴더(하위 폴더 포함)에서만 읽고, 인터넷 그림은 내려받지 않습니다. 넣지 못한 그림은 표준 오류로 알립니다. `--verify`는 `.hwpx`의 구조만 검사합니다.
 
@@ -126,7 +126,7 @@ AI 에이전트가 한/글 설치 없이 HWPX를 만들 수 있습니다.
 | `markdown_to_hwpx` | Markdown → HWPX |
 | `text_to_hwpx` | TXT·CSV/TSV·JSON → HWPX |
 | `ir_to_hwpx` | 공통 IR(JSON)을 직접 렌더 — 정밀 제어용 |
-| `file_to_hwpx` | DOCX·XLSX·PPTX·HTML·IPYNB·MD·TXT·CSV·JSON 파일 → HWPX |
+| `file_to_hwpx` | DOCX·XLSX·PPTX·EPUB·HTML·IPYNB·MD·TXT·CSV·JSON 파일 → HWPX |
 | `pdf_to_hwpx` | PDF → HWPX. 구조를 좌표에서 추론하며 근거를 함께 반환 |
 | `make_comparison_table` | 현행·개정안(본문 또는 파일) → 신구조문대비표 HWPX. 조·항·호 단위 |
 | `draft_official_document` | 공문 초안 골격(두문·본문·결문) HWPX. 공식 별지 서식의 복제는 아님 |

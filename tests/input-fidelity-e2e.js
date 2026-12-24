@@ -14,6 +14,7 @@ const JSZip = require('jszip');
 const { chromium } = require('playwright');
 const { listenOnSafePort } = require('./listen');
 const { makeEmf, makeWmf, makePictureDocx } = require('./metafile-samples');
+const epub = require('./make-epub-fixtures');
 
 const ROOT = path.resolve(__dirname, '..');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
@@ -406,6 +407,52 @@ async function main() {
       { cell_type: 'code', source: ['1/0'], outputs: [{ output_type: 'error', ename: 'ZeroDivisionError', evalue: 'division', traceback: ['\u001b[0;31mZeroDivisionError\u001b[0m: division'] }] }] }));
     check(ir.title === '첫 제목' && has(ir, '둘째 제목'), 'IPYNB 둘째 대제목이 사라지지 않음', JSON.stringify(ir));
     check(has(ir, 'ZeroDivisionError') && !has(ir, '\\u001b'), 'IPYNB 오류 출력(색 코드 제거)', JSON.stringify(ir.blocks));
+
+    // ── EPUB ──
+    const book = (spine, chapters, extra = {}, items = []) => epub.zipEpub({
+      'OEBPS/content.opf': epub.opf({ items: [...spine.map(id => [id, `${id}.xhtml`]), ...items], spine }),
+      ...Object.fromEntries(Object.entries(chapters).map(([id, body]) => [`OEBPS/${id}.xhtml`, epub.page('', body)])), ...extra,
+    });
+    const fails = async data => parse('a.epub', data).then(() => '', error => error.message);
+    ir = await parse('epub3.epub', fs.readFileSync(path.join(ROOT, 'tests/fixtures/epub3.epub')));
+    const bookImages = ir.blocks.filter(b => b.type === 'image');
+    check(ir.title === '바닷가 마을 이야기' && bookImages.length === 4 && new Set(bookImages.map(b => b.binName)).size === 3 && !ir.assetWarnings, 'EPUB 제목·표지·한글 파일 이름 그림, 같은 그림은 한 벌', JSON.stringify(ir.assetWarnings));
+    check(JSON.stringify(ir.blocks).match(/"footnote"/g)?.length === 3 && !has(ir, '주석') && !has(ir, '돌아가기') && !has(ir, '차례"'), 'EPUB 각주·미주는 각주로, 빈 주석 쪽과 목차 쪽은 빠짐');
+    check(has(ir, '燈臺') && has(ir, '(등대)') && has(ir, '곁글') && has(ir, '표 1. 계절별 방문객'), 'EPUB 루비·곁글·표 제목이 남음');
+    check(ir.blocks.filter(b => b.breakBefore === 'page').length === 4 && ir.blocks.at(-1).runs[0].text.startsWith('차례 밖'), 'EPUB 장마다 새 쪽, 차례 밖 글은 끝에');
+
+    const pixel = { 'OEBPS/a.png': epub.makePng(4, 4, [1, 2, 3]) };
+    ir = await parse('a.epub', await book(['a', 'gone', 'b'], {
+      a: '<p>앞<a id="x"/>뒤</p><p/><div/><script/><i/>자체 닫힘 뒤<br></br><![CDATA[<글자>]]>&nbsp;끝<p title="a>b">꺾쇠</p>',
+      b: '<p><img src="../../secret.png" alt="밖"/></p><p><img src="none.png" alt="없음"/></p><p><img src="v.svg" alt="벡터"/></p><p><img src="A.PNG" alt="대소문자"/></p><video src="a.mp4">재생 못 함</video><p>마지막</p>',
+    }, { ...pixel, 'OEBPS/v.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>' }));
+    check(['앞', '뒤', '자체 닫힘 뒤', '<글자>', '꺾쇠', '마지막'].every(text => has(ir, text)), 'EPUB 스스로 닫힌 태그 뒤의 내용이 남음', JSON.stringify(ir.blocks));
+    const reasons = (ir.assetWarnings || []).map(item => item.reason).join('|');
+    check(ir.assetWarnings?.length === 3 && /책 밖/.test(reasons) && /책 안에 그림 파일이 없/.test(reasons) && /SVG/.test(reasons) && ir.blocks.filter(b => b.type === 'image').length === 1, 'EPUB 넣지 못한 그림을 이유와 함께 알림', reasons);
+    check(ir.notices.some(n => n.code === 'EPUB_CHAPTER_SKIPPED' && /gone\.xhtml/.test(n.message)) && ir.notices.some(n => n.code === 'EPUB_MEDIA_SKIPPED') && !has(ir, '재생 못 함'), 'EPUB 빠진 장과 동영상을 알림', JSON.stringify(ir.notices));
+
+    // 옮길 수 없는 각주는 본문의 글로 남는다: 그림이 든 각주, 아무도 가리키지 않는 각주, 번호 목록의 일부, 각주 번호뿐인 문단.
+    ir = await parse('a.epub', await book(['a'], { a: `<h1>제목<a epub:type="noteref" href="#h">1</a></h1><p>가<a epub:type="noteref" href="#p">2</a> 나<a epub:type="noteref" href="#l1">3</a></p><p><a epub:type="noteref" href="#only">4</a></p>
+      <table><tr><td><p>칸<a epub:type="noteref" href="#c">5</a></p></td></tr></table>
+      <aside epub:type="footnote" id="h"><p><span>1</span> 제목 각주</p></aside><aside epub:type="footnote" id="p"><p>그림 각주</p><img src="a.png"/></aside><aside epub:type="footnote" id="lonely"><p>외톨이 각주</p></aside><aside epub:type="footnote" id="only"><p>글 없는 각주</p></aside><aside epub:type="footnote" id="c"><p>칸 각주</p></aside>
+      <ol><li id="l1">목록 하나</li><li id="l2">목록 둘</li></ol>` }, pixel));
+    const noteTexts = [...JSON.stringify(ir.blocks).matchAll(/"footnote":"([^"]*)"/g)].map(m => m[1]).sort().join();
+    check(noteTexts === '제목 각주,칸 각주' && ['그림 각주', '외톨이 각주', '글 없는 각주', '목록 하나', '목록 둘'].every(text => has(ir, text)), 'EPUB 옮기지 못한 각주는 본문에 남음', noteTexts);
+
+    const encryption = (uri, algorithm) => ({ 'META-INF/encryption.xml': `<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:enc="http://www.w3.org/2001/04/xmlenc#"><enc:EncryptedData><enc:EncryptionMethod Algorithm="${algorithm}"/><enc:CipherData><enc:CipherReference URI="${uri}"/></enc:CipherData></enc:EncryptedData></encryption>` });
+    check(/암호화된 전자책\(DRM\)/.test(await fails(await book(['a'], { a: '<p>글</p>' }, encryption('OEBPS/a.xhtml', 'http://www.w3.org/2001/04/xmlenc#aes256-cbc')))), 'EPUB 본문이 잠긴 책은 이유와 함께 거절');
+    ir = await parse('a.epub', await book(['a'], { a: '<p>글꼴만 잠금</p>' }, encryption('OEBPS/f.otf', 'http://www.idpf.org/2008/embedding')));
+    check(has(ir, '글꼴만 잠금'), 'EPUB 글꼴만 난독화한 책은 변환');
+    check(/압축 해제 크기 초과/.test(await fails(await book(['a'], { a: `<p>${' '.repeat(65 * 1024 * 1024)}</p>` }))), 'EPUB 압축 폭탄 거절');
+    check(/책 정보\(OPF\)가 없/.test(await fails(await epub.zipEpub({ 'META-INF/container.xml': null }))), 'EPUB 아닌 압축 파일 거절');
+    const many = Array.from({ length: 1500 }, (_, i) => `c${i}`);
+    const manyBook = await book(many, Object.fromEntries(many.map(id => [id, `<p>${id} 본문</p>`])));
+    const started = Date.now();
+    ir = await parse('a.epub', manyBook);
+    check(ir.blocks.length === 1500 && Date.now() - started < 20000, 'EPUB 장이 1,500개인 책', `${ir.blocks.length}개 ${Date.now() - started}ms`);
+
+    ir = await parse('a.html', '<p><ruby>漢<rp>(</rp><rt>한</rt><rp>)</rp></ruby>字</p><ul><li>가<div><ul><li>나</li></ul></div></li></ul>');
+    check(ir.blocks[0].runs.map(run => run.text).join('') === '漢(한)字' && has(ir, '나'), 'HTML 루비와 한 겹 싸인 아래 목록', JSON.stringify(ir.blocks));
 
     // ── 화면: 작업물이 사라지지 않는가 ──
     const mdFile = (name, body) => ({ name, mimeType: 'text/markdown', buffer: Buffer.from(body) });

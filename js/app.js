@@ -126,11 +126,12 @@ const PIPELINE_STEPS = [
 const SUPPORTED_EXTENSIONS = new Set([
     'md', 'markdown', 'html', 'htm', 'txt', 'text',
     'csv', 'xlsx', 'xls', 'json', 'ipynb', 'docx', 'pptx', 'hwp', 'hwpx', 'pdf',
+    'epub',
 ]);
 const HWP_EXTENSIONS = new Set(['hwp', 'hwpx']);
-const BINARY_EXTENSIONS = new Set(['xlsx', 'xls', 'docx', 'pptx', 'hwp', 'hwpx', 'pdf']);
+const BINARY_EXTENSIONS = new Set(['xlsx', 'xls', 'docx', 'pptx', 'hwp', 'hwpx', 'pdf', 'epub']);
 const FORMAT_MAX_MB = Object.freeze({ xlsx: 20, xls: 20, pdf: 50 });
-const SUPPORTED_FORMAT_LABEL = 'PDF, MD, DOCX, PPTX, HTML, CSV/XLSX, JSON, TXT, HWP, IPYNB';
+const SUPPORTED_FORMAT_LABEL = 'PDF, MD, DOCX, PPTX, HTML, CSV/XLSX, JSON, TXT, HWP, IPYNB, EPUB';
 const ONBOARDING_SEEN_KEY = 'tohwpx_onboarding_seen';
 const QUICK_GUIDE_HIDDEN_KEY = 'tohwpx_quick_guide_hidden';
 
@@ -1040,6 +1041,7 @@ function updateFormatExpectation(ext, waiting = false) {
         xls:      { ok: ['보이는 시트 모두', '표·병합·칸 색·열 너비'],               warn: ['글자 서식·테두리·차트·이미지'] },
         json:     { ok: ['객체·배열·키-값 표'],                               warn: ['레이아웃·타입 의미·들여쓰기'] },
         ipynb:    { ok: ['마크다운 셀', '코드 셀·텍스트 출력'],               warn: ['차트 위젯', '일부 복잡한 수식'] },
+        epub:     { ok: ['장 순서대로 글·제목·목록', '표·그림·각주'],        warn: ['글꼴·배치(CSS)·수식 모양', '잠긴 책(DRM)'] },
         hwp:      { ok: ['표·병합·그림', '글꼴·자간·번호·각주'],                    warn: ['글상자 위치·차트', '그러데이션 바탕'] },
         hwpx:     { ok: ['표·병합·그림·차트', '원본 HWPX 직접 사용 권장'],       warn: ['글상자 위치·동영상', '그러데이션 바탕'] },
     };
@@ -1554,11 +1556,18 @@ const FORMAT_INFO = {
     },
     epub: {
         icon: '📚', name: '전자책 (EPUB)',
-        quality: '★★☆', available: false, badge: '예정',
-        desc: 'EPUB3 전자책 형식으로, ZIP + HTML 내부 구조입니다.',
-        tech: 'JSZip → EPUB 내부 HTML 파싱 예정',
-        features: ['챕터별 텍스트 추출 예정', '목차 보존 예정'],
-        limits: ['이미지·폰트 무시', 'EPUB2/3 호환성 필요'],
+        quality: '★★☆', available: true, badge: '베타',
+        desc: '전자책(EPUB 2·3)의 글을 차례대로 한 문서로 옮기는 입력 포맷입니다. 책의 디자인은 재현하지 않습니다.',
+        tech: 'JSZip → 책 정보(OPF)의 차례대로 XHTML 읽기 → HTML 해석기 → IR',
+        features: [
+            '책의 차례대로 장을 잇고, 장(파일)마다 새 쪽에서 시작',
+            '제목·문단·목록·표(병합 포함)·인용·굵게·기울임과 웹·메일 링크를 유지',
+            '책 안의 PNG/JPG/GIF/BMP 그림과 표지를 HWPX 그림으로 변환(WebP는 PNG로 바꿔 넣음)',
+            '각주 표시가 있는 EPUB 3 각주와 미주는 한글 각주로, 표시가 없는 각주는 본문의 글로',
+            '한자 위의 읽는 소리(루비)는 "글(읽기)"로',
+            '차례 밖의 글(부록·해답 등)은 문서 끝에',
+        ],
+        limits: ['잠긴 책(DRM)은 변환할 수 없음', '책의 글꼴·글자 크기·맞춤 등 CSS 모양은 옮기지 않음', '목차 쪽과 책 안에서 오가는 링크는 옮기지 않음(링크의 글은 남김)', 'SVG 그림·소리·동영상은 옮기지 않고, 수식은 글자만 남김', '그림은 하나에 8MB, 모두 20MB까지'],
     },
 };
 
@@ -3529,7 +3538,7 @@ function runPasteConversion() {
 function sanitizeBaseName(raw) {
     return String(raw || '')
         .replace(/[\\/:*?"<>|]/g, '')   // 경로 금지 문자(공백·하이픈 유지)
-        .replace(/\.(hwpx|md|html?|txt|csv|json|ipynb|docx|xlsx?|hwp)$/i, '')  // 끝 확장자 제거
+        .replace(/\.(hwpx|md|html?|txt|csv|json|ipynb|docx|xlsx?|hwp|epub)$/i, '')  // 끝 확장자 제거
         .trim()
         .slice(0, 100);
 }
@@ -4709,6 +4718,7 @@ function formatSpecificRecovery(ext) {
         hwpx: '이미 HWPX인 파일은 변환보다 원본 사용을 권장합니다. 복구가 목적이면 한컴에서 열리는지 먼저 확인하세요.',
         json: 'JSON 문법 오류가 없는지 확인하고, 너무 깊은 중첩이나 큰 배열은 나누어 변환해 보세요.',
         ipynb: '노트북 JSON 구조가 깨지지 않았는지 확인하고, 이미지·차트 출력이 많다면 Markdown 또는 DOCX로 내보낸 뒤 변환해 보세요.',
+        epub: '잠긴 책(DRM)은 변환할 수 없습니다. 잠금이 없는 책이라면 전자책 관리 프로그램에서 EPUB으로 다시 저장한 뒤 시도하세요.',
         xlsx: '보이는 시트를 모두 변환합니다. 필요 없는 시트를 숨기고, 차트·그림을 줄인 뒤 다시 시도하세요.',
         xls: '가능하면 XLSX로 다시 저장하고, 필요한 시트를 맨 앞으로 옮긴 뒤 다시 시도하세요.',
         csv: '구분자와 따옴표가 깨지지 않았는지 확인하고, Excel에서 CSV UTF-8로 다시 저장해 보세요.',
@@ -4845,6 +4855,10 @@ function getConversionSummaryForExt(ext) {
         ipynb: {
             preserved: '마크다운 셀, 코드 셀, 텍스트 출력과 오류 출력, 코드 셀 이미지 출력(PNG/JPEG)',
             lossy: '실행 상태, 차트 라이브러리 위젯 출력, 메타데이터, 일부 복잡한 LaTeX 수식(원문 글자로 남김)',
+        },
+        epub: {
+            preserved: '책 제목, 장의 순서(장마다 새 쪽), 제목·문단·목록, 표와 병합, 굵게·기울임·밑줄, 웹·메일 링크, 책 안의 그림과 표지, 표시가 있는 각주·미주, 루비(글(읽기) 모양)',
+            lossy: '글꼴·글자 크기·맞춤 같은 CSS 모양, 목차 쪽, 책 안에서 오가는 링크, SVG 그림, 수식의 모양, 소리·동영상',
         },
         hwp: {
             preserved: '본문 글, 표(병합·열 너비·테두리·바탕색·표 안의 표와 그림), 그림, 자동 번호·글머리표, 들여쓰기·정렬·줄 간격, 글꼴·장평·자간, 글자 크기·색, 위아래 첨자, 링크, 각주·미주, 용지·구역·다단, 머리말·꼬리말·쪽 번호',

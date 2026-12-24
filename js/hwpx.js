@@ -2462,6 +2462,9 @@ export async function buildHwpx(ir, fontName = '휴먼명조', fontSize = 12, ma
     buildOptions.sectionCount = sectionXmls.length;
     const headerXml   = buildHeaderXml(fontName, effectiveFontSize, customBfMap, imageBlocks, customCharMap, effectiveLineSpacing, buildOptions, customQuoteMap, govParaMap, renderContext.paraShapes);
 
+    // 같은 그림을 여러 곳에 쓰면(binName이 같다) 파일과 선언은 하나만 둔다.
+    const imageFiles = [...new Map(imageBlocks.map(img => [img.binName, img])).values()];
+
     // 이미지가 있을 때 manifest를 동적으로 생성하여 BinData 파일 선언
     const manifestXml = imageBlocks.length || charts.length || sectionXmls.length > 1
         ? `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -2469,7 +2472,7 @@ export async function buildHwpx(ir, fontName = '휴먼명조', fontSize = 12, ma
   <odf:file-entry odf:full-path="/" odf:media-type="application/hwp+zip"/>
   <odf:file-entry odf:full-path="Contents/header.xml" odf:media-type="application/xml"/>
 ${sectionXmls.map((_, i) => `  <odf:file-entry odf:full-path="Contents/section${i}.xml" odf:media-type="application/xml"/>`).join('\n')}
-${imageBlocks.map(img => `  <odf:file-entry odf:full-path="BinData/${img.binName}" odf:media-type="${img.mimeType}"/>`).concat(charts.map((_, i) => `  <odf:file-entry odf:full-path="Chart/chart${i + 1}.xml" odf:media-type="application/xml"/>`)).join('\n')}
+${imageFiles.map(img => `  <odf:file-entry odf:full-path="BinData/${img.binName}" odf:media-type="${img.mimeType}"/>`).concat(charts.map((_, i) => `  <odf:file-entry odf:full-path="Chart/chart${i + 1}.xml" odf:media-type="application/xml"/>`)).join('\n')}
 </odf:manifest>`
         : MANIFEST_XML;
 
@@ -2482,13 +2485,13 @@ ${imageBlocks.map(img => `  <odf:file-entry odf:full-path="BinData/${img.binName
     zip.file('META-INF/manifest.xml',  manifestXml);
     zip.file('Contents/header.xml',    headerXml);
     sectionXmls.forEach((xml, i) => zip.file(`Contents/section${i}.xml`, xml));
-    zip.file('Contents/content.hpf',   buildContentHpf(imageBlocks, ir, sectionXmls.length, charts.length));
+    zip.file('Contents/content.hpf',   buildContentHpf(imageFiles, ir, sectionXmls.length, charts.length));
     charts.forEach((chart, i) => zip.file(`Chart/chart${i + 1}.xml`, chart.xml));
     zip.file('Preview/PrvText.txt',    buildPreviewText(ir));
     zip.file('Preview/PrvImage.png',   MIN_PNG_B64, { base64: true });
 
     // 이미지 바이너리를 BinData/ 폴더에 추가
-    imageBlocks.forEach(img => {
+    imageFiles.forEach(img => {
         zip.file(`BinData/${img.binName}`, img.data);
     });
 

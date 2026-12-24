@@ -23,7 +23,7 @@ const { readInputFile, LIMITS } = await import('./prepare-ir.js');
 const TEXT = ['.md', '.markdown', '.txt', '.csv', '.tsv', '.json', '.html', '.htm'];
 
 /** 명령줄·AI 도구가 받는 확장자. HWP·HWPX는 읽기 방식이 달라 여기 넣지 않는다. */
-export const INPUT_EXTENSIONS = Object.freeze(['.md', '.markdown', '.txt', '.csv', '.tsv', '.json', '.html', '.htm', '.ipynb', '.docx', '.pptx', '.xlsx', '.xls', '.pdf']);
+export const INPUT_EXTENSIONS = Object.freeze(['.md', '.markdown', '.txt', '.csv', '.tsv', '.json', '.html', '.htm', '.ipynb', '.docx', '.pptx', '.epub', '.xlsx', '.xls', '.pdf']);
 
 /** 웹앱의 xlsx-worker.js를 그대로 별도 스레드에서 돌린다. 시간·메모리 한도를 둔다. */
 setSheetReader(buffer => new Promise((resolve, reject) => {
