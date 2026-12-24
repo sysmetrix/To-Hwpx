@@ -10,6 +10,25 @@
   },
   "phases": [
     {
+      "id": "phase-32",
+      "name": "명령줄과 AI 도구의 명단 채우기",
+      "status": "done",
+      "versions": [
+        "4.22.24"
+      ],
+      "prs": [
+        202
+      ],
+      "goal": "웹에서만 되던 명단 채우기를 자동 작업에서도 쓴다.",
+      "items": [
+        {
+          "title": "--roster와 fill_form_from_roster",
+          "status": "done",
+          "note": "웹과 같은 짝짓기·안내·파일 이름을 쓴다. 결과가 하나라도 이미 있으면 만들지 않는다."
+        }
+      ]
+    },
+    {
       "id": "phase-31",
       "name": "파워포인트 차트와 실제 파일 검증",
       "status": "done",
