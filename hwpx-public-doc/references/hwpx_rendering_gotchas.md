@@ -40,6 +40,13 @@ OWPML은 요소마다 소속 네임스페이스가 정해져 있다. **prefix를
   3. `hc:img`·`hc:pt0` 등 hc: 요소를 쓰므로 **section0 루트에 `xmlns:hc` 선언 필요**.
 - **확인처:** hwpxlib `testFile/reader_writer/SimplePicture.hwpx` (실제 한컴 그림 HWPX 샘플) — GitHub API로 받아 `Contents/section0.xml`의 `hp:pic`, `content.hpf`를 그대로 대조.
 
+### EMF·WMF 그림은 원본 바이트 그대로 넣는다 (v4.23.3, 한글 2024에서 확인)
+
+- **정답 구조:** 한글에서 그림을 넣어 HWPX로 저장하면 `BinData/image1.emf`·`image1.wmf`에 원본과 똑같은 바이트가 들어가고, `content.hpf`는 `<opf:item id="image1" href="BinData/image1.emf" media-type="image/emf" isEmbeded="1"/>`(WMF는 `image/wmf`)다. `image/x-emf`가 아니다. `hp:pic`은 PNG와 같다.
+- **화면 확인:** 같은 구조로 만든 HWPX를 한글에서 열어 PDF로 저장했을 때 EMF, EMF+ 겸용, EMF+ 전용, 배치형 머리글이 있는 WMF, 없는 WMF가 모두 보였다.
+- 그림이 틀보다 작게 보이면 먼저 EMF의 frame을 본다. frame이 실제 그림(bounds)보다 크면 남는 자리가 여백으로 나온다. 파일이 원래 그런 것이다.
+- `.emz`·`.wmz`(gzip)는 풀어서 넣는다. 한글이 압축된 채로 저장하는 예는 없었다.
+
 ### 하이퍼링크도 필드 시작/끝이 맞지 않으면 조용히 일반 글자가 된다
 
 - **증상:** 링크 글자는 파란색·밑줄로 보이고 파일도 열리지만 한컴에서 클릭되지 않음.

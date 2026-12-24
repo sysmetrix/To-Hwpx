@@ -1,6 +1,19 @@
 {
-  "current": "4.23.2",
+  "current": "4.23.3",
   "versions": [
+    {
+      "version": "4.23.3",
+      "date": "2026-12-25",
+      "user": [
+        "EMF·WMF 그림을 버리지 않고 원본 그대로 옮깁니다. 워드·파워포인트·엑셀·한글 문서 모두 적용됩니다.",
+        "워드의 옛 방식 그림과, 끼워 넣은 엑셀·워드 개체의 미리 보기 그림도 옮깁니다."
+      ],
+      "dev": [
+        "sniffMetafile()이 서명과 기록 길이를 끝까지 확인하고, 잘린 파일은 거절한다. 한글은 BinData에 image/emf·image/wmf로 담는다.",
+        ".emz·.wmz는 그림당 16MB, 문서당 50MB 안에서 푼다.",
+        "w:pict·w:object의 v:imagedata를 읽는다."
+      ]
+    },
     {
       "version": "4.23.2",
       "date": "2026-12-25",

@@ -13,6 +13,7 @@ const path = require('path');
 const JSZip = require('jszip');
 const { chromium } = require('playwright');
 const { listenOnSafePort } = require('./listen');
+const { makeEmf, makeWmf, makePictureDocx } = require('./metafile-samples');
 
 const ROOT = path.resolve(__dirname, '..');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
@@ -242,8 +243,12 @@ async function main() {
     check(slideLists[1] === '0첫 과제,1세부 과제,0둘째 과제' && slideLists.length === 2 && ir.blocks.some(b => b.type === 'para' && b.text === '꼬리 설명') && ir.blocks.some(b => b.type === 'para' && b.text === '부제목'),
       'PPTX 레이아웃에서 물려받은 글머리표', slideLists.join('|'));
     const slideImages = ir.blocks.filter(b => b.type === 'image');
-    check(slideImages.length === 2 && slideImages[0].widthHwp === 14400 && slideImages[0].heightHwp === 7200, 'PPTX 그림 크기와 새 차트의 미리 보기 그림', JSON.stringify(slideImages.map(b => [b.widthHwp, b.heightHwp])));
-    check(ir.notices?.find(n => n.code === 'PPTX_OBJECT_FLATTENED')?.count === 2 && ir.notices.find(n => n.code === 'PPTX_OBJECT_SKIPPED')?.count === 1, 'PPTX 바꾼 것과 빠진 것을 따로 알림', JSON.stringify(ir.notices));
+    check(slideImages.length === 3 && slideImages[1].mimeType === 'image/emf' && slideImages[0].widthHwp === 14400 && slideImages[0].heightHwp === 7200, 'PPTX 그림 크기, 끼워 넣은 엑셀 개체와 새 차트의 미리 보기 그림', JSON.stringify(slideImages.map(b => [b.widthHwp, b.heightHwp])));
+    check(ir.notices?.find(n => n.code === 'PPTX_OBJECT_FLATTENED')?.count === 2 && !codes(ir).includes('PPTX_OBJECT_SKIPPED'), 'PPTX 바꾼 것을 알리고 옮긴 개체는 빠졌다고 하지 않음', JSON.stringify(ir.notices));
+    const cutDeck = await JSZip.loadAsync(fs.readFileSync(path.join(ROOT, 'tests/fixtures/office.pptx')));
+    cutDeck.file('ppt/media/image2.emf', (await cutDeck.file('ppt/media/image2.emf').async('nodebuffer')).subarray(0, 1000));
+    ir = await parse('cut.pptx', await cutDeck.generateAsync({ type: 'nodebuffer' }));
+    check(ir.blocks.filter(b => b.type === 'image').length === 2 && ir.notices?.find(n => n.code === 'PPTX_OBJECT_SKIPPED')?.count === 1, 'PPTX 미리 보기 그림이 깨진 개체는 빠졌다고 알림', JSON.stringify(ir.notices));
 
     // 글자 서식·링크·표 색
     const styledDeck = fs.readFileSync(path.join(ROOT, 'tests/fixtures/text-style.pptx'));
@@ -323,6 +328,41 @@ async function main() {
     ir = await parse('altered.xlsx', await altered.generateAsync({ type: 'nodebuffer' }));
     check(shape(ir.blocks) === 'table,chart,para,table,image,그림만,image' && ir.blocks[3].rows[1].join() === '2분기,120,131', 'XLSX 숨긴 시트의 값은 값 표로 남김', shape(ir.blocks));
     check(ir.notices.find(n => n.code === 'XLSX_OBJECT_SKIPPED')?.count === 1 && codes(ir).includes('XLSX_SHEETS_SKIPPED'), 'XLSX 옮기지 못한 차트를 알림', JSON.stringify(ir.notices));
+
+    // ── EMF·WMF 그림 ──
+    const gz = require('zlib').gzipSync;
+    const pics = blocks => blocks.filter(b => b.type === 'image').map(b => `${b.binName.split('.').pop()} ${b.mimeType} ${b.widthHwp}x${b.heightHwp}`).join();
+    const vectorDocx = await makePictureDocx([
+      { name: 'a.emf', data: makeEmf(), cx: 914400, cy: 457200 }, { name: 'b.wmf', data: makeWmf() }, { name: 'c.wmf', data: makeWmf(false) },
+      { name: 'd.emz', data: gz(makeEmf()) }, { name: 'e.wmz', data: gz(makeWmf()) }, { name: 'f.emf', data: makeEmf(), vml: 'width:36pt;height:.25in', alt: '개체' }]);
+    ir = await parse('vector.docx', vectorDocx);
+    check(pics(ir.blocks) === 'emf image/emf 7200x3600,wmf image/wmf 15000x7500,wmf image/wmf 15000x7500,emf image/emf 15001x7500,wmf image/wmf 15000x7500,emf image/emf 3600x1800'
+      && ir.blocks.filter(b => b.type === 'image').at(-1).alt === '개체' && !codes(ir).includes('IMAGE_NOT_EMBEDDED'), 'DOCX EMF·WMF·압축본·개체 미리 보기를 그림으로', pics(ir.blocks) + JSON.stringify(ir.notices));
+    ir = await parse('broken.docx', await makePictureDocx([
+      { name: 'a.emf', data: makeEmf().subarray(0, 200), alt: '잘린 그림' }, { name: 'b.wmf', data: makeWmf().subarray(0, 100) },
+      { name: 'c.emz', data: gz(Buffer.alloc(20 * 1024 * 1024)) }, { name: 'd.emz', data: gz(makeEmf()).subarray(0, 60) }, { name: 'e.emf', data: Buffer.from('EMF 아님') }]));
+    check(!pics(ir.blocks) && has(ir, '[벡터 이미지: 잘린 그림]') && ir.notices.find(n => n.code === 'IMAGE_NOT_EMBEDDED')?.count === 5, 'DOCX 잘리거나 너무 큰 EMF·WMF는 넣지 않고 알림', JSON.stringify(ir));
+    for (const [name, part] of [['office.pptx', /^ppt\/media\/.+\.png$/], ['object.xlsx', /^xl\/media\/.+\.png$/]]) {
+      const zip = await JSZip.loadAsync(fs.readFileSync(path.join(ROOT, 'tests/fixtures', name)));
+      const media = Object.keys(zip.files).filter(file => part.test(file));
+      const before = (await parse(name, await zip.generateAsync({ type: 'nodebuffer' }))).blocks.filter(b => b.type === 'image').length;
+      for (const file of media) { zip.remove(file); zip.file(file.replace(/png$/, 'emf'), makeEmf()); }
+      for (const file of Object.keys(zip.files).filter(item => item.endsWith('.rels'))) zip.file(file, (await zip.file(file).async('string')).replace(/(media\/[^"]+\.)png"/g, '$1emf"'));
+      ir = await parse(name, await zip.generateAsync({ type: 'nodebuffer' }));
+      const found = ir.blocks.filter(b => b.type === 'image');
+      check(media.length && before && found.length === before && found.every(b => b.mimeType === 'image/emf' && b.binName.endsWith('.emf') && b.widthHwp > 0), `${name} 그림을 EMF로 바꿔도 그대로 옮김`, `${before} → ${pics(ir.blocks)}`);
+    }
+    ir = await parse('v.md', `![도형](data:image/x-emf;base64,${makeEmf().toString('base64')})\n\n![압축](data:image/x-wmz;base64,${gz(makeWmf()).toString('base64')})`);
+    check(pics(ir.blocks) === 'emf image/emf 15001x7500,wmf image/wmf 15000x7500', 'MD의 EMF·WMF data URL', JSON.stringify(ir.blocks));
+    const viewer = await context.newPage();
+    await viewer.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded' });
+    await viewer.waitForFunction(() => window.__appReady);
+    await viewer.setInputFiles('#file-input', { name: 'vector.docx', mimeType: 'application/octet-stream', buffer: vectorDocx });
+    await viewer.locator('#preview-before-btn').click();
+    await viewer.locator('#preview-ir .ir-image').first().waitFor({ state: 'visible' });
+    const labels = await viewer.locator('#preview-ir .ir-image').allTextContents();
+    check(labels[0]?.includes('[이미지: image1.emf]') && labels.some(text => text.includes('[이미지: 개체]')), '미리보기에 EMF의 자리와 이름', JSON.stringify(labels));
+    await viewer.close();
 
     // ── IPYNB ──
     ir = await parse('a.ipynb', JSON.stringify({ nbformat: 4, metadata: {}, cells: [

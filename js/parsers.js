@@ -2026,20 +2026,21 @@ function hoistDocxTextBoxes(doc) {
     return count;
 }
 
-const IMAGE_LOST_MESSAGE = '원본의 그림 일부를 옮기지 못했습니다(한글이 읽지 못하는 WMF·EMF·TIFF 형식이거나 손상된 그림). PNG로 바꿔 넣어 주세요.';
+const IMAGE_LOST_MESSAGE = '원본의 그림 일부를 옮기지 못했습니다(한글이 읽지 못하는 TIFF 같은 형식이거나 손상된 그림). PNG로 바꿔 넣어 주세요.';
 
-/** 한글이 읽는 형식(PNG·JPG·GIF·BMP)인지 실제 바이트로 본다. 확장자만 믿으면 빈 그림이 들어간다. */
+/** 한글이 읽는 형식(PNG·JPG·GIF·BMP·EMF·WMF)인지 실제 바이트로 본다. 확장자만 믿으면 빈 그림이 들어간다. */
 function isEmbeddableImage(bytes) {
-    try { return !!sniffRasterImage(bytes); } catch { return false; }
+    try { return !!sniffImage(bytes); } catch { return false; }
 }
 
 /**
  * w:p 단락에서 이미지 블록 추출
  * wp:extent(크기), a:blip(관계 ID)를 localName으로 탐색
+ * 옛 방식 그림과 끼워 넣은 개체의 미리 보기(w:pict·w:object)는 v:imagedata와 v:shape의 style에 적혀 있다.
  * @param {Element} pNode   w:p 노드
  * @param {object}  relsMap rId → {target, type} 맵
  * @param {JSZip}   zip     열린 JSZip 인스턴스
- * @param {number}  counter 이미지 카운터 (1부터)
+ * @param {{value:number}} counter 이미지 카운터 (1부터). 압축 그림을 푼 크기도 여기에 센다
  * @returns {object|null}   image IR 블록 또는 null
  */
 async function extractDocxImage(pNode, relsMap, zip, counter) {
@@ -2047,7 +2048,7 @@ async function extractDocxImage(pNode, relsMap, zip, counter) {
     let extentEl = null, blipEl = null, altText = '';
     for (const el of allEls) {
         if (el.localName === 'extent' && !extentEl) extentEl = el;
-        if (el.localName === 'blip'   && !blipEl)   blipEl   = el;
+        if (['blip', 'imagedata'].includes(el.localName) && !blipEl) blipEl = el;
         // docPr @descr / @title / @name → alt text (WMF/EMF fallback용 포함)
         if (el.localName === 'docPr' && !altText) {
             altText = sanitize(
@@ -2057,7 +2058,10 @@ async function extractDocxImage(pNode, relsMap, zip, counter) {
     }
     if (!blipEl) return null;
 
-    const rId = blipEl.getAttribute('r:embed')
+    const shape = blipEl.localName === 'imagedata' ? blipEl.parentNode : null;
+    if (shape && !altText) altText = sanitize(shape.getAttribute('alt') || blipEl.getAttribute('o:title') || '').trim();
+    const rId = (shape && (blipEl.getAttribute('r:id') || blipEl.getAttributeNS(DOCX_NS_R, 'id')))
+             || blipEl.getAttribute('r:embed')
              || blipEl.getAttributeNS(DOCX_NS_R, 'embed')
              || blipEl.getAttribute('embed')
              || '';
@@ -2065,13 +2069,6 @@ async function extractDocxImage(pNode, relsMap, zip, counter) {
 
     const target = relsMap[rId].target; // e.g. "media/image1.png"
     const ext    = target.split('.').pop().toLowerCase();
-
-    // WMF/EMF 벡터 이미지 — HWPX 삽입 미지원. alt 텍스트가 있으면 안내 문단 반환.
-    if (ext === 'wmf' || ext === 'emf') {
-        return altText
-            ? { type: 'para', text: `[벡터 이미지: ${altText}]` }
-            : null;
-    }
 
     const mimeTypes = {
         jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png',
@@ -2082,7 +2079,9 @@ async function extractDocxImage(pNode, relsMap, zip, counter) {
 
     const imgFile = zip.file('word/' + target);
     if (!imgFile) return null;
-    let imgData = await imgFile.async('uint8array');
+    let imgData = await unpackMetafile(await imgFile.async('uint8array'), counter);
+    const vector = sniffMetafile(imgData);
+    if (!vector && METAFILE_EXT.test(ext)) return altText ? { type: 'para', text: `[벡터 이미지: ${altText}]` } : null;
     if (ext !== 'webp' && !isEmbeddableImage(imgData)) return altText ? { type: 'para', text: `[이미지: ${altText}]` } : null;
 
     // EMU → HWPX 단위: 1 inch = 914400 EMU = 7200 HWP units → divide EMU by 127
@@ -2090,10 +2089,12 @@ async function extractDocxImage(pNode, relsMap, zip, counter) {
     const cy = parseInt(extentEl ? (extentEl.getAttribute('cy') || '0') : '0', 10);
     let widthHwp  = Math.round(cx / 127);
     let heightHwp = Math.round(cy / 127);
+    if (shape) [widthHwp, heightHwp] = ['width', 'height'].map(name => vmlLengthHwp(shape.getAttribute('style'), name));
 
-    // WebP → PNG 변환 (HWPX는 PNG/JPEG/GIF/BMP만 지원)
-    let finalExt = ext, finalMime = mimeType;
-    if (ext === 'webp') {
+    // WebP → PNG 변환 (HWPX는 PNG/JPEG/GIF/BMP와 EMF/WMF만 지원)
+    let finalExt = vector?.ext || ext, finalMime = vector?.mimeType || mimeType;
+    if ((vector || (shape && ext !== 'webp')) && !(widthHwp && heightHwp)) ({ widthHwp, heightHwp } = imageSizeHwp(sniffImage(imgData)));
+    if (!vector && ext === 'webp') {
         try {
             const conv = await convertWebpToPng(imgData);
             imgData = conv.bytes;
@@ -2108,13 +2109,19 @@ async function extractDocxImage(pNode, relsMap, zip, counter) {
 
     return {
         type:      'image',
-        binName:   `image${counter}.${finalExt}`,
+        binName:   `image${counter.value}.${finalExt}`,
         mimeType:  finalMime,
         data:      imgData,
         widthHwp,
         heightHwp,
         alt:       altText,
     };
+}
+
+/** v:shape의 style에 적힌 길이("width:120pt") → HWPUNIT. 없거나 모르는 단위면 0. */
+function vmlLengthHwp(style, name) {
+    const found = new RegExp(`(?:^|;)\\s*${name}\\s*:\\s*([\\d.]+)(pt|in|cm|mm|px)`, 'i').exec(style || '');
+    return found ? Math.round(Number(found[1]) * { pt: 100, in: 7200, cm: 7200 / 2.54, mm: 7200 / 25.4, px: 75 }[found[2].toLowerCase()]) || 0 : 0;
 }
 
 /** 차트는 한글 차트와 값 표로, 스마트아트는 글 목록으로 바꾼다. 읽지 못하면 null. */
@@ -2149,9 +2156,10 @@ async function readThemeColors(zip, part) {
 async function extractDocxParagraphImages(pNode, context) {
     const blocks = [];
     const align = docxParagraphAlign(pNode);
-    const drawings = Array.from(pNode.getElementsByTagName('*')).filter(el => el.localName === 'drawing'
+    const isDrawing = el => ['drawing', 'pict', 'object'].includes(el.localName);
+    const drawings = Array.from(pNode.getElementsByTagName('*')).filter(el => isDrawing(el)
         // 글상자 안의 그림이 바깥 drawing과 함께 두 번 잡히지 않게 한다.
-        && !Array.from(el.getElementsByTagName('*')).some(inner => inner.localName === 'drawing'));
+        && !Array.from(el.getElementsByTagName('*')).some(isDrawing));
     for (const drawing of drawings) {
         const object = await extractOfficeObject(drawing, context.zip, rId => {
             const target = context.relsMap?.[rId]?.target;
@@ -2164,8 +2172,8 @@ async function extractDocxParagraphImages(pNode, context) {
             blocks.push(...object);
             continue;
         }
-        const block = await extractDocxImage(drawing, context.relsMap || {}, context.zip, context.imageCounter.value);
-        if (block?.type !== 'image' && Array.from(drawing.getElementsByTagName('*')).some(el => el.localName === 'blip')) {
+        const block = await extractDocxImage(drawing, context.relsMap || {}, context.zip, context.imageCounter);
+        if (block?.type !== 'image' && Array.from(drawing.getElementsByTagName('*')).some(el => ['blip', 'imagedata'].includes(el.localName))) {
             context.imageCounter.lost = (context.imageCounter.lost || 0) + 1;
         }
         if (!block) continue;
@@ -3236,26 +3244,23 @@ async function extractPptxImage(picNode, relsMap, zip, slideDir, counterRef) {
         ? sanitize(cNvPr.getAttribute('descr') || cNvPr.getAttribute('title') || cNvPr.getAttribute('name') || '').trim()
         : '';
 
-    // WMF/EMF 벡터 이미지 — HWPX 삽입 미지원. alt 텍스트가 있으면 안내 문단으로 대체.
-    if (ext === 'wmf' || ext === 'emf') {
-        return altText ? { type: 'para', text: `[벡터 이미지: ${altText}]` } : null;
-    }
-
     const mimeTypes = {
         jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png',
         gif: 'image/gif',  bmp: 'image/bmp',   tiff: 'image/tiff',
         webp: 'image/webp',
     };
     const mimeType = mimeTypes[ext];
-    if (!mimeType) return null;
+    if (!mimeType && !METAFILE_EXT.test(ext)) return null;
 
     const imgFile = zip.file(resolved);
     if (!imgFile) return null;
     let imgData;
     try {
-        imgData = await imgFile.async('uint8array');
+        imgData = await unpackMetafile(await imgFile.async('uint8array'), counterRef);
     } catch (_) { return null; }
 
+    const vector = sniffMetafile(imgData);
+    if (!vector && METAFILE_EXT.test(ext)) return altText ? { type: 'para', text: `[벡터 이미지: ${altText}]` } : null;
     if (ext !== 'webp' && !isEmbeddableImage(imgData)) return altText ? { type: 'para', text: `[이미지: ${altText}]` } : null;
 
     // EMU → HWPX 단위: 1 inch = 914400 EMU = 7200 HWP units → divide EMU by 127
@@ -3266,9 +3271,9 @@ async function extractPptxImage(picNode, relsMap, zip, slideDir, counterRef) {
     let widthHwp  = Math.round(cx / 127);
     let heightHwp = Math.round(cy / 127);
 
-    // WebP → PNG 변환 (HWPX는 PNG/JPEG/GIF/BMP만 지원)
-    let finalExt = ext, finalMime = mimeType;
-    if (ext === 'webp') {
+    // WebP → PNG 변환 (HWPX는 PNG/JPEG/GIF/BMP와 EMF/WMF만 지원)
+    let finalExt = vector?.ext || ext, finalMime = vector?.mimeType || mimeType;
+    if (!vector && ext === 'webp') {
         try {
             const conv = await convertWebpToPng(imgData);
             imgData = conv.bytes;
@@ -3282,7 +3287,7 @@ async function extractPptxImage(picNode, relsMap, zip, slideDir, counterRef) {
     // 슬라이드 도형 크기(a:ext)가 없거나 0이면 픽셀 크기로 보정
     if (!widthHwp || !heightHwp) {
         try {
-            const meta = sniffRasterImage(imgData, finalMime);
+            const meta = sniffImage(imgData, finalMime);
             const sz = imageSizeHwp(meta);
             widthHwp = sz.widthHwp; heightHwp = sz.heightHwp;
         } catch (_) {}
@@ -3700,7 +3705,7 @@ async function hwpxBytesToSourceIr(bytes, docType) {
             return [{ type: 'quote', blocks: [{ type: 'para', text: block.text, runs: block.runs }] }];
         } else if (block.type === 'image') {
             try {
-                const meta = sniffRasterImage(block.data);
+                const meta = sniffImage(block.data);
                 const size = block.widthHwp > 0 && block.heightHwp > 0 ? {} : imageSizeHwp(meta);
                 return [{ ...block, ...size, binName: `hwp-img${++names.n}.${meta.ext}`, mimeType: meta.mimeType, title: '', sourceFormat: 'hwp' }];
             } catch (_) {
@@ -4012,6 +4017,92 @@ export function sniffRasterImage(bytes, declaredMime = '') {
     throw new Error(`지원하지 않는 이미지 형식입니다${declaredMime ? ` (${declaredMime})` : ''}.`);
 }
 
+const METAFILE_EXT = /^(emf|wmf|emz|wmz)$/i;
+const METAFILE_MAX_BYTES = 16 * 1024 * 1024;
+const METAFILE_TOTAL_MAX_BYTES = 50 * 1024 * 1024;
+
+/**
+ * 오피스가 gzip으로 줄여 둔 EMF·WMF(.emz·.wmz)를 푼다. 그림 하나와 문서 전체에 한도를 둔다.
+ * 압축이 아니거나 풀지 못하면 받은 그대로 돌려주고, 뒤의 형식 검사가 거절한다.
+ * @param {{unpacked?:number}} ref 문서 하나에서 함께 쓰는 기록. 지금까지 푼 크기를 센다
+ */
+async function unpackMetafile(bytes, ref) {
+    if (bytes?.[0] !== 0x1F || bytes[1] !== 0x8B || typeof DecompressionStream === 'undefined') return bytes;
+    try {
+        const reader = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')).getReader();
+        const chunks = [];
+        let size = 0;
+        for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            size += value.byteLength;
+            ref.unpacked = (ref.unpacked || 0) + value.byteLength;
+            if (size > METAFILE_MAX_BYTES || ref.unpacked > METAFILE_TOTAL_MAX_BYTES) {
+                await reader.cancel();
+                return bytes;
+            }
+            chunks.push(value);
+        }
+        const out = new Uint8Array(size);
+        let offset = 0;
+        for (const chunk of chunks) { out.set(chunk, offset); offset += chunk.byteLength; }
+        return out;
+    } catch (_) { return bytes; }
+}
+
+/**
+ * EMF·WMF 머리글을 읽는다. 기록이 끝까지 이어지지 않으면(잘린 파일) null이다. 그림을 그리거나 실행하지 않는다.
+ * 크기는 96dpi 픽셀로 돌려주며, 본문을 넘지 않게 비율대로 줄인다.
+ * @returns {{ext:string, mimeType:string, width:number, height:number}|null}
+ */
+export function sniffMetafile(bytes) {
+    const b = bytes || new Uint8Array();
+    const view = new DataView(b.buffer, b.byteOffset, b.byteLength);
+    const result = (ext, width, height) => {
+        const [w, h] = width > 0 && height > 0 ? [width, height] : [400, 300];
+        const fit = Math.min(1, 533 / w, 800 / h);
+        return { ext, mimeType: `image/${ext}`, width: w * fit, height: h * fit };
+    };
+    if (b.length >= 88 && view.getUint32(0, true) === 1 && view.getUint32(40, true) === 0x464D4520) { // ' EMF'
+        const end = view.getUint32(48, true);
+        if (end > b.length) return null;
+        let type = 0;
+        for (let at = 0; type !== 14;) { // 14 = EMR_EOF
+            if (at + 8 > end) return null;
+            type = view.getUint32(at, true);
+            const size = view.getUint32(at + 4, true);
+            if (size < 8 || size % 4 || at + size > end) return null;
+            at += size;
+        }
+        const span = at => [view.getInt32(at + 8, true) - view.getInt32(at, true), view.getInt32(at + 12, true) - view.getInt32(at + 4, true)];
+        const [frameW, frameH] = span(24).map(value => value * 96 / 2540); // frame은 0.01mm 단위
+        return frameW > 0 && frameH > 0 ? result('emf', frameW, frameH) : result('emf', ...span(8));
+    }
+    const placeable = b.length >= 40 && view.getUint32(0, true) === 0x9AC6CDD7;
+    const start = placeable ? 22 : 0;
+    if (b.length < start + 18 || ![1, 2].includes(view.getUint16(start, true)) || view.getUint16(start + 2, true) !== 9
+        || ![0x100, 0x300].includes(view.getUint16(start + 4, true))) return null;
+    let window = [0, 0];
+    for (let at = start + 18; ;) {
+        if (at + 6 > b.length) return null;
+        const size = view.getUint32(at, true) * 2;
+        const type = view.getUint16(at + 4, true);
+        if (size < 6 || at + size > b.length) return null;
+        if (type === 0) break;
+        // META_SETWINDOWEXT: 배치형 머리글이 없을 때 가로세로 비율을 알 수 있는 곳
+        if (type === 0x020C && size >= 10 && !window[0]) window = [Math.abs(view.getInt16(at + 8, true)), Math.abs(view.getInt16(at + 6, true))];
+        at += size;
+    }
+    if (!placeable) return result('wmf', ...window);
+    const perInch = view.getUint16(14, true) || 96;
+    return result('wmf', Math.abs(view.getInt16(10, true) - view.getInt16(6, true)) * 96 / perInch, Math.abs(view.getInt16(12, true) - view.getInt16(8, true)) * 96 / perInch);
+}
+
+/** 한글이 그대로 보여 주는 그림인지 바이트로 확인한다. 아니면 오류를 낸다. */
+export function sniffImage(bytes, declaredMime = '') {
+    return sniffMetafile(bytes) || sniffRasterImage(bytes, declaredMime);
+}
+
 export function imageSizeHwp(meta) {
     const pxToHwp = 75; // 96dpi 기준: 7200 HWPUNIT / 96px
     const width = Math.max(1, Number(meta.width) || 0);
@@ -4123,6 +4214,7 @@ async function fetchMarkdownImage(src) {
 export async function resolveMarkdownAssets(ir, sourceFormat = 'md', { allowRemote = true, readLocal = null } = {}) {
     let imageCounter = 1;
     let totalBytes = 0;
+    const unpacked = {};
     const warnings = [];
     const tasks = [];
     const collectTasks = (blocks) => {
@@ -4148,7 +4240,8 @@ export async function resolveMarkdownAssets(ir, sourceFormat = 'md', { allowRemo
             else throw new Error('상대경로 이미지는 이미지 파일을 함께 선택하는 방식이 아직 필요합니다.');
             if (loaded.bytes.byteLength > MARKDOWN_IMAGE_MAX_BYTES) throw new Error('이미지 용량이 8MB를 초과합니다.');
 
-            let imageBytes = loaded.bytes;
+            let imageBytes = await unpackMetafile(loaded.bytes, unpacked);
+            if (imageBytes.byteLength > MARKDOWN_IMAGE_MAX_BYTES) throw new Error('이미지 용량이 8MB를 초과합니다.');
             let imageMeta;
             if (isWebP(imageBytes)) {
                 if (typeof Image === 'undefined') throw new Error('WebP 그림은 명령줄에서 변환하지 못합니다. PNG로 저장해 주세요.');
@@ -4156,7 +4249,7 @@ export async function resolveMarkdownAssets(ir, sourceFormat = 'md', { allowRemo
                 imageBytes = conv.bytes;
                 imageMeta = { ext: 'png', mimeType: 'image/png', width: conv.width, height: conv.height };
             } else {
-                imageMeta = sniffRasterImage(imageBytes, loaded.mimeType);
+                imageMeta = sniffImage(imageBytes, loaded.mimeType);
             }
             return { imageBytes, imageMeta };
         } catch (error) {

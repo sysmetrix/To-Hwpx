@@ -484,7 +484,7 @@ async function validateHwpxPackage(page, zip, testCase) {
     assert(/charPrIDRef="6"/.test(codeTable), `${testCase.name}: 코드 셀에 등폭 코드 글자 모양이 적용되지 않음`);
   }
   if (testCase.name === 'pptx-office') {
-    assert((sectionXml.match(/<hc:img\b/g) || []).length === 2, `${testCase.name}: 그림과 새 차트의 미리 보기 그림이 모두 들어가지 않음`);
+    assert((sectionXml.match(/<hc:img\b/g) || []).length === 3 && contentHpf.includes('media-type="image/emf"'), `${testCase.name}: 그림, 끼워 넣은 개체(EMF)와 새 차트의 미리 보기 그림이 모두 들어가지 않음`);
     const chartXml = await zip.file('Chart/chart1.xml')?.async('string');
     assert(/<hp:case hp:required-namespace="[^"]*ooxmlchart"><hp:chart [^>]*chartIDRef="Chart\/chart1\.xml"/.test(sectionXml) && contentHpf.includes('href="Chart/chart1.xml"')
       && chartXml && !/externalData|schemeClr val="accent|\sr:id=/.test(chartXml), `${testCase.name}: 한글 차트가 연결되지 않았거나 바깥 참조·테마 색 이름이 남음`);
@@ -2431,12 +2431,13 @@ async function validateCoreParityHook(page) {
   assert(concurrent.inputsUnchanged, 'core-hook: 렌더러가 입력 IR을 변경함');
 
   // 확장자가 png여도 내용이 TIFF면 한글에서 빈 그림이 된다. 넣지 않고 개수와 함께 알려야 한다.
-  const pictures = await page.evaluate(async () => {
+  const emf = require('./metafile-samples').makeEmf().toString('base64');
+  const pictures = await page.evaluate(async emfBase64 => {
     const { parseBytes } = await import('/js/parsers.js');
     const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
     const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
     const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='), c => c.charCodeAt(0));
-    const files = { 'a.png': png, 'b.png': new Uint8Array([0x49, 0x49, 0x2A, 0, 8, 0, 0, 0]), 'c.emf': new Uint8Array(40) };
+    const files = { 'a.png': png, 'b.png': new Uint8Array([0x49, 0x49, 0x2A, 0, 8, 0, 0, 0]), 'c.emf': new Uint8Array(40), 'd.emf': Uint8Array.from(atob(emfBase64), c => c.charCodeAt(0)) };
     const convert = async names => {
       const zip = new JSZip();
       zip.file('word/document.xml', `<w:document xmlns:w="${W}" xmlns:r="${R}" xmlns:a="a"><w:body>${names.map((_, i) => `<w:p><w:r><w:drawing><a:blip r:embed="r${i}"/></w:drawing></w:r></w:p>`).join('')}<w:p><w:r><w:t>끝</w:t></w:r></w:p></w:body></w:document>`);
@@ -2445,8 +2446,8 @@ async function validateCoreParityHook(page) {
       const ir = await parseBytes('docx', await zip.generateAsync({ type: 'arraybuffer' }));
       return { images: ir.blocks.filter(block => block.type === 'image').length, lost: (ir.notices || []).find(item => item.code === 'IMAGE_NOT_EMBEDDED')?.count || 0 };
     };
-    return { good: await convert(['a.png', 'a.png']), mixed: await convert(['a.png', 'b.png', 'c.emf']) };
-  });
+    return { good: await convert(['a.png', 'd.emf']), mixed: await convert(['a.png', 'b.png', 'c.emf']) };
+  }, emf);
   assert(pictures.good.images === 2 && pictures.good.lost === 0, `docx-images: 정상 그림 ${JSON.stringify(pictures.good)}`);
   assert(pictures.mixed.images === 1 && pictures.mixed.lost === 2, `docx-images: 못 읽는 그림 알림 ${JSON.stringify(pictures.mixed)}`);
 
