@@ -2272,6 +2272,8 @@ async function extractDocxParagraphImages(pNode, context) {
         if (!block) continue;
         if (block.type === 'image') {
             if (['center', 'right', 'left'].includes(align)) block.align = align;
+            const anchor = context.anchors && docxAnchor(drawing);
+            if (anchor) block.anchor = anchor;
             context.imageCounter.value++;
         }
         blocks.push(block);
@@ -2492,12 +2494,10 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
             const doc = new DOMParser().parseFromString(await f.async('string'), 'application/xml');
             hoistDocxTextBoxes(doc);
             const hasPage = /<w:instrText[^>]*>\s*PAGE\b|w:instr="\s*PAGE\b/.test(new XMLSerializer().serializeToString(doc));
-            // 쪽마다 다른 머리글을 쓰는 문서만 자리를 자세히 읽는다. 다른 문서의 결과는 바꾸지 않는다.
-            const side = hasPage && variants ? takeDocxPageField(doc, styleAlignMap) : '';
-            const text = docxParagraphsText(doc, ' ');
-            if (side) return { text: /^(?:[\s\d/|·•\-–—]|쪽|페이지|page|of)*$/i.test(text) ? '' : text.trim(), hasPage, side };
-            // 쪽 번호 필드에 저장된 숫자와 장식(- 1 -)은 글자가 아니라 쪽 번호다.
-            return { text: hasPage && !/[^\s\d/|·•\-–—]/.test(text) ? '' : text, hasPage, right: !!doc.querySelector && /<w:jc[^>]*w:val="(?:right|end)"/.test(new XMLSerializer().serializeToString(doc)) };
+            const page = hasPage ? takeDocxPageField(doc, styleAlignMap) : null;
+            const { text, blocks } = await docxAreaContent(doc, target, page, { zip, styleAlignMap, imageCounter });
+            if (page) return { text, blocks, hasPage, side: page.side };
+            return { text, blocks, hasPage };
         } catch (_) { return null; }
     };
 
@@ -2510,6 +2510,7 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
         .filter(el => el.localName === 'graphicData' && /\/(?:chart|chartex|diagram)$/.test(docxAttr(el, 'uri', ''))).length;
     const hasFurnitureRefs = ['header', 'footer'].some(kind => xmlDoc.getElementsByTagNameNS(DOCX_NS, `${kind}Reference`).length);
 
+    const imageCounter = { value: 1 };
     // 구역: 중간 구역의 설정은 그 구역 마지막 문단에, 마지막 구역의 설정은 본문 끝에 있다.
     const sectPrs = [...docxUnwrappedChildren(body, 'p').map(docxSectPrOf).filter(Boolean), docxDirectChildren(body, 'sectPr').at(-1) || null];
     const sections = [];
@@ -2523,7 +2524,6 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
         for (const [type, area] of Object.entries(areas)) {
             for (const kind of ['header', 'footer']) area[kind] = await furniture(sectPr, kind, type, i === 0) || area[kind];
         }
-        const { header, footer } = areas.default;
         const pgNum = sectPr && docxDirectChildren(sectPr, 'pgNumType')[0];
         const columns = sectPr && extractDocxColumns(sectPr);
         const pageStart = pgNum ? Number(docxAttr(pgNum, 'start', '')) || 0 : 0;
@@ -2531,17 +2531,26 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
         const pageSetup = extractDocxPageSetup(sectPr);
         // Word는 머리글이 여백보다 길면 본문을 민다. 한글은 겹치므로 한 줄 높이는 남긴다.
         for (const kind of ['header', 'footer']) {
-            const used = Object.values(areas).some(area => area[kind]?.text || area[kind]?.hasPage);
-            if (used && pageSetup?.marginsHwp[kind] < 1500) pageSetup.marginsHwp[kind] = 1500;
+            const heights = Object.values(areas).map(area => docxAreaHeight(area[kind]));
+            if (pageSetup?.marginsHwp[kind] < Math.max(...heights)) pageSetup.marginsHwp[kind] = Math.max(...heights);
         }
-        const special = variants ? docxSpecialPages(areas, hasTitlePage(sectPr), evenAndOdd, i === 0 && !pageStart) : null;
+        // 띄워 놓은 그림의 자리는 용지와 여백에서 나오므로 구역마다 다시 정한다.
+        const placed = {};
+        for (const [type, area] of Object.entries(areas)) {
+            placed[type] = {};
+            for (const kind of ['header', 'footer']) placed[type][kind] = area[kind] && { ...area[kind], blocks: placeDocxArea(area[kind].blocks, kind, pageSetup) };
+        }
+        const { header, footer } = placed.default;
+        const special = variants ? docxSpecialPages(placed, hasTitlePage(sectPr), evenAndOdd, i === 0 && !pageStart) : null;
         sections.push({
             startsNewPage: !typeEl || docxAttr(typeEl, 'val', 'nextPage') !== 'continuous',
             props: {
                 pageSetup,
                 ...(header?.text ? { header: header.text } : {}),
+                ...(header?.blocks ? { headerBlocks: header.blocks } : {}),
                 ...(footer?.text ? { footer: footer.text } : {}),
-                ...(header?.hasPage || footer?.hasPage ? { pageNumber: (footer?.hasPage ? footer : header).side || ((footer?.hasPage ? footer : header).right ? 'right' : 'center') } : {}),
+                ...(footer?.blocks ? { footerBlocks: footer.blocks } : {}),
+                ...(header?.hasPage || footer?.hasPage ? { pageNumber: (footer?.hasPage ? footer : header).side } : {}),
                 ...(columns ? { columns } : {}),
                 ...(pageStart ? { pageStart } : {}),
                 ...special,
@@ -2561,7 +2570,7 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
         const continuous = !startsNewPage && JSON.stringify(props.pageSetup) === JSON.stringify(before.pageSetup);
         // 같은 쪽에 이어지는 구역의 첫 쪽에는 앞 구역의 머리글이 나온다.
         if (continuous) delete props.firstPage;
-        if (continuous && JSON.stringify(props) === JSON.stringify({ ...before, firstPage: undefined })) return;
+        if (continuous && sameFurniture(props, { ...before, firstPage: undefined })) return;
         ir.blocks.push({ type: 'section', ...props, ...(continuous ? { continuous } : {}) });
         if (!continuous) pendingBreak = null;
     };
@@ -2573,7 +2582,6 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
         ir.blocks.push(...list);
     };
 
-    const imageCounter = { value: 1 };
     const docxContext = {
         stylesMap,
         styleColorMap,
@@ -2609,8 +2617,7 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
     if (removedBreaks) ir.audit.metrics.lineBreaks -= removedBreaks;
 
     addNotice(ir, 'IMAGE_NOT_EMBEDDED', IMAGE_LOST_MESSAGE, imageCounter.lost || 0);
-    addNotice(ir, 'FIRST_PAGE_AREA_BOXED', '첫 쪽에만 있는 머리글·바닥글은 그 쪽의 글상자로 옮겼습니다. 한글에서 고칠 때는 머리말이 아니라 글상자를 누르세요.',
-        [ir, ...ir.blocks.filter(block => block.type === 'section')].filter(({ firstPage: f }) => f && (f.header || f.footer || (f.pageNumber && f.pageNumber !== 'none'))).length);
+    noteFirstPageBoxes(ir);
     addNotice(ir, 'TEXT_BOX_FLATTENED', '글상자의 글을 본문 문단으로 옮겼습니다. 글상자의 위치와 테두리는 옮기지 않으니 글의 순서를 확인해 주세요.', textBoxes);
     addNotice(ir, 'EQUATION_KEPT_AS_TEXT', '한글 수식으로 바꾸지 못한 수식은 한 줄 글자로 남겼습니다. 원본과 견주어 확인해 주세요.', keptMath);
     addNotice(ir, 'DOCX_OBJECT_FLATTENED', '차트는 한글 차트와 값 표로, 스마트아트는 글 목록으로 옮겼습니다. 차트의 글꼴과 간격은 조금 다를 수 있습니다. 필요 없는 쪽은 한글에서 지우세요.', imageCounter.converted || 0);
@@ -2647,9 +2654,171 @@ function docxFlag(el) {
     return !!el && !/^(?:0|false|off)$/i.test(docxAttr(el, 'val', '1'));
 }
 
-/** 쪽 번호 필드의 자리를 읽고, 필드에 저장된 옛 숫자를 지운다. */
+/** 첫 쪽 전용 머리글은 한글에서 글상자가 된다. */
+export function noteFirstPageBoxes(ir) {
+    addNotice(ir, 'FIRST_PAGE_AREA_BOXED', '첫 쪽에만 있는 머리글·바닥글은 그 쪽의 글상자로 옮겼습니다. 한글에서 고칠 때는 머리말이 아니라 글상자를 누르세요.',
+        [ir, ...ir.blocks.filter(block => block.type === 'section')].filter(({ firstPage: f }) => f && (f.header || f.footer || f.headerBlocks || f.footerBlocks || (f.pageNumber && f.pageNumber !== 'none'))).length);
+}
+
+/** 그림 바이트는 빼고 견준다. */
+function sameFurniture(a, b) {
+    const bare = value => JSON.stringify(value, (key, item) => (key === 'data' ? undefined : item));
+    return bare(a) === bare(b);
+}
+
+const AREA_SHAPE = { align: 'LEFT', leftHwp: 0, rightHwp: 0, intentHwp: 0, prevHwp: 0, nextHwp: 0, spacingType: 'PERCENT', spacing: 0 };
+/** 머리글 안에서 기관명·제목·문서번호를 나누는 자리. 가운데 탭과 오른쪽 탭이 놓인다. */
+const areaTabs = widthHwp => ({ ...AREA_SHAPE, tabs: { items: [{ posHwp: Math.round(widthHwp / 2), type: 'CENTER', leader: 'NONE' }, { posHwp: widthHwp, type: 'RIGHT', leader: 'NONE' }] } });
+/** 그림 한 줄. 줄 간격이 %면 그림 높이에 곱해져 아래가 크게 벌어지므로 100%로 둔다. */
+const areaPictureLine = align => ({ ...AREA_SHAPE, align: { center: 'CENTER', right: 'RIGHT' }[align] || 'LEFT', spacing: 100 });
+/** 머리글의 마지막 한 줄이 쓰는 높이와, 줄이 더 있을 때 한 줄의 높이 */
+const AREA_LINE_HWP = 1500;
+const AREA_NEXT_LINE_HWP = 1950;
+const PAGE_LEFTOVER = /^(?:[\s\d/|·•\-–—]|쪽|페이지|page|of)*$/i;
+
+/**
+ * 머리글·바닥글 파일 하나 → 글 한 줄(text)과 맞춤·그림을 담은 blocks.
+ * 왼쪽 글 한 줄뿐이면 blocks는 null이다. 표로 짠 머리글은 한 행을 왼쪽·가운데·오른쪽 자리로 옮긴다.
+ */
+async function docxAreaContent(doc, target, page, { zip, styleAlignMap, imageCounter }) {
+    const relsMap = {};
+    try {
+        const rels = await zip.file(`word/_rels/${target}.rels`)?.async('string');
+        for (const rel of rels ? Array.from(new DOMParser().parseFromString(rels, 'application/xml').getElementsByTagName('Relationship')) : []) {
+            relsMap[rel.getAttribute('Id')] = { target: rel.getAttribute('Target') || '', type: rel.getAttribute('Type') || '' };
+        }
+    } catch (_) { /* 관계가 깨진 머리글은 글만 옮긴다 */ }
+    const context = { zip, relsMap, imageCounter, anchors: true };
+    const area = areaBuilder();
+    const alignOf = (p) => {
+        const pPr = docxDirectChildren(p, 'pPr')[0];
+        const value = docxAttr(pPr && docxDirectChildren(pPr, 'jc')[0], 'val', '') || styleAlignMap[docxAttr(pPr && docxDirectChildren(pPr, 'pStyle')[0], 'val', '')];
+        return /^(?:right|end)$/.test(value) ? 'right' : value === 'center' ? 'center' : 'left';
+    };
+    const pictures = async (p, align) => (await extractDocxParagraphImages(p, context)).filter(block => block.type === 'image').map(block => ({ ...block, align }));
+    const clean = p => (page?.paragraphs.has(p) ? withoutPageMark : text => text);
+    for (const el of docxUnwrappedChildren(docxDirectChildren(doc, '')[0] || doc.documentElement)) {
+        if (el.localName === 'p') {
+            const align = alignOf(el);
+            area.pictures(await pictures(el, align));
+            area.paragraph(docxTabbedText(el), align, clean(el));
+        } else if (el.localName === 'tbl') {
+            for (const row of docxUnwrappedChildren(el, 'tr')) {
+                const cells = [];
+                for (const cell of docxUnwrappedChildren(row, 'tc')) {
+                    const items = [];
+                    for (const p of Array.from(cell.getElementsByTagNameNS(DOCX_NS, 'p'))) {
+                        const align = alignOf(p);
+                        items.push({ align, pictures: await pictures(p, align), text: clean(p)(docxTabbedText(p).replace(/\t/g, ' ').trim()) });
+                    }
+                    cells.push(items);
+                }
+                area.row(cells);
+            }
+        }
+    }
+    return area.done();
+}
+
+/** 쪽 번호를 뺀 자리에 남은 장식('- -', '/ 10쪽')을 지운다. */
+export function withoutPageMark(text) {
+    return PAGE_LEFTOVER.test(text) ? '' : text.replace(/^[\s/|·•\-–—]+|[\s/|·•\-–—]+$/g, '');
+}
+
+/** 머리글 한 칸을 모은다. DOCX와 ODT가 함께 쓴다. */
+export function areaBuilder() {
+    const blocks = [];
+    const SLOTS = ['left', 'center', 'right'];
+    // 세 자리(왼쪽·가운데·오른쪽)에 든 글을 한 문단으로 만든다.
+    const line = (slots) => {
+        const used = slots.map((text, i) => (text ? i : -1)).filter(i => i >= 0);
+        if (!used.length) return;
+        if (used.length === 1) blocks.push({ type: 'para', text: slots[used[0]], align: SLOTS[used[0]] });
+        else blocks.push({ type: 'para', text: slots.slice(0, used.at(-1) + 1).join('\t'), align: 'left', tabbed: true });
+    };
+    const paragraph = (raw, align, clean = text => text) => {
+        const parts = raw.split('\t').map(part => part.trim());
+        // 머리글 스타일의 탭은 가운데와 오른쪽 두 곳이다. 그보다 많으면 자리를 알 수 없어 띄어쓰기로 잇는다.
+        if (align === 'left' && parts.length > 1 && parts.length < 4) line(clean(parts.join(' ')) ? parts.map(clean) : []);
+        else line(SLOTS.map(slot => (slot === align ? clean(parts.filter(Boolean).join(' ')) : '')));
+    };
+    /** 표의 한 행. 칸마다 [{align, pictures, text}] */
+    const row = (cells) => {
+        const slots = ['', '', ''];
+        cells.forEach((items, i) => items.forEach(({ align, pictures, text }) => {
+            const at = cells.length === 1 ? SLOTS.indexOf(align) : i === 0 ? 0 : i === cells.length - 1 ? 2 : 1;
+            // 표의 그림은 옆 칸의 글과 나란히 놓는다.
+            blocks.push(...pictures.map(block => (cells.length === 1 || block.anchor ? block
+                : { ...block, align: SLOTS[at], beside: true, anchor: { h: { from: 'margin', align: SLOTS[at] }, v: { from: 'paragraph', offset: 0 } } })));
+            slots[at] = [slots[at], text].filter(Boolean).join(' ');
+        }));
+        line(slots);
+    };
+    const done = () => finishArea(blocks);
+    return { paragraph, row, pictures: list => blocks.push(...list), done };
+}
+
+function finishArea(blocks) {
+    const text = blocks.map(block => block.text || '').filter(Boolean).join(' ').replace(/\t+/g, ' ').trim();
+    const plain = blocks.every(block => block.type === 'para' && block.align === 'left' && !block.tabbed);
+    return { text, blocks: blocks.length && !(plain && blocks.length < 2) ? blocks : null };
+}
+
+/** 문단의 글. 탭은 살린다. */
+function docxTabbedText(p) {
+    return sanitize(Array.from(p.getElementsByTagName('*')).map(el => (el.localName === 't' ? el.textContent
+        : (el.localName === 'tab' || el.localName === 'ptab') && el.parentNode.localName === 'r' ? '\t' : '')).join(''));
+}
+
+/** 머리글 한 칸이 차지하는 높이. 쪽 번호만 있어도 한 줄은 쓴다. */
+export function docxAreaHeight(area) {
+    if (!area?.text && !area?.hasPage && !area?.blocks) return 0;
+    const lines = (area.blocks || []).filter(block => !block.anchor);
+    const beside = (area.blocks || []).filter(block => block.beside).map(block => block.heightHwp + 100);
+    const pictures = lines.filter(block => block.type === 'image');
+    const text = lines.length - pictures.length;
+    return Math.max(AREA_LINE_HWP, ...beside, pictures.reduce((sum, block) => sum + block.heightHwp + 100, 0) + (text ? AREA_LINE_HWP + (text - 1) * AREA_NEXT_LINE_HWP : 0));
+}
+
+/** 띄워 놓은 그림(wp:anchor)의 자리를 종이 왼쪽 위에서 잰 값으로 바꾸고, 탭으로 나눈 글에 탭 자리를 준다. */
+export function placeDocxArea(blocks, kind, setup) {
+    if (!blocks) return null;
+    const land = setup?.orientation === 'landscape';
+    const [width, height] = setup ? (land ? [setup.heightHwp, setup.widthHwp] : [setup.widthHwp, setup.heightHwp]) : [59528, 84188];
+    const m = { left: 5670, right: 5670, top: 4252, bottom: 4252, header: 2835, footer: 2835, ...setup?.marginsHwp };
+    const body = { left: m.left, top: m.top + m.header, right: width - m.right, bottom: height - m.bottom - m.footer };
+    const spans = {
+        h: { page: [0, width], leftMargin: [0, m.left], rightMargin: [body.right, width] },
+        v: { page: [0, height], margin: [body.top, body.bottom], topMargin: [0, body.top], bottomMargin: [body.bottom, height] },
+    };
+    const line = kind === 'header' ? [m.top, body.top] : [body.bottom, height - m.bottom];
+    const at = ({ from, align, offset }, table, fallback, size) => {
+        const [start, end] = table[from] || fallback;
+        return Math.round({ center: (start + end - size) / 2, right: end - size, outside: end - size, bottom: end - size }[align] ?? start + (align ? 0 : offset));
+    };
+    return blocks.map(({ anchor, tabbed, beside: _, ...block }) => {
+        if (tabbed) return { ...block, paraShape: areaTabs(width - m.left - m.right) };
+        if (!anchor) return block.type === 'image' ? { ...block, paraShape: areaPictureLine(block.align) } : block;
+        return { ...block, place: { xHwp: at(anchor.h, spans.h, [body.left, body.right], block.widthHwp), yHwp: at(anchor.v, spans.v, line, block.heightHwp), ...(anchor.behind ? { behind: true } : {}) } };
+    });
+}
+
+/** wp:anchor의 기준과 자리. 글과 함께 놓인 그림(wp:inline)이면 null. */
+function docxAnchor(drawing) {
+    const el = docxDirectChildren(drawing, 'anchor')[0];
+    if (!el) return null;
+    const axis = (name) => {
+        const position = Array.from(el.childNodes).find(node => node.localName === name);
+        const value = tag => (Array.from(position?.childNodes || []).find(node => node.localName === tag)?.textContent || '').trim();
+        return { from: docxAttr(position, 'relativeFrom', ''), align: value('align'), offset: Math.round(Number(value('posOffset')) / 127) || 0 };
+    };
+    return { h: axis('positionH'), v: axis('positionV'), behind: docxAttr(el, 'behindDoc', '0') === '1' };
+}
+
+/** 쪽 번호 필드의 자리와 그 문단을 읽고, 필드에 저장된 옛 숫자를 지운다. */
 function takeDocxPageField(doc, styleAlignMap) {
     let side = 'left';
+    const paragraphs = new Set();
     for (const p of Array.from(doc.getElementsByTagNameNS(DOCX_NS, 'p'))) {
         let tabs = 0, code = null, inResult = false, found = false, aligned = '';
         for (const el of Array.from(p.getElementsByTagName('*'))) {
@@ -2668,27 +2837,35 @@ function takeDocxPageField(doc, styleAlignMap) {
             else if (name === 't' && inResult) el.remove();
         }
         if (!found) continue;
+        paragraphs.add(p);
         const pPr = docxDirectChildren(p, 'pPr')[0];
         const value = aligned || docxAttr(pPr && docxDirectChildren(pPr, 'jc')[0], 'val', '')
             || docxAttr(pPr && docxDirectChildren(pPr, 'framePr')[0], 'xAlign', '') || ['', 'center'][tabs] || (tabs ? 'right' : '')
             || styleAlignMap[docxAttr(pPr && docxDirectChildren(pPr, 'pStyle')[0], 'val', '')];
         side = /^(?:right|end|outside)$/.test(value) ? 'right' : value === 'center' ? 'center' : 'left';
     }
-    return side;
+    return { side, paragraphs };
 }
 
 /**
  * 첫 쪽·짝수 쪽이 보통 쪽과 다른 값만 모은다. 켜졌는데 정의가 없으면 Word처럼 빈 쪽이 된다.
  * @returns {{firstPage?:object, evenPage?:object}}
  */
-function docxSpecialPages(areas, titlePage, evenAndOdd, startsOdd) {
+export function docxSpecialPages(areas, titlePage, evenAndOdd, startsOdd) {
     const view = ({ header, footer }) => {
         const numbered = footer?.hasPage ? footer : header?.hasPage ? header : null;
-        return { header: header?.text || '', footer: footer?.text || '', pageNumber: numbered ? numbered.side : 'none' };
+        return { header: header?.text || '', headerBlocks: header?.blocks || null, footer: footer?.text || '', footerBlocks: footer?.blocks || null, pageNumber: numbered ? numbered.side : 'none' };
     };
     const differing = (page, others) => {
-        const entries = Object.entries(page).filter(([key, value]) => others.some(other => other[key] !== value));
-        return entries.length ? Object.fromEntries(entries) : null;
+        const entries = Object.entries(page).filter(([key, value]) => others.some(other => !sameFurniture(other[key], value)));
+        const found = Object.fromEntries(entries);
+        // 글과 모양은 함께 다닌다. 모양만 달라도 글을 함께 적는다.
+        for (const kind of ['header', 'footer']) {
+            if (found[`${kind}Blocks`] === undefined) { if (kind in found && page[`${kind}Blocks`]) found[`${kind}Blocks`] = page[`${kind}Blocks`]; continue; }
+            found[kind] = page[kind];
+            if (!found[`${kind}Blocks`]) delete found[`${kind}Blocks`];
+        }
+        return entries.length ? found : null;
     };
     const base = view(areas.default);
     const even = evenAndOdd ? view(areas.even) : base;

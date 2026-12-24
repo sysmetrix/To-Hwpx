@@ -375,13 +375,23 @@ const firstPageBox = drawText => FIRST_PAGE_BOXES[(childElements(drawText.parent
 
 /** 머리말·꼬리말 안의 글. 홀·짝이나 첫 쪽 전용이면 쪽 번호도 읽고, 번호와 장식(- 1 -)만 있는 문단은 글에서 뺀다. */
 function readArea(el, alignOf) {
-    if (el.getAttribute('applyPageType') === 'BOTH') return { text: readNoteText(el), number: 'none' };
+    const pageNumbers = p => descendants(p, 'autoNum').filter(num => num.getAttribute('numType') === 'PAGE');
+    // '- 1 -' 꼴로 적은 번호만 쪽 번호로 읽는다. 다른 꼴은 글을 그대로 둔다.
+    const decorated = p => /-\s*-/.test(childElements(p, 'run').flatMap(run => childElements(run, 't')).map(readTextNode).join(''));
+    if (el.getAttribute('applyPageType') === 'BOTH' && !descendants(el, 'p').some(p => pageNumbers(p).length && decorated(p))) return { text: readNoteText(el), number: 'none' };
     const lines = [];
     let number = 'none';
     for (const p of childElements(childElements(el, 'subList')[0], 'p')) {
-        const line = childElements(p, 'run').flatMap(run => childElements(run, 't')).map(readTextNode).join('');
-        const numbered = descendants(p, 'autoNum').some(num => num.getAttribute('numType') === 'PAGE');
-        if (numbered) number = alignOf(p) || 'left';
+        const [num] = pageNumbers(p);
+        const numbered = !!num;
+        let line = childElements(p, 'run').flatMap(run => childElements(run, 't')).map(readTextNode).join('');
+        if (numbered) {
+            // 탭으로 나눈 글이면 번호 앞의 탭 수가 자리다.
+            const before = childElements(p, 'run').slice(0, childElements(p, 'run').findIndex(run => descendants(run, 'autoNum').includes(num)) + 1);
+            const tabs = before.reduce((sum, run) => sum + descendants(run, 'tab').length, 0);
+            number = alignOf(p) || ['left', 'center', 'right'][Math.min(tabs, 2)];
+            line = line.replace(/ ?- {1,2}-/, '');
+        }
         if (!numbered || /[^\s\d/|·•\-–—]/.test(line)) lines.push(line);
     }
     return { text: lines.join('\n').trim(), number };

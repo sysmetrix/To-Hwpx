@@ -38,6 +38,8 @@ node scripts/tohwpx.mjs 문서.json --json-ir -o 문서.hwpx
 
 `firstPage`(구역의 첫 쪽)와 `evenPage`(짝수 쪽)는 `{header, footer, pageNumber}`이고 **다른 쪽과 다른 것만** 적는다. 빠진 키는 다른 쪽과 같다는 뜻이고, `""`와 `"none"`은 비운다는 뜻이다. 표지에 머리말과 쪽 번호를 빼려면 `"firstPage": {"header": "", "footer": "", "pageNumber": "none"}`. 첫 쪽에 글을 적으면 한글에서는 그 쪽의 글상자가 된다. `continuous` 구역의 `firstPage`는 쓰지 않는다.
 
+머리말·꼬리말을 가운데나 오른쪽에 맞추거나 로고를 넣으려면 `header`·`footer` 옆에 `headerBlocks`·`footerBlocks`를 함께 적는다. 최상위, `section`, `firstPage`, `evenPage`에 쓸 수 있고 원소는 두 가지다. `{type:"para", text, align}`와 `{type:"image", data, align, widthHwp, heightHwp}`. 그림에 `place: {xHwp, yHwp, behind}`를 적으면 종이 왼쪽 위에서 잰 자리에 띄운다. `header`에는 같은 글을 그대로 적어 둔다(되읽기와 미리보기가 쓴다). `firstPage`·`evenPage`에 글만 적으면 다른 쪽의 맞춤과 그림을 물려받지 않는다.
+
 HWP·HWPX 입력은 원본 모양을 옮기려고 다음 값을 더 쓴다. 직접 IR을 쓸 때는 필요 없다. `paraShape`(문단·제목·빈 줄·목록 항목의 `{align, leftHwp, rightHwp, intentHwp, prevHwp, nextHwp, spacingType, spacing, hang, tabs}`, `tabs`는 `{items:[{posHwp, type, leader}], autoRight}`)와 제목의 `keepRunFormat`은 `preserveSourceTypography`일 때, 칸의 `borders`(네 변의 `{type, width, color}`)는 표 스타일이 `standard`일 때 쓴다. 목록 항목의 `bullet`은 글머리표 글자다. run의 `typeface`는 문서의 `typefaces`(`{fonts, ratio, spacing, relSz, offset}`, 값은 한글·영문·한자·일본어·기타·기호·사용자 순서 7개) 번호이고 `preserveSourceFonts`일 때 쓴다. 왼쪽 정렬 표의 `offsetHwp`는 본문 왼쪽 끝에서 떨어진 거리다. 표의 `outMarginHwp`(`{top, bottom}`)는 원본 표의 위아래 바깥 여백이고, 없으면 아래 3mm를 쓴다.
 
 합친 칸에 가려지는 자리는 행에서 뺀다. 칸 안에 문단·목록·표를 넣으려면 `blocks`를 쓴다.

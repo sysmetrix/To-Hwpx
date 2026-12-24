@@ -33,12 +33,28 @@ export function checkIr(ir) {
             else if (run.script != null && !['super', 'sub'].includes(run.script)) fail(`${at}[${i}].script`, '"super"(위 첨자)이나 "sub"(아래 첨자)여야 합니다.');
         });
     };
+    const areas = (page, at) => {
+        for (const name of ['header', 'footer']) {
+            const key = `${name}Blocks`;
+            if (page[key] === undefined) continue;
+            if (!Array.isArray(page[key])) { fail(at + key, '배열이어야 합니다.'); continue; }
+            page[key].forEach((block, i) => {
+                const here = `${at}${key}[${i}]`;
+                if (!['para', 'image'].includes(block?.type)) return fail(here, 'para나 image 블록이어야 합니다.');
+                if (block.type === 'para' && typeof (block.text ?? '') !== 'string') fail(`${here}.text`, '글자여야 합니다.');
+                if (block.type === 'image' && !block.data) fail(`${here}.data`, '그림 데이터(base64)가 없습니다.');
+                if (block.place !== undefined && !(Number.isFinite(block.place?.xHwp) && Number.isFinite(block.place?.yHwp))) fail(`${here}.place`, '{xHwp, yHwp} 숫자여야 합니다.');
+            });
+        }
+    };
     const pages = (section, at) => {
+        areas(section, at);
         for (const key of ['firstPage', 'evenPage']) {
             const page = section[key];
             if (page === undefined) continue;
             if (!page || typeof page !== 'object' || Array.isArray(page)) { fail(at + key, '{header, footer, pageNumber} 객체여야 합니다.'); continue; }
             for (const name of ['header', 'footer']) if (typeof (page[name] ?? '') !== 'string') fail(`${at}${key}.${name}`, '글자여야 합니다.');
+            areas(page, `${at}${key}.`);
             if (!['none', 'left', 'center', 'right'].includes(page.pageNumber ?? 'none')) fail(`${at}${key}.pageNumber`, 'none·left·center·right 가운데 하나여야 합니다.');
         }
     };
@@ -113,6 +129,9 @@ function reviveImages(ir) {
         block.binName = name;
     });
     visit(ir.blocks, 'blocks');
+    [ir, ...ir.blocks.filter(block => block.type === 'section')].forEach(section => [section, section.firstPage, section.evenPage].forEach(page => {
+        if (page) for (const key of ['headerBlocks', 'footerBlocks']) visit(page[key], key);
+    }));
 }
 
 /** 문서 폴더 안의 그림만 읽는다. 링크로 폴더 밖을 가리키는 경우도 막는다. */
