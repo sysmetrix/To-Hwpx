@@ -37,6 +37,7 @@ const FIXTURES = [
     'qa/fixtures/docx_image_test.docx',
     'qa/fixtures/sample.pptx',
     'qa/fixtures/sample.ipynb',
+    'tests/fixtures/epub3.epub',
     'qa/fixtures/sample.pdf',
     // 그림이 있는 PDF. 브라우저는 ImageBitmap을, Node는 원시 픽셀을 준다 —
     // 서로 다른 경로로 같은 PNG가 나오는지 여기서 확인한다.

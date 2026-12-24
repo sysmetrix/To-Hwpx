@@ -256,6 +256,7 @@ v4.12.1 출시 승인 판정:
 | CSV/XLSX | `sample.csv`, 수동 XLSX 샘플 | 첫 행 머리글, 숫자 오른쪽 정렬, 복잡 서식 손실 안내 |
 | JSON | `qa/fixtures/sample.json` | 제목, 목록, 객체 표 또는 텍스트 단순화 |
 | IPYNB | `qa/fixtures/sample.ipynb`, `tests/fixtures/sample.ipynb` | 마크다운/코드/텍스트 출력 추출, 코드 셀 이미지 출력(PNG/JPEG)을 HWPX 그림으로 변환 |
+| EPUB | `tests/fixtures/epub2.epub`, `epub3.epub` | 장 순서와 새 쪽, 표지·그림, 표, 각주 3개(EPUB 3), 루비. 잠긴 책은 거절 |
 | HWP/HWPX | 앱 생성 HWPX, HWP5 샘플 | HWPX 텍스트 재추출, HWP5는 변환 안내 메시지 |
 | XLSX 자동 fixture | `tests/fixtures/sample.xlsx` | 보이는 시트 모두·빈 셀·수식 표시값·병합 칸 보존 |
 | TXT 인코딩 | `tests/fixtures/sample.txt`, `sample-euckr.txt` | UTF-8/EUC-KR 한글·문단·목록 보존 |
@@ -1307,3 +1308,10 @@ UX 결정:
 - `npm run test:hwp-input` — HWPX → HWP → HWPX로 돌아도 첨자가 남는지 본다. `test:input`은 미리보기의 `<sup>`·`<sub>`를 본다.
 - 한글 2024 PDF에서 모든 입력의 본문·제목·목록·표 칸·링크·인용·굵은 첨자·색 있는 첨자를 확인했다.
 - 사람이 볼 것: 단위와 화학식이 많은 실제 보고서에서 첨자가 원본과 같은지.
+
+## v4.23.8 전자책(EPUB) 입력
+
+- `npm run test:input`·`test:input-parity`·`test:golden` — 장 순서와 새 쪽, 표지, 각주, 루비, 잠긴 책 거절, 웹앱과 명령줄의 같은 결과를 본다.
+- 직접 만든 책 2권은 한글 2024 PDF로 모든 쪽을, 공개 책 5권은 몇 쪽씩 봤다. 공개 책 23권은 원문과 글자 수를 견주었다.
+- 492쪽 책은 명령줄에서 1.9초 걸렸다.
+- 사람이 볼 것: 잠기지 않은 실제 전자책의 장 구성과 각주.

@@ -53,7 +53,7 @@ function emptyIR(title = '제목 없음', docType = 'plain') {
  * 변환에서 빠지거나 바뀐 내용을 IR에 적는다. 결과 카드·CLI·MCP가 같은 목록을 보여 준다.
  * 조용히 버리지 않는 것이 규칙이다 — 옮기지 못하면 개수와 함께 남긴다.
  */
-function addNotice(ir, code, message, count = 1) {
+export function addNotice(ir, code, message, count = 1) {
     if (!(count > 0)) return;
     ir.notices = ir.notices || [];
     const same = ir.notices.find(notice => notice.code === code);
@@ -732,17 +732,21 @@ function collectCodeAudit(blocks) {
 //     방법: DOMParser API로 HTML DOM을 생성하고 요소 순회하며 IR 블록 추출
 //     보안: 파싱 결과를 textContent로만 읽어 XSS 실행 불가
 // ─────────────────────────────────────────────────────────────────────────
-export function parseHtml(htmlText, docType = 'plain', { promoteTitle = true } = {}) {
-    const parser = new DOMParser();
-    const doc = parser.parseFromString(htmlText, 'text/html');
+export function parseHtml(htmlText, docType = 'plain', options = {}) {
+    return htmlDocumentToIr(new DOMParser().parseFromString(htmlText, 'text/html'), docType, options);
+}
 
+/** 읽어 둔 HTML 문서 → IR. notes를 주면 href가 'tohwpx-note:번호'인 링크를 그 글의 각주로 바꾼다(전자책). */
+export function htmlDocumentToIr(doc, docType = 'plain', { promoteTitle = true, notes = [] } = {}) {
     // <title> 태그가 있으면 문서 제목으로 사용
     const titleEl = doc.querySelector('title');
     const explicitTitle = titleEl ? sanitize(titleEl.textContent.trim()) : '';
     const ir = emptyIR(explicitTitle || '제목 없음', docType);
 
     _htmlImages = { read: 0, linked: 0 };
+    _htmlNotes = notes;
     extractFromNode(doc.body || doc.documentElement, ir.blocks);
+    _htmlNotes = [];
 
     // <title> 없는 경우(Markdown→HTML 변환 등): 첫 번째 H1 블록을 문서 제목으로 승격
     // 승격된 H1은 본문 목록에서 제거 (buildSection이 ir.title을 별도로 출력)
@@ -802,6 +806,7 @@ function trimHtmlRuns(runs) {
     const out = [];
     let atStart = true;
     for (const run of runs) {
+        if (run.footnote) { out.push(run); atStart = false; continue; }
         const text = atStart ? run.text.replace(/^ +/, '') : run.text;
         if (!text) continue;
         out.push({ ...run, text });
@@ -809,18 +814,22 @@ function trimHtmlRuns(runs) {
     }
     while (out.length) {
         const last = out[out.length - 1];
+        if (last.footnote) break;
         last.text = last.text.replace(/[ \n]+$/, '');
         if (last.text) break;
         out.pop();
     }
-    while (out.length && !out[0].text.trim()) out.shift();
+    while (out.length && !out[0].footnote && !out[0].text.trim()) out.shift();
     return out;
 }
 
+const isFormattedRun = run => run.bold || run.italic || run.code || run.underline || run.strike || run.script || run.color || run.href || run.footnote;
 const runsPlainText = runs => runs.map(run => run.text).join('');
 
 /** 이번 HTML에서 읽은 그림 수(read)와 링크가 걸려 있던 그림 수(linked). */
 let _htmlImages = { read: 0, linked: 0 };
+/** 이번 HTML의 각주 글. 전자책만 쓴다. */
+let _htmlNotes = [];
 
 /** srcset에서 문서에 쓸 주소 하나를 고른다. 너비(w)로 적었으면 가장 큰 것, 배율(x)이면 가장 작은 것. */
 function pickSrcset(value) {
@@ -904,23 +913,34 @@ function extractInlineParts(el) {
 /** 다듬기 전의 run 목록. 그림이 있던 자리에는 { image: <img> }가 들어간다. */
 function collectInlineRuns(el) {
     const runs = [];
+    const pushText = (text, st) => {
+        if (text) runs.push({ text, bold: st.bold, italic: st.italic, code: st.code,
+            underline: st.underline, strike: st.strike, color: st.color || null,
+            href: st.href || undefined, title: st.title || undefined, ...(st.script ? { script: st.script } : {}) });
+    };
     function walk(node, st) {
         if (node.nodeType === 3) {
             // 소스의 줄바꿈·들여쓰기는 화면에서 공백 하나로 보인다. 실제 줄바꿈은 <br>뿐이다.
-            const text = sanitize(node.textContent || '').replace(/[ \t\r\n\f]+/g, ' ');
-            if (text) runs.push({ text, bold: st.bold, italic: st.italic, code: st.code,
-                underline: st.underline, strike: st.strike, color: st.color || null,
-                href: st.href || undefined, title: st.title || undefined, ...(st.script ? { script: st.script } : {}) });
+            pushText(sanitize(node.textContent || '').replace(/[ \t\r\n\f]+/g, ' '), st);
         } else if (node.nodeType === 1) {
             const t = (node.tagName || '').toLowerCase();
             if (HTML_SKIP_TAGS.has(t)) return;
             if (t === 'br') { runs.push({ text: '\n' }); return; }
             if (t === 'img') { runs.push({ image: node }); return; }
+            // 루비(글자 위에 작게 적는 읽는 소리)는 본문과 섞이지 않게 글(읽기)로 적는다.
+            if (t === 'rp') return;
+            if (t === 'rt') {
+                const reading = sanitize(node.textContent).replace(/\s+/g, ' ').trim();
+                pushText(reading && `(${reading})`, st);
+                return;
+            }
             // <a href>는 Markdown link 토큰과 같은 공통 run 계약(href/title)으로 보존한다.
             // IR 레벨에서 위험 스킴을 차단한다(defense-in-depth) — hwpx.js와 preview도 각자 검증.
             let href = st.href, title = st.title;
             if (t === 'a') {
                 const rawHref = sanitize(node.getAttribute('href') || '');
+                const footnote = _htmlNotes[/^tohwpx-note:(\d+)$/.exec(rawHref)?.[1]];
+                if (footnote) { runs.push({ text: '', footnote }); return; }
                 href = /^(https?:|mailto:|#)/i.test(rawHref) ? rawHref : st.href;
                 title = sanitize(node.getAttribute('title') || '') || st.title;
             }
@@ -943,7 +963,7 @@ function collectInlineRuns(el) {
 
 /** 서식이 없으면 { text }만, 있으면 { runs }로 담은 문단 블록. */
 function htmlPara(runs) {
-    const formatted = runs.some(run => run.bold || run.italic || run.code || run.underline || run.strike || run.script || run.color || run.href);
+    const formatted = runs.some(isFormattedRun);
     return formatted ? { type: 'para', runs } : { type: 'para', text: runsPlainText(runs) };
 }
 
@@ -972,7 +992,7 @@ function extractFromNode(node, blocks) {
             const parts = extractInlineParts(child);
             const textAt = parts.findIndex(part => part.runs);
             blocks.push(...parts.slice(0, Math.max(0, textAt)).map(part => part.image));
-            if (text) blocks.push({ type: 'heading', level: parseInt(tag[1], 10), text, ...headingScript(headingRuns) });
+            if (text) blocks.push({ type: 'heading', level: parseInt(tag[1], 10), text, ...(headingRuns.some(run => run.footnote) ? { runs: headingRuns } : headingScript(headingRuns)) });
             blocks.push(...parts.slice(Math.max(0, textAt)).map(part => part.image).filter(Boolean));
 
         } else if (isCaption) {
@@ -1058,8 +1078,9 @@ function extractHtmlList(listEl, level = 0, out = []) {
                 out.push({ text: runsPlainText(runs), level, ordered, marker: ordered ? start + index : null, runs });
             }
         }
-        Array.from(li.children || [])
-            .filter(el => ['ul', 'ol'].includes((el.tagName || '').toLowerCase()))
+        // <li><div><ul>처럼 한 겹 싸인 목록도 이 항목의 아래 목록이다.
+        Array.from(li.querySelectorAll('ul, ol'))
+            .filter(el => el.parentNode.closest('li, ul, ol') === li)
             .forEach(nested => extractHtmlList(nested, level + 1, out));
     });
     return out;
@@ -1082,7 +1103,7 @@ function extractHtmlTable(tableEl) {
                 const blocks = [];
                 extractFromNode(td, blocks);
                 const text = blocks.map(docxBlockText).filter(Boolean).join('\n');
-                return blocks.every(block => block.type === 'para' && !block.runs?.some(run => run.script)) ? { text, ...span } : { text, blocks, ...span };
+                return blocks.every(block => block.type === 'para' && !block.runs?.some(run => run.footnote || run.script)) ? { text, ...span } : { text, blocks, ...span };
             }
             const parts = extractInlineParts(td);
             if (parts.some(part => part.image)) {
@@ -1090,7 +1111,7 @@ function extractHtmlTable(tableEl) {
                 return { text: blocks.map(docxBlockText).filter(Boolean).join('\n'), blocks, ...span };
             }
             const runs = parts[0]?.runs || [];
-            const formatted = runs.some(run => run.bold || run.italic || run.code || run.underline || run.strike || run.script || run.color || run.href);
+            const formatted = runs.some(isFormattedRun);
             return { text: runsPlainText(runs), ...(formatted ? { runs } : {}), ...span };
         })
     );
@@ -4278,14 +4299,18 @@ export async function resolveMarkdownAssets(ir, sourceFormat = 'md', { allowRemo
         }
     };
     collectTasks(ir.blocks || []);
+    /** 전자책 안에서 이미 꺼낸 그림 */
+    const inBook = block => block.data instanceof Uint8Array;
     const externalFetchCount = tasks.filter(block => /^https?:/i.test(normalizeMarkdownImageSource(block.src))).length;
 
     const loadOne = async (block) => {
         try {
             const src = normalizeMarkdownImageSource(block.src);
             let loaded;
+            if (block.missing) throw new Error(block.missing);
             if (!src && block.sourceFormat === 'html') throw new Error('그림 주소가 없습니다.');
-            if (/^data:/i.test(src)) loaded = decodeDataImageUrl(src);
+            if (inBook(block)) loaded = { bytes: block.data, mimeType: '' };
+            else if (/^data:/i.test(src)) loaded = decodeDataImageUrl(src);
             else if (/^https?:/i.test(src)) {
                 if (!allowRemote) throw new Error('인터넷 그림은 내려받지 않습니다. 파일로 저장해 문서 옆에 두세요.');
                 loaded = await fetchMarkdownImage(src);
@@ -4323,6 +4348,8 @@ export async function resolveMarkdownAssets(ir, sourceFormat = 'md', { allowRemo
     await Promise.all(Array.from({ length: Math.min(4, tasks.length) }, worker));
 
     const replacements = new Map();
+    const keepBreak = block => (block.breakBefore ? { breakBefore: block.breakBefore } : {});
+    const placed = new Map();   // 전자책에서 여러 번 나오는 그림은 한 벌만 담는다
     tasks.forEach((block, index) => {
         const result = loaded[index];
         // 웹 문서의 1x1 그림은 방문 추적이나 간격 맞추기용이다.
@@ -4331,23 +4358,25 @@ export async function resolveMarkdownAssets(ir, sourceFormat = 'md', { allowRemo
             return;
         }
         let reason = result?.error?.message || '';
-        if (!reason && totalBytes + result.imageBytes.byteLength > MARKDOWN_IMAGE_TOTAL_MAX_BYTES) {
+        const same = !reason && inBook(block) ? placed.get(block.data) : null;
+        if (!reason && !same && totalBytes + result.imageBytes.byteLength > MARKDOWN_IMAGE_TOTAL_MAX_BYTES) {
             reason = '문서 이미지 총용량이 20MB를 초과합니다.';
         }
         if (reason) {
             warnings.push({ assetType: 'image', source: block.src || '', reason });
-            replacements.set(block, markdownImageFallback(block, reason));
+            replacements.set(block, { ...markdownImageFallback(block, reason), ...keepBreak(block) });
             return;
         }
-        totalBytes += result.imageBytes.byteLength;
+        const image = same || { binName: `image${imageCounter++}.${result.imageMeta.ext}`, mimeType: result.imageMeta.mimeType, data: result.imageBytes };
+        if (!same) totalBytes += result.imageBytes.byteLength;
+        if (inBook(block)) placed.set(block.data, image);
         replacements.set(block, {
             type: 'image',
-            binName: `image${imageCounter++}.${result.imageMeta.ext}`,
-            mimeType: result.imageMeta.mimeType,
-            data: result.imageBytes,
+            ...image,
             ...imageSizeHwp(displayImageSize(block, result.imageMeta)),
             alt: block.alt || '',
             title: block.title || '',
+            ...keepBreak(block),
             sourceFormat: block.sourceFormat === 'html' ? 'html' : sourceFormat,
         });
     });
@@ -4370,7 +4399,7 @@ export async function resolveMarkdownAssets(ir, sourceFormat = 'md', { allowRemo
 }
 
 /** 텍스트 입력 디코딩: BOM 우선, 유효 UTF-8, 마지막으로 EUC-KR(CP949) */
-function decodeTextBuffer(arrayBuffer) {
+export function decodeTextBuffer(arrayBuffer) {
     const bytes = new Uint8Array(arrayBuffer);
     let text;
     if (bytes.length >= 2 && bytes[0] === 0xFF && bytes[1] === 0xFE) {
@@ -4421,10 +4450,17 @@ const PARSERS = {
     'pptx':     { fn: parsePptx,  async: true,  label: 'PPTX',     accept: 'buffer' },
     'hwp':      { fn: parseHwp,   async: true,  label: 'HWP',      accept: 'buffer' },
     'hwpx':     { fn: parseHwp,   async: true,  label: 'HWPX',     accept: 'buffer' },
+    'epub':     { fn: parseEpubLazy, async: true, label: 'EPUB',   accept: 'buffer' },
     // PDF는 레이아웃 형식이라 구조를 좌표에서 추론한다. 엔진(pdf.js)이 크므로
     // PDF 입력이 실제로 들어왔을 때만 동적 import한다.
     'pdf':      { fn: parsePdfLazy, async: true, label: 'PDF',     accept: 'buffer', maxMb: 50 },
 };
+
+/** 전자책 파서 지연 로드 */
+async function parseEpubLazy(buffer, docType = 'plain') {
+    const { parseEpub } = await import('./epub.js');
+    return await parseEpub(buffer, docType);
+}
 
 /** PDF 파서 지연 로드 — 초기 로딩에 pdf.js를 얹지 않는다. */
 async function parsePdfLazy(buffer, docType = 'plain', options = {}) {
@@ -4461,7 +4497,7 @@ export async function fileToIR(file, docType = 'plain', options = {}) {
     }
 
     const ir = await parseBytes(ext, await file.arrayBuffer(), docType, options);
-    const assetFormat = { md: 'md', markdown: 'md', ipynb: 'ipynb', html: 'html', htm: 'html' }[ext];
+    const assetFormat = { md: 'md', markdown: 'md', ipynb: 'ipynb', html: 'html', htm: 'html', epub: 'epub' }[ext];
     return assetFormat ? await resolveMarkdownAssets(ir, assetFormat) : ir;
 }
 

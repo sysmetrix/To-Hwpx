@@ -8,9 +8,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { withConverter, ROOT } = require('./lib/browser-convert.js');
 const { makeEmf, makeWmf, makePictureDocx } = require('../tests/metafile-samples.js');
+const epub = require('../tests/make-epub-fixtures.js');
 
 const DIRS = ['qa/fixtures', 'tests/fixtures', 'tests/fixtures/fidelity', 'samples'];
-const EXT = /\.(md|html|docx|pptx|xlsx|ipynb|csv|txt|json)$/;
+const EXT = /\.(md|html|docx|pptx|xlsx|ipynb|csv|txt|json|epub)$/;
 
 /** 브라우저의 HTML 오류 복구 규칙까지 같은지 보는 입력. */
 const TRICKY = {
@@ -22,6 +23,7 @@ const TRICKY = {
     'html 깨진 문서': ['html', '</p><td>칸<frameset><p><<>&amp&;<!-- 주석 <p> --><![CDATA[x]]><div><p></div>'],
     'html 빈 문서': ['html', ''],
     'html 그림': ['html', '<h1><img src=a.png>제목</h1><p>가<img src="b.png" width=10 style="height: 5px">나<ol><li>둘<img src=c.png>셋<ul><li>넷</ul></ol><figure><picture><source srcset="d.png 1x, e.png 2x"><img alt="마"></picture><figcaption>설명</figure><table><tr><td><a href="https://e.com"><img src=//f.com/f.png></a><td><img width=1 height=1 src=g.png>글</table><svg><text>벡터</text></svg><noscript><img src=h.png></noscript><pre><img src=i.png>코드</pre>'],
+    'html 루비와 싸인 목록': ['html', '<p><ruby>漢<rp>(</rp><rt> 한 </rt></ruby></p><ul><li>가<div><ol><li>나</ol></div></ul>'],
     'md 안의 HTML': ['md', '# 가\n\n<table><tr><td>1<td>2</table>\n\n<div>둘<br><b>셋</b></div>\n\n<p align="center">넷</p>\n'],
 };
 
@@ -35,6 +37,12 @@ const bytesToText = (_, value) => (value instanceof Uint8Array ? { u8: Buffer.fr
     const gzip = require('node:zlib').gzipSync;
     inputs.push(['docx EMF·WMF·압축본·개체 그림', 'docx', await makePictureDocx([{ name: 'a.emf', data: makeEmf() }, { name: 'b.wmf', data: makeWmf(false) }, { name: 'c.emz', data: gzip(makeEmf()) },
         { name: 'd.wmz', data: gzip(makeWmf()) }, { name: 'e.emz', data: gzip(Buffer.alloc(17 * 1024 * 1024)) }, { name: 'f.wmf', data: makeWmf(), vml: 'width:2cm;height:10mm', alt: '개체' }])]);
+    inputs.push(['epub 짝이 어긋난 장과 잘못된 주소', 'epub', await epub.zipEpub({
+        'OEBPS/content.opf': `<!DOCTYPE package>${epub.opf({ items: [['a', 'a.xhtml'], ['b', 'b.xhtml'], ['c', '../../c.xhtml'], ['d', 'd.svg', 'image/svg+xml']], spine: ['a', 'b', 'c', 'd', 'none'] }).replace(/^<\?xml[^>]*>/, '')}`,
+        'OEBPS/a.xhtml': '<!DOCTYPE html [<!ENTITY x "y">]><html xmlns="http://www.w3.org/1999/xhtml"><head><title/></head><body><p>가<b>나</p><!-- 닫지 않은 주석 <p>다 < 라 & 마 &hellip; <math><mi>x</mi><mo/></math><table><caption>제목</caption><tr><td/><td>칸</td></tr></table><p a="닫지 않은 따옴표>바</p>',
+        'OEBPS/b.xhtml': epub.page('', '<svg:svg xmlns:svg="http://www.w3.org/2000/svg"><svg:image href="%zz.png"/><svg:text>글자</svg:text></svg:svg><p><a href="a.xhtml#%zz">링크</a><img src="//e.com/a.png"/><img src="data:image/png;base64,AAAA"/></p>'),
+        'OEBPS/d.svg': '<svg xmlns="http://www.w3.org/2000/svg"><title>쪽</title><image href="none.png"/></svg>',
+    })]);
 
     let failed = 0;
     const seen = {};
@@ -59,7 +67,7 @@ const bytesToText = (_, value) => (value instanceof Uint8Array ? { u8: Buffer.fr
             console.error(`FAIL  ${label}\n      웹  : …${web.slice(Math.max(0, at - 60), at + 120)}\n      Node: …${node.slice(Math.max(0, at - 60), at + 120)}`);
         }
     });
-    for (const ext of ['html', 'docx', 'pptx', 'xlsx', 'ipynb']) if (!seen[ext]) { failed++; console.error(`FAIL  ${ext} 표본이 없음`); }
+    for (const ext of ['html', 'docx', 'pptx', 'xlsx', 'ipynb', 'epub']) if (!seen[ext]) { failed++; console.error(`FAIL  ${ext} 표본이 없음`); }
     console.log(`${inputs.length - failed}/${inputs.length} 같음 (${Object.entries(seen).map(([ext, n]) => `${ext} ${n}`).join(' · ')})`);
     if (failed) { console.error('입력 동등성 실패 — 웹앱과 명령줄이 같은 파일을 다르게 읽는다.'); process.exit(1); }
     console.log('INPUT PARITY: PASS');

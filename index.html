@@ -188,7 +188,7 @@
                     </li>
                     <li>
                         <!-- [주의] id="open-changelog"는 app.js에서 관리자 모드일 때 업데이트 내역 모달을 여는 연결값 -->
-                        <button class="util-changelog-btn" id="open-changelog" aria-label="버전 정보">📋 v4.23.7</button>
+                        <button class="util-changelog-btn" id="open-changelog" aria-label="버전 정보">📋 v4.23.8</button>
                     </li>
                 </ul>
             </nav>
@@ -256,7 +256,7 @@
                     </div>
                     <!-- [AGENTS.md UI 불변식] 입력과 출력을 분리해 적는다. HWPX를 입력 포맷처럼 쓰지 않는다. -->
                     <div class="drop-sub">
-                        <span class="drop-io"><b>입력</b> MD · PDF · DOCX · PPTX · XLSX · CSV · JSON · IPYNB</span>
+                        <span class="drop-io"><b>입력</b> MD · PDF · DOCX · PPTX · XLSX · CSV · JSON · IPYNB · EPUB</span>
                         <span class="drop-io"><b>출력</b> HWPX <span class="drop-io-aux">(HWP · PDF로도 저장 가능)</span></span>
                     </div>
                 </div>
@@ -299,7 +299,7 @@
         <!-- [포맷 추가 시] accept에 새 확장자를 추가해야 파일 선택창에서 보입니다. -->
         <!-- multiple: 여러 파일을 한 번에 선택해 배치 변환 -->
         <input type="file" id="file-input" hidden multiple
-               accept=".md,.markdown,.pdf,.docx,.pptx,.xlsx,.xls,.csv,.json,.ipynb,.html,.htm,.txt,.hwp,.hwpx">
+               accept=".md,.markdown,.pdf,.docx,.pptx,.xlsx,.xls,.csv,.json,.ipynb,.epub,.html,.htm,.txt,.hwp,.hwpx">
     </div>
 </section>
 
@@ -1192,6 +1192,15 @@
                     <span class="card-badge badge-beta">베타</span>
                 </div>
 
+                <!-- EPUB (Beta) -->
+                <div class="format-card" data-ext="epub" role="button" tabindex="0">
+                    <div class="card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg></div>
+                    <div class="card-ext">EPUB</div>
+                    <div class="card-name">전자책</div>
+                    <div class="card-quality">★★☆</div>
+                    <span class="card-badge badge-beta">베타</span>
+                </div>
+
             </div><!-- /.format-grid -->
         </div><!-- /#panel-basic -->
 
@@ -1207,15 +1216,6 @@
                         <div class="card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></div>
                         <div class="card-ext">ODT / RTF</div>
                         <div class="card-name">오픈 문서</div>
-                        <div class="card-quality">★★☆</div>
-                        <span class="card-badge badge-soon">예정</span>
-                    </div>
-
-                    <!-- EPUB (Coming Soon) -->
-                    <div class="format-card coming-soon" data-ext="epub" aria-disabled="true">
-                        <div class="card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg></div>
-                        <div class="card-ext">EPUB</div>
-                        <div class="card-name">전자책</div>
                         <div class="card-quality">★★☆</div>
                         <span class="card-badge badge-soon">예정</span>
                     </div>
@@ -1356,18 +1356,18 @@
                             <td>페이지 배치·글꼴 이름·표 밖 벡터 장식 제외, 스캔 PDF는 선택하면 글자 인식(틀릴 수 있음)</td>
                         </tr>
                         <tr>
+                            <td><strong>EPUB</strong></td>
+                            <td>★★☆</td>
+                            <td><span class="card-badge badge-beta">베타</span></td>
+                            <td>JSZip → 책 정보(OPF)의 차례대로 XHTML → HTML 해석기 → IR</td>
+                            <td>글·표·그림·각주 유지, 책의 글꼴과 배치(CSS)·SVG·수식 모양 손실, 잠긴 책(DRM) 변환 불가</td>
+                        </tr>
+                        <tr>
                             <td><strong>ODT / RTF</strong></td>
                             <td>★★☆</td>
                             <td><span class="card-badge badge-soon">예정</span></td>
                             <td>—</td>
                             <td>복잡한 바이너리/XML 파싱</td>
-                        </tr>
-                        <tr>
-                            <td><strong>EPUB</strong></td>
-                            <td>★★☆</td>
-                            <td><span class="card-badge badge-soon">예정</span></td>
-                            <td>—</td>
-                            <td>EPUB3 구조 파싱 복잡도</td>
                         </tr>
                     </tbody>
                 </table>
@@ -1399,7 +1399,7 @@
                 <p>여러 문서를 브라우저 안에서 한글(HWPX)로 변환합니다.</p>
             </div>
             <nav class="footer-nav" aria-label="하단 메뉴">
-                <a href="https://sysmetrix.github.io/To-Hwpx/legacy/v4.23.6/" target="_blank" rel="noopener">이전 버전 v4.23.6</a>
+                <a href="https://sysmetrix.github.io/To-Hwpx/legacy/v4.23.7/" target="_blank" rel="noopener">이전 버전 v4.23.7</a>
                 <!-- 헤더를 단순화하고 필요 시 찾는 지원·설치 정보는 하단에서 제공한다. -->
                 <button type="button" id="open-env-guide">지원 환경·설치</button>
                 <a href="https://md-to-hwpx.vercel.app/" target="_blank" rel="noopener">MD→HWPX</a>

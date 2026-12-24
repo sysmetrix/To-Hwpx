@@ -169,6 +169,21 @@ const CASES = [
     ],
   },
   {
+    name: 'epub3',
+    file: 'epub3.epub',
+    format: 'EPUB',
+    minTables: 1,
+    mustContain: ['바닷가 마을 이야기', '첫째 장. 등대', '(등대)', '곁글: 등대는', '1920년대에 세운', '끝자리가 3일과', '합계 3,550명', '그림 1. 마을 지도', '차례 밖에 둔 글'],
+  },
+  {
+    name: 'epub2',
+    file: 'epub2.epub',
+    format: 'EPUB',
+    minTables: 1,
+    mustContain: ['산골 학교 & 아이들', '1장 개학', '12월 첫째 월요일', '표 1. 계절별 방문객', '3장 방학'],
+    rawMustNotContain: ['목차에만 있는 글'],
+  },
+  {
     name: 'docx',
     file: 'sample.docx',
     format: 'DOCX',
@@ -276,6 +291,7 @@ const TYPES = {
   '.md': 'text/markdown; charset=utf-8',
   '.csv': 'text/csv; charset=utf-8',
   '.ipynb': 'application/x-ipynb+json; charset=utf-8',
+  '.epub': 'application/epub+zip',
   '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   '.ttf': 'font/ttf',
   '.woff2': 'font/woff2',
@@ -475,6 +491,13 @@ async function validateHwpxPackage(page, zip, testCase) {
       : '';
     assert(highlightChar.includes('shadeColor="#FFFF00"'),
       `${testCase.name}: Word highlight가 HWPX 글자 음영으로 보존되지 않음`);
+  }
+  if (testCase.name === 'epub3') {
+    assert((sectionXml.match(/<hp:footNote\b/g) || []).length === 3, `${testCase.name}: 각주 3개가 한글 각주가 되지 않음`);
+    assert((sectionXml.match(/pageBreak="1"/g) || []).length === 4, `${testCase.name}: 장마다 새 쪽에서 시작하지 않음`);
+    // 장식 그림은 두 번 쓰이지만 파일은 하나다.
+    assert((sectionXml.match(/<hc:img\b/g) || []).length === 4 && (contentHpf.match(/href="BinData\//g) || []).length === 3,
+      `${testCase.name}: 표지·지도·장식 그림이 맞게 들어가지 않음`);
   }
   if (testCase.name === 'ipynb') {
     assert((sectionXml.match(/type="HYPERLINK"/g) || []).length === 1,
@@ -1195,7 +1218,7 @@ async function validateCommercialUx(page) {
     'privacy: 분석 거부/철회 상태가 저장·반영되지 않음');
 
   const heroDropText = await page.locator('#drop-zone .drop-sub').textContent();
-  assert(heroDropText.includes('MD · PDF · DOCX · PPTX · XLSX · CSV · JSON · IPYNB'),
+  assert(heroDropText.includes('MD · PDF · DOCX · PPTX · XLSX · CSV · JSON · IPYNB · EPUB'),
     'ux: 첫 화면 드롭존 입력 포맷 순서가 안내 기준과 다름');
   const expectedDropFormats = ['MD', 'PDF', 'DOCX', 'PPTX', 'XLSX', 'CSV', 'JSON', 'IPYNB'];
   const heroDropFormats = await page.locator('#drop-zone .drop-fmt-icons img').evaluateAll(
@@ -1231,7 +1254,7 @@ async function validateCommercialUx(page) {
     'ux: 관리자 모드에서 베타 배지가 표시되지 않음');
   await page.goto(`${baseUrl}?admin=0`, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => window.JSZip && window.marked && window.__appReady, null, { timeout: 30000 });
-  assert((await page.locator('#file-input').getAttribute('accept')).startsWith('.md,.markdown,.pdf,.docx,.pptx,.xlsx,.xls,.csv,.json,.ipynb'),
+  assert((await page.locator('#file-input').getAttribute('accept')).startsWith('.md,.markdown,.pdf,.docx,.pptx,.xlsx,.xls,.csv,.json,.ipynb,.epub'),
     'ux: 파일 선택 accept 순서가 드롭존 입력 포맷 순서와 다름');
   const versionButtonText = (await page.locator('#open-changelog').textContent()).trim();
   assert(/^📋 v\d+\.\d+\.\d+$/.test(versionButtonText) && !versionButtonText.includes('업데이트 내역'),
@@ -1470,8 +1493,8 @@ async function validateCommercialUx(page) {
     'ux: 입력 포맷 패널 리드문에 카드 선택 안내 문구가 없음');
   const basicCardOrder = await page.locator('#panel-basic .format-card').evaluateAll(cards =>
     cards.map(card => card.getAttribute('data-ext')));
-  assert(JSON.stringify(basicCardOrder) === JSON.stringify(['md', 'docx', 'pptx', 'html', 'csv', 'json', 'txt', 'hwp', 'ipynb', 'pdf']),
-    'ux: 입력 포맷 카드 순서가 MD/DOCX/PPTX/HTML/CSV/XLSX/JSON/TXT/HWP/IPYNB/PDF 기준과 다름');
+  assert(JSON.stringify(basicCardOrder) === JSON.stringify(['md', 'docx', 'pptx', 'html', 'csv', 'json', 'txt', 'hwp', 'ipynb', 'pdf', 'epub']),
+    'ux: 입력 포맷 카드 순서가 MD/DOCX/PPTX/HTML/CSV/XLSX/JSON/TXT/HWP/IPYNB/PDF/EPUB 기준과 다름');
   await tabs.nth(1).click();
   // HWP는 표·그림·글꼴을 옮기지만 글상자는 그대로가 아니다. 카드가 둘 다 말해야 한다.
   const hwpCard = page.locator('#panel-basic .format-card[data-ext="hwp"]');
@@ -1502,6 +1525,11 @@ async function validateCommercialUx(page) {
   assert(pdfModalText.includes('본문 그림') && pdfModalText.includes('글자 인식을 직접 고를 때만'),
     'ux: PDF 상세 안내가 실제 파서의 그림 보존/OCR 제한 계약과 다름');
   await page.keyboard.press('Escape');
+  await page.locator('#panel-basic .format-card[data-ext="epub"]').click();
+  const epubInfo = await page.locator('#format-modal').textContent();
+  assert(/장\(파일\)마다 새 쪽/.test(epubInfo) && /각주로/.test(epubInfo) && /잠긴 책\(DRM\)은 변환할 수 없음/.test(epubInfo) && !/예정/.test(epubInfo),
+    'ux: EPUB 카드가 옮기는 것과 잠긴 책 제한을 함께 알리지 않음');
+  await page.keyboard.press('Escape');
   await tabs.nth(2).click();
   assert((await page.locator('#panel-ext > .section-sub').textContent()).includes('변환 품질 검증'),
     'ux: 예정 포맷 패널 리드문 누락');
@@ -1511,9 +1539,9 @@ async function validateCommercialUx(page) {
   assert(!(await page.locator('#panel-support').textContent()).includes('PC / 모바일 브라우저'),
     'ux: 지원 현황에 포맷이 아닌 PC / 모바일 브라우저 행이 남아 있음');
   const supportOrder = await page.locator('#panel-support tbody tr').evaluateAll(rows =>
-    rows.slice(0, 11).map(row => row.cells[0].textContent.trim()));
+    rows.slice(0, 12).map(row => row.cells[0].textContent.trim()));
   assert(JSON.stringify(supportOrder) === JSON.stringify([
-    'MD (Markdown)', 'DOCX', 'PPTX', 'HTML', 'CSV', 'XLSX', 'JSON', 'TXT', 'HWP', 'IPYNB', 'PDF',
+    'MD (Markdown)', 'DOCX', 'PPTX', 'HTML', 'CSV', 'XLSX', 'JSON', 'TXT', 'HWP', 'IPYNB', 'PDF', 'EPUB',
   ]), 'ux: 지원 현황 표 순서가 포맷 카드/안내 순서와 다름');
   assert((await page.locator('#panel-support tbody tr').nth(10).textContent()).includes('베타'),
     'ux: 지원 현황에서 PDF가 베타 입력으로 표시되지 않음');
@@ -1688,6 +1716,7 @@ async function validateRejectedInputs(page) {
     { name: 'malformed IPYNB', file: { name: 'broken.ipynb', mimeType: 'application/json', buffer: Buffer.from('{not notebook') }, expect: 'IPYNB 파싱 오류' },
     { name: 'unclosed CSV quote', file: { name: 'broken.csv', mimeType: 'text/csv', buffer: Buffer.from('a,b\n"open,cell') }, expect: '닫히지 않은 따옴표' },
     { name: 'broken DOCX', file: { name: 'broken.docx', mimeType: 'application/octet-stream', buffer: Buffer.from('not a zip') }, expect: 'DOCX ZIP 열기 실패' },
+    { name: 'broken EPUB', file: { name: 'broken.epub', mimeType: 'application/epub+zip', buffer: Buffer.from('not a zip') }, expect: 'EPUB ZIP 열기 실패' },
     { name: 'broken XLSX worker input', file: { name: 'broken.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from([0x50, 0x4b, 0x03, 0x04, 0, 0, 0, 0]) }, expect: 'XLSX' },
     { name: 'HWP5 binary (too small)', file: { name: 'legacy.hwp', mimeType: 'application/octet-stream', buffer: Buffer.from([0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]) }, expect: 'HWP5 바이너리' },
     // 512바이트(CFBF 헤더 섹터 최소 크기) 이상이라 @rhwp/core(WASM) 로딩까지 실제로 진행되지만,

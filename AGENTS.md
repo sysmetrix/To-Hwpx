@@ -5,7 +5,7 @@
 
 ## 이 프로젝트가 뭔가
 
-빌드 과정 없는 **정적 브라우저 앱**. 사용자가 올린 파일(MD/DOCX/HTML/TXT/CSV/XLSX/JSON/IPYNB/HWP)을 **IR**로 정규화 → **HWPX(한컴 OWPML)** 로 생성·검증·다운로드. 원본 파일/HWPX의 서버 업로드는 없다. 단, Markdown·HTML의 원격 이미지는 브라우저가 이미지 원본 서버에 직접 요청할 수 있다. `.hwpx` 업로드 처리는 예외/복구용으로 남겨 두되, 기본 입력 포맷 안내에는 넣지 않는다. **HWPX는 출력 형식**이다.
+빌드 과정 없는 **정적 브라우저 앱**. 사용자가 올린 파일(MD/DOCX/HTML/TXT/CSV/XLSX/JSON/IPYNB/HWP/EPUB)을 **IR**로 정규화 → **HWPX(한컴 OWPML)** 로 생성·검증·다운로드. 원본 파일/HWPX의 서버 업로드는 없다. 단, Markdown·HTML의 원격 이미지는 브라우저가 이미지 원본 서버에 직접 요청할 수 있다. `.hwpx` 업로드 처리는 예외/복구용으로 남겨 두되, 기본 입력 포맷 안내에는 넣지 않는다. **HWPX는 출력 형식**이다.
 
 핵심 파일:
 
@@ -66,7 +66,7 @@
 변환 품질만큼 중요한 것은 사용자가 **무엇이 보존되고 무엇이 빠지는지** 미리 알게 하는 것이다. 최근 UX 기준은 아래를 유지한다.
 
 - 첫 화면의 주 행동은 **파일 선택/드롭존**이다. PC/모바일/설치/개인정보 같은 보조 안내 버튼은 드롭존보다 먼저 시선을 빼앗지 않게 둔다.
-- 드롭존 문구는 `입력: MD · HTML · TXT · CSV · XLSX · JSON · IPYNB · DOCX · HWP` / `출력: HWPX`처럼 입력과 출력을 분리한다. HWPX를 입력 포맷처럼 쓰지 않는다.
+- 드롭존 문구는 `입력: MD · HTML · TXT · CSV · XLSX · JSON · IPYNB · DOCX · HWP · EPUB` / `출력: HWPX`처럼 입력과 출력을 분리한다. HWPX를 입력 포맷처럼 쓰지 않는다.
 - 지원하지 않는 파일을 넣었을 때는 흐름을 막는 alert보다 **토스트 안내**를 우선한다. 변환 도중 실패는 결과 카드/실패 카드로 다음 행동을 제시한다.
 - `문서 제목`은 선택 사항이다. 비워두면 기본값 `heading`(문서 첫 문장/제목)을 쓰고, 사용자가 원하면 `filename`(파일 이름 사용)을 고른다. 초기화 후에도 `heading`을 기본값으로 되돌린다.
 - `문서 세부 설정`은 UI 라벨만 바꿔도 변환 기대치가 바뀐다. 문단 간격, 제목 스타일, 표 스타일, 링크 표시, 이미지 폭/정렬, 첫 제목 본문 처리, 가로 구분선, 페이지 여백을 수정할 때는 [format_conversion_playbook.md](hwpx-public-doc/references/format_conversion_playbook.md)의 `문서 세부 설정 옵션 매핑` 표와 `tests/golden.js`의 `validateDetailSettingsUx()`를 함께 갱신한다. 옵션 `value`는 localStorage/HWPX 생성 계약이므로 라벨 변경과 값 변경을 구분한다.

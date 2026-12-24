@@ -26,5 +26,5 @@ DOCX/XLSX/HWPX는 실제 오피스 문서 구조가 필요하므로 아래 수�
 - HWP: HWP5 바이너리 파일을 업로드해 변환 안내 메시지 확인
 - 손상 ZIP: 임의 텍스트 파일의 확장자를 `.docx`로 바꾸어 파싱 실패가 HWPX 생성으로 이어지지 않는지 확인
 
-`tests/fixtures/`의 자동 golden 입력에는 UTF-8/EUC-KR TXT, 여러 시트·병합·수식 표시값 XLSX, 일반/IR JSON이 포함된다. `tests/make-xlsx-fixture.js`는 최소 OOXML XLSX를 재현 가능하게 생성한다.
+`tests/fixtures/`의 자동 golden 입력에는 UTF-8/EUC-KR TXT, 여러 시트·병합·수식 표시값 XLSX, 일반/IR JSON이 포함된다. `tests/make-xlsx-fixture.js`는 최소 OOXML XLSX를 재현 가능하게 생성한다. EPUB 2·3 표본은 `tests/make-epub-fixtures.js`가 만든다.
 - 대용량: 텍스트 100MB 초과, 바이너리 50MB 초과 파일로 사전 차단 메시지 확인

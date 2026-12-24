@@ -665,6 +665,34 @@ DrawOPS는 pdf.js가 내보내지 않으므로 숫자로 적을 수밖에 없다
 - `tests/fixtures/sample.ipynb`(markdown cell 이미지 1개 + code output 이미지 1개 모두 포함)
 - markdown/code/output text가 구분되어 누락 없이 들어가는지, `<hc:img>`가 2개(마크다운 이미지 + 출력 이미지) 생성되는지 본다.
 
+## EPUB
+
+관련 코드: `js/epub.js`의 `parseEpub()`. 장의 해석은 `js/parsers.js`의 `htmlDocumentToIr()`(HTML과 같은 코드)다.
+
+목표:
+
+- 책의 디자인이 아니라 글을 차례대로 한 문서로 옮긴다.
+
+규칙 (v4.23.8):
+
+- `META-INF/container.xml` → 첫 번째 OPF → spine 순서. 책 제목은 `dc:title`이다. 장(파일)마다 `breakBefore: 'page'`로 새 쪽에서 시작한다(전자책 화면과 같다).
+- XHTML을 그대로 HTML로 읽으면 `<title/>`·`<a id="x"/>` 뒤의 내용이 그 안으로 들어간다. `xhtmlToHtml()`이 스스로 닫힌 태그를 풀고 CDATA·이름공간 접두어·DOCTYPE을 정리한다. XML로 읽지 않는 까닭은 짝이 조금 어긋난 책도 읽기 위해서고, `<!DOCTYPE html>`을 붙이는 까닭은 호환 모드에서 `<p>` 안에 표가 갇히기 때문이다.
+- 웹에서는 버리는 `aside`·`footer`·`nav`도 책에서는 본문이다. 목차 문서(`properties="nav"`)의 `nav`만 빼고 `EPUB_TOC_SKIPPED`로 알린다. NCX는 읽지 않는다. EPUB 2의 목차 쪽은 보통 장과 구별할 표시가 없어 글로 남는다.
+- `linear="no"` 항목은 문서 끝에 두고 `EPUB_EXTRA_MOVED`로 알린다. spine의 첫 항목이면 표지로 보고 앞에 둔다.
+- 각주: `epub:type="noteref"`/`role="doc-noteref"` 링크, 또는 각주 표시가 있는 요소를 가리키는 링크만 `run.footnote`로 바꾼다. 다른 파일의 미주도 같다. 그림·표가 든 각주, 가리키는 링크가 없는 각주, 일부만 옮길 수 있는 번호 목록, 번호만 있는 문단의 각주는 본문의 글로 남긴다. 표시가 없는 EPUB 2 각주도 글로 남는다.
+- 루비는 `글(읽기)`로 적는다(HTML도 같다). 책 안 링크는 글만 남긴다. 표의 `caption`은 표 앞의 문단이 된다.
+- 그림은 책 안에서만 찾는다. 퍼센트 인코딩과 `../`를 풀고, 책 밖으로 나가는 경로는 읽지 않는다. 대소문자와 한글 자모 결합(NFC/NFD) 차이는 무시한다. 찾은 바이트를 `image-source`의 `data`에 달아 `resolveMarkdownAssets()`로 넘긴다. 여러 번 나오는 그림은 `binName`이 같고 파일은 하나만 담는다. `<svg><image>`로 감싼 표지는 그림으로 꺼낸다.
+- `encryption.xml`이 본문을 가리키면 거절한다. 글꼴 난독화는 본문이 아니므로 지나간다. 잠금을 푸는 기능은 만들지 않는다.
+- 압축은 풀면서 크기를 재고 글 64MB, 그림 하나 8MB에서 멈춘다. 적힌 크기는 믿지 않는다.
+
+제외 가능:
+
+- CSS 모양(글꼴·크기·맞춤), SVG 그림, MathML의 모양(`EPUB_MATH_FLATTENED`), 소리·동영상(`EPUB_MEDIA_SKIPPED`), 본문에 쓰지 않은 표지 그림
+
+검증:
+
+- `tests/fixtures/epub2.epub`·`epub3.epub`은 `node tests/make-epub-fixtures.js`로 만든다. `npm run test:input`(깨진 장·각주·DRM·압축 폭탄), `test:input-parity`(웹과 명령줄), `test:golden`.
+
 ## DOCX
 
 재현도 채점: `node tests/tmp-real-docx-check.js`(실제 원본으로 HWPX 생성 → `tests/section0-real.xml`·`tests/header-real.xml`) 후 `node tests/docx-fidelity-score.js <원본.docx>`. 원본 OOXML과 생성 HWPX를 18개 항목(텍스트 완전성·표 구조·문단·줄바꿈·그림·링크·셀 배경·문단 배경·글자 색/배경/서식/크기·셀 병합·정렬·페이지 설정·열 너비·각주)으로 대조해 100점 만점으로 채점하고 미달 근거를 출력한다. **구조 게이트가 못 보는 "값은 맞는데 안 보임"은 여전히 사람 눈으로만 잡힌다** — 채점 100점은 한컴 육안 확인을 대체하지 않는다.

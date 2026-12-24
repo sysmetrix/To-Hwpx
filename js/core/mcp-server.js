@@ -179,7 +179,7 @@ const TOOLS = [
         description:
             `문서 파일을 HWPX로 변환한다. 받는 형식: ${INPUT_EXTENSIONS.filter(ext => ext !== '.pdf').join(' ')} (PDF는 pdf_to_hwpx). `
             + '내용을 Markdown으로 옮겨 쓰지 말고 원본 파일이 있으면 이 도구를 쓴다. .docx는 원본의 용지·여백·글자 크기를 따르고, '
-            + 'paperSize·orientation·fontSize·lineSpacingPercent·templatePath를 주면 그 값을 쓴다. 엑셀은 보이는 시트를 모두 옮긴다.',
+            + 'paperSize·orientation·fontSize·lineSpacingPercent·templatePath를 주면 그 값을 쓴다. 엑셀은 보이는 시트를 모두 옮긴다. 잠긴 전자책(DRM)은 변환하지 않는다.',
         inputSchema: {
             type: 'object',
             properties: {

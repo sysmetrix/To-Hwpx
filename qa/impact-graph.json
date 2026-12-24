@@ -119,6 +119,13 @@
       ]
     },
     {
+      "id": "epub-parser",
+      "paths": [
+        "js/epub.js",
+        "tests/make-epub-fixtures.js"
+      ]
+    },
+    {
       "id": "pdf-gate",
       "paths": [
         "qa/pdf-gate.js",
@@ -249,6 +256,21 @@
       "from": "pdf-parser",
       "to": "ir-v2",
       "reason": "좌표에서 추론한 구조를 공통 IR로 정규화"
+    },
+    {
+      "from": "docx-parser",
+      "to": "epub-parser",
+      "reason": "장마다 공용 HTML 해석기를 사용"
+    },
+    {
+      "from": "epub-parser",
+      "to": "ir-v2",
+      "reason": "책의 장을 차례대로 공통 IR로 정규화"
+    },
+    {
+      "from": "epub-parser",
+      "to": "core-gates",
+      "reason": "웹앱과 Node가 같은 책을 같은 IR로 읽는지 검사"
     },
     {
       "from": "pdf-parser",
