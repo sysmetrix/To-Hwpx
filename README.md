@@ -144,8 +144,20 @@ MCP 규격 2026-07-28과 그 이전 규격(2024-11-05~2025-11-25)을 함께 지�
 npm run build:plugin
 # dist/tohwpx/              Claude Code 플러그인(스킬 + MCP 서버)
 # dist/hwpx-public-doc.zip  스킬만 올릴 때
+# dist/npm/                 npm 패키지 tohwpx(명령줄 + MCP + 라이브러리)
 claude --plugin-dir dist/tohwpx   # 설치하지 않고 써 보기
 ```
+
+게시는 저장소 주인이 직접 합니다. `npm run test:agents`가 npm 패키지를 빈 폴더에 설치해 명령·MCP·라이브러리를 모두 돌려 봅니다.
+
+```bash
+npm login
+npm run test:agents && npm run build:plugin
+cd dist/npm && npm publish --dry-run   # 올라갈 내용을 먼저 확인
+npm publish                            # 한 번 올린 버전 번호는 다시 쓸 수 없음
+```
+
+플러그인은 `dist/.claude-plugin/`과 `dist/tohwpx/`를 공개 저장소에 올리면 `/plugin install tohwpx --marketplace <소유자>/<저장소>`로 설치됩니다. 올리기 전에는 `claude plugin validate dist`로 확인합니다.
 
 범위를 좁게 유지합니다. 읽기·편집 도구를 늘리는 대신 **생성 품질**만 보증합니다.
 

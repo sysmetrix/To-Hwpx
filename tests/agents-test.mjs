@@ -226,6 +226,33 @@ await check('MCP: 인자 검사, 덮어쓰기 거절, 누름틀 채우기', asyn
     await s.closed;
 });
 
+await check('npm 패키지를 설치하면 명령·MCP·라이브러리가 모두 동작', async () => {
+    const npm = (args, cwd) => {
+        const r = spawnSync(`npm ${args}`, { cwd, encoding: 'utf8', shell: true });
+        assert.equal(r.status, 0, r.stderr);
+        return r.stdout;
+    };
+    const [pack] = JSON.parse(npm(`pack --json --pack-destination "${TMP}"`, path.join(TMP, 'npm')));
+    assert(pack.size < 6e6 && !pack.files.some(file => /node_modules|rhwp|tesseract|app\.js/.test(file.path)), `${pack.size}바이트`);
+    const home = path.join(TMP, '설치');
+    fs.mkdirSync(home);
+    fs.writeFileSync(path.join(home, 'package.json'), '{"type":"module"}');
+    npm(`install --offline --no-audit --no-fund "${path.join(TMP, pack.filename)}"`, home);
+    assert.deepEqual(fs.readdirSync(path.join(home, 'node_modules')).filter(name => !name.startsWith('.')), ['tohwpx']);
+    fs.writeFileSync(path.join(home, '글.md'), '# 제목\n\n| 가 | 나 |\n|---|---|\n| 1 | 2 |\n');
+    npm('exec --offline -- tohwpx 글.md', home);
+    assert.match(await section(path.join(home, '글.hwpx')), /<hp:tbl/);
+    fs.writeFileSync(path.join(home, 'use.js'), `import { irToHwpx } from 'tohwpx'; import { readDocument } from 'tohwpx/input'; import { hwpxToIr } from 'tohwpx/read';
+const { bytes, validation } = await irToHwpx(await readDocument('글.md')); const { ir } = await hwpxToIr(bytes);
+console.log(validation.pass, ir.blocks.some(block => block.type === 'table'));`);
+    assert.equal(node(['use.js'], home).out.trim(), 'true true');
+    const s = connect(path.join(home, 'node_modules/tohwpx/js/core/mcp-server.js'));
+    const listed = await s.request('tools/list', { _meta: meta() });
+    assert(listed.result?.tools.length >= 11, JSON.stringify(listed).slice(0, 300));
+    s.proc.stdin.end();
+    await s.closed;
+});
+
 fs.rmSync(TMP, { recursive: true, force: true });
 if (failed) { console.error(`AGENTS: FAIL — ${failed}건`); process.exit(1); }
 console.log('AGENTS: PASS');
