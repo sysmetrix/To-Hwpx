@@ -341,7 +341,7 @@ const IR_SCHEMA_DOC = {
             type: 'table',
             header: 'Cell[] — 머리행(생략 가능)',
             rows: 'Cell[][] — 본문 행',
-            note: "Cell은 문자열이거나 {text, runs?, colSpan?, rowSpan?, bg?, color?}",
+            note: "Cell은 문자열이거나 {text, runs?, colSpan?, rowSpan?, bg?, color?, align?(left·center·right)}",
         },
         code: { type: 'code', text: 'string', lang: 'string(선택)' },
         quote: { type: 'quote', text: 'string' },

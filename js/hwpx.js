@@ -1343,6 +1343,7 @@ function cellText(cell) {
 function cellRuns(cell)    { return typeof cell === 'object' && Array.isArray(cell?.runs) ? cell.runs : null; }
 function cellBg(cell)     { return typeof cell === 'object' ? (cell?.bg  || null) : null; }
 function cellColor(cell)   { return typeof cell === 'object' ? (cell?.color || null) : null; }
+const CELL_ALIGN_PARAS = Object.freeze({ left: '10', center: '7', right: '11' });
 function cellColSpan(cell) { return typeof cell === 'object' ? (cell?.colSpan || 1) : 1; }
 function cellRowSpan(cell) { return typeof cell === 'object' ? (cell?.rowSpan || 1) : 1; }
 function cellVertAlign(cell) {
@@ -1605,7 +1606,8 @@ function buildTable(header, rows, contentWidthHwp = 48000, customBfMap = new Map
             const key = extCharKey({ bold: isHd, color }, context);
             if (customCharMap.has(key)) cId = String(customCharMap.get(key));
         }
-        const paraId = isHd ? '7' : (isNumericCell(val) ? '11' : '10');
+        // 칸에 정렬(IR `cell.align`)이 적혀 있으면 그대로, 없으면 머리행 가운데·숫자 오른쪽·글 왼쪽
+        const paraId = CELL_ALIGN_PARAS[cell?.align] || (isHd ? '7' : (isNumericCell(val) ? '11' : '10'));
         // 표 스타일을 따로 고르지 않았으면 원본의 선을 그대로 쓴다.
         let bfId = tableStyle === 'standard' ? customBfMap.get(cellBorderKey(cell)) : undefined;
         if (!bfId && effectiveBg) {

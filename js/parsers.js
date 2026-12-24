@@ -1277,8 +1277,11 @@ async function readSheetInWebWorker(arrayBuffer) {
  * 시트 하나 → 블록. 빈 행과 오른쪽 끝의 빈 열을 빼고, 병합한 칸은 첫 칸만 남긴다.
  * 빈 행을 빼면 그 행을 지나던 세로 병합도 한 줄 줄인다.
  */
-function sheetToBlocks({ rows, merges, fills = [], widths = null }) {
-    const fillAt = new Map(fills.map(([row, col, color]) => [`${row}:${col}`, color]));
+function sheetToBlocks({ rows, merges, fills = [], widths = null, marks = null, rich = [], links = [] }, looks = []) {
+    const keyOf = (row, col) => row * 16384 + col;   // 큰 시트에서는 글자 열쇠를 만드는 시간이 길다
+    const byCell = list => new Map(list.map(([row, col, value]) => [keyOf(row, col), value]));
+    const [fillAt, richAt, linkAt] = [fills, rich, links].map(byCell);
+    const sheetColumns = marks ? marks.length / rows.length : 0;
     // 병합으로 가려진 칸에 남은 값은 엑셀에서도 보이지 않는다.
     for (const { row, col, rowSpan, colSpan } of merges) {
         for (let r = row; r < Math.min(row + rowSpan, rows.length); r++) {
@@ -1295,28 +1298,56 @@ function sheetToBlocks({ rows, merges, fills = [], widths = null }) {
         const inside = kept.filter(index => index >= row && index < row + rowSpan);
         if (!inside.length || (inside.length === 1 && colSpan === 1)) continue;
         // 병합 칸의 값은 첫 행에 있다. 첫 행이 비어서 빠졌다면 값도 없다.
-        spans.set(`${inside[0]}:${col}`, { rowSpan: inside.length, colSpan });
+        spans.set(keyOf(inside[0], col), { rowSpan: inside.length, colSpan });
         if (text(row, col)) columnCount = Math.max(columnCount, col + colSpan);
-        for (const index of inside) for (let c = col; c < col + colSpan; c++) covered.add(`${index}:${c}`);
+        for (const index of inside) for (let c = col; c < col + colSpan; c++) covered.add(keyOf(index, c));
     }
+    // 바탕색을 옮기지 못한 자리의 흰 글자는 흰 종이에서 사라진다. 색만 뺀다.
+    const visible = ({ color, ...look }, bg) => ({ ...look, ...(color && (bg || !isNearWhite(color.slice(1))) ? { color } : {}) });
+    const wholeLooks = [false, true].map(bg => [{}, ...looks].map(({ align, ...look }) => ({ align, look: visible(look, bg) })));
+    /** 칸의 글자 서식 → 공용 칸 값(align·color·runs). 칸 전체의 색만 다르면 color, 나머지는 runs로 쓴다. 기본 서식이면 null. */
+    const formatOf = (at, mark, value, bg) => {
+        // 색을 읽지 못한 파일(구형 XLS)은 어두운 바탕에 검은 글자가 되지 않도록 흰색으로 추정한다.
+        if (!marks) return bg && isDarkColor(bg) ? { color: '#FFFFFF' } : null;
+        const parts = richAt.get(at);
+        const href = linkAt.get(at);
+        if (!mark && !parts && !href) return null;
+        const { align, look } = wholeLooks[bg ? 1 : 0][mark];
+        const whole = href ? { ...look, href } : look;
+        const runs = parts
+            ? mergeSameRuns(parts.map(run => ({ text: sanitize(run.text), ...(run.look ? { ...visible(run.look, bg), ...(href ? { href } : {}) } : whole) })))
+            : [{ text: value, ...whole }];
+        const format = align ? { align } : {};
+        if (runs.length > 1 || Object.keys(runs[0]).some(key => key !== 'text' && key !== 'color')) format.runs = runs;
+        else if (runs[0].color) format.color = runs[0].color;
+        else if (!align) return null;
+        return format;
+    };
+    // 한 줄뿐이면 표로 만들 것이 없다. 목록에는 칸 바탕이 없다.
+    const single = kept.length === 1;
     const table = kept.map(row => {
         const cells = [];
         for (let col = 0; col < columnCount; col++) {
-            const span = spans.get(`${row}:${col}`);
-            if (covered.has(`${row}:${col}`) && !span) continue;
+            const at = keyOf(row, col);
+            const span = spans.get(at);
+            if (covered.has(at) && !span) continue;
             const value = sanitize(rows[row][col] ?? '');
             const colSpan = span ? Math.min(span.colSpan, columnCount - col) : 1;
-            const bg = fillAt.get(`${row}:${col}`);
-            cells.push(span || bg ? {
+            const bg = single ? undefined : fillAt.get(at);
+            const format = value.trim() ? formatOf(at, marks?.[row * sheetColumns + col], value, bg) : null;
+            cells.push(span || bg || format ? {
                 text: value, ...(colSpan > 1 ? { colSpan } : {}), ...(span?.rowSpan > 1 ? { rowSpan: span.rowSpan } : {}),
-                // 글자 색은 읽을 수 없다. 어두운 바탕에 검은 글자가 되지 않도록 흰색으로 쓴다.
-                ...(bg ? { bg, ...(isDarkColor(bg) ? { color: '#FFFFFF' } : {}) } : {}),
+                ...(bg ? { bg } : {}), ...format,
             } : value);
         }
         return cells;
     });
-    // 한 줄뿐이면 표로 만들 것이 없다.
-    if (table.length === 1) return [{ type: 'list', items: table[0].map(cell => cell.text ?? cell) }];
+    if (single) {
+        return [{ type: 'list', items: table[0].map(cell => {
+            const runs = cell.runs || (cell.color && [{ text: cell.text, color: cell.color }]);
+            return runs ? { text: cell.text, runs } : cell.text ?? cell;
+        }) }];
+    }
     // 너비의 비율만 쓰고 표는 본문 폭에 맞춘다. 아주 좁거나 넓은 열은 한쪽으로 쏠리지 않게 묶는다.
     const kinds = widths?.slice(0, columnCount).map(width => Math.min(60, Math.max(4, width)));
     const total = kinds?.reduce((sum, width) => sum + width, 0);
@@ -1327,7 +1358,9 @@ function sheetToBlocks({ rows, merges, fills = [], widths = null }) {
 }
 
 const FULL_WIDTH_HWP = 200000;   // 어떤 용지보다 넓은 값. 렌더러가 본문 폭으로 줄인다.
-const isDarkColor = hex => [0.299, 0.587, 0.114].reduce((sum, weight, i) => sum + weight * parseInt(hex.slice(i * 2, i * 2 + 2), 16), 0) < 128;
+const brightness = hex => [0.299, 0.587, 0.114].reduce((sum, weight, i) => sum + weight * parseInt(hex.slice(i * 2, i * 2 + 2), 16), 0);
+const isDarkColor = hex => brightness(hex) < 128;
+const isNearWhite = hex => brightness(hex) >= 240;
 
 /**
  * 명단 파일(xlsx·xls·csv·tsv) → 시트별 칸 글자. 문서로 바꾸지 않고 줄과 칸만 읽는다.
@@ -1480,7 +1513,7 @@ async function parseXlsx(arrayBuffer, docType = 'plain') {
     // 그림을 읽다가 실패해도 표는 옮긴다.
     const objects = copy ? await readXlsxObjects(copy).catch(() => ({ sheets: [], placed: 0, lost: 1 })) : { sheets: [], placed: 0, lost: 0 };
     const objectsOf = new Map(objects.sheets.map(sheet => [sheet.name, sheet.blocks]));
-    const tables = new Map(result.sheets.map(sheet => [sheet.name, sheetToBlocks(sheet)]));
+    const tables = new Map(result.sheets.map(sheet => [sheet.name, sheetToBlocks(sheet, result.looks)]));
     // 그림만 있는 시트는 작업자의 결과에 없다. 통합 문서의 시트 순서를 따른다.
     const sheets = [...new Set([...objectsOf.keys(), ...tables.keys()])]
         .map(name => ({ name: sanitize(name), blocks: [...(tables.get(name) || []), ...(objectsOf.get(name) || [])] })).filter(sheet => sheet.blocks.length);

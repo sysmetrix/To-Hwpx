@@ -1036,8 +1036,8 @@ function updateFormatExpectation(ext, waiting = false) {
         txt:      { ok: ['전체 텍스트', '문단·줄바꿈'],                       warn: ['제목·표·서식 없음'] },
         text:     { ok: ['전체 텍스트', '문단·줄바꿈'],                       warn: ['제목·표·서식 없음'] },
         csv:      { ok: ['표 행/열·머리글'],                                  warn: ['수식·색상·차트·이미지'] },
-        xlsx:     { ok: ['보이는 시트 모두', '표·병합·칸 색·열 너비', '차트·그림'],   warn: ['수식·테두리·도형'] },
-        xls:      { ok: ['보이는 시트 모두', '표·병합·칸 색·열 너비'],               warn: ['수식·테두리·차트·이미지'] },
+        xlsx:     { ok: ['보이는 시트 모두', '표·병합·칸 색·글자 서식', '차트·그림'],   warn: ['수식·테두리·도형'] },
+        xls:      { ok: ['보이는 시트 모두', '표·병합·칸 색·열 너비'],               warn: ['글자 서식·테두리·차트·이미지'] },
         json:     { ok: ['객체·배열·키-값 표'],                               warn: ['레이아웃·타입 의미·들여쓰기'] },
         ipynb:    { ok: ['마크다운 셀', '코드 셀·텍스트 출력'],               warn: ['차트 위젯', '일부 복잡한 수식'] },
         hwp:      { ok: ['표·병합·그림', '글꼴·자간·번호·각주'],                    warn: ['글상자 위치·차트', '그러데이션 바탕'] },
@@ -1490,12 +1490,13 @@ const FORMAT_INFO = {
         features: [
             'CSV 전체 데이터 또는 XLSX의 보이는 시트를 모두 HWPX 표로 변환(시트 이름은 제목으로)',
             '엑셀에서 병합한 칸은 병합한 그대로, 칸 바탕색과 열 너비 비율도 유지',
+            'XLSX 칸의 글자 색·굵게·기울임·밑줄·취소선·가로 맞춤과 웹·메일 링크를 유지(한 칸의 일부만 꾸민 글 포함)',
             'XLSX의 차트는 한글에서 편집할 수 있는 차트로, 그림은 그림으로 옮겨 그 시트의 표 아래에 배치',
             '첫 행을 표 머리행으로 처리하고 기본 표 테두리 적용',
             '빈 셀, 긴 텍스트, 한글·영문·특수문자 처리',
             '일반적으로 스프레드시트 변환은 데이터 표 보존이 우선이고 시각 서식은 보조',
         ],
-        limits: ['숨긴 시트는 옮기지 않음(최대 20MB, 시트마다 20,000행·256열)', '글꼴·글자 색·테두리·조건부 서식·도형은 옮기지 않음', '구형 XLS의 차트와 그림은 옮기지 않음(XLSX로 저장 후 변환)', '수식은 계산 결과값 중심으로 변환'],
+        limits: ['숨긴 시트는 옮기지 않음(최대 20MB, 시트마다 20,000행·256열)', '글꼴·글자 크기·테두리·조건부 서식·도형은 옮기지 않음', '구형 XLS의 글자 서식·링크·차트·그림은 옮기지 않음(XLSX로 저장 후 변환)', '수식은 계산 결과값 중심으로 변환'],
     },
     json: {
         icon: '{ }', name: 'JSON 데이터',
@@ -4828,12 +4829,12 @@ function getConversionSummaryForExt(ext) {
             lossy: '셀 병합, 수식 자체, 색상, 차트, 이미지, 여러 시트',
         },
         xlsx: {
-            preserved: '보이는 모든 시트의 행/열, 칸 병합, 칸 바탕색, 열 너비 비율, 시트 이름, 날짜, 빈 셀, 첫 행 머리글, 차트(한글 차트로), 그림',
-            lossy: '숨긴 시트, 수식 자체, 차트·그림의 놓인 자리(표 아래로 모음), 도형과 글상자, 글꼴·글자 색·테두리·조건부 서식',
+            preserved: '보이는 모든 시트의 행/열, 칸 병합, 칸 바탕색, 글자 색·굵게·기울임·밑줄·취소선, 가로 맞춤, 웹·메일 링크, 열 너비 비율, 시트 이름, 날짜, 빈 셀, 첫 행 머리글, 차트(한글 차트로), 그림',
+            lossy: '숨긴 시트, 수식 자체, 차트·그림의 놓인 자리(표 아래로 모음), 도형과 글상자, 글꼴·글자 크기·테두리·조건부 서식',
         },
         xls: {
             preserved: '보이는 모든 시트의 행/열, 칸 병합, 칸 바탕색, 열 너비 비율, 시트 이름, 날짜, 빈 셀, 첫 행 머리글',
-            lossy: '숨긴 시트, 수식 자체, 차트, 이미지, 글꼴·글자 색·테두리·조건부 서식',
+            lossy: '숨긴 시트, 수식 자체, 차트, 이미지, 글자 색·굵게 같은 글자 서식, 맞춤, 링크, 테두리·조건부 서식',
         },
         json: {
             preserved: '객체/배열 값, 키-값 표, 객체 배열의 행형 표, 정규화된 IR',
@@ -6161,7 +6162,13 @@ function irListToHtml(block) {
 
 /** IR table 블록 → HTML (머리행·셀 배경색·병합 반영) */
 function irTableToHtml(block) {
-    const txt = c => escHtml(typeof c === 'object' ? (c?.text ?? '') : String(c ?? ''));
+    // 칸의 글자 서식(runs·color)과 정렬(align)도 한글 결과와 같게 보여 준다.
+    const txt = c => {
+        if (typeof c !== 'object') return escHtml(String(c ?? ''));
+        if (!c?.color && !c?.runs?.length) return escHtml(c?.text ?? '');
+        return irRunsToHtml((c.runs?.length ? c.runs : [{ text: c.text ?? '' }]).map(run => (run.color || !c.color ? run : { ...run, color: c.color })));
+    };
+    const alignAttr = c => (['left', 'center', 'right'].includes(c?.align) ? ` data-ir-align="${c.align}"` : '');
     const bg  = c => (typeof c === 'object' ? (c?.bg || null) : null);
     const cs  = c => (typeof c === 'object' ? (c?.colSpan || 1) : 1);
     const rs  = c => (typeof c === 'object' ? (c?.rowSpan || 1) : 1);
@@ -6181,7 +6188,7 @@ function irTableToHtml(block) {
             // bg는 "#RRGGBB" または "#RGB" 형식만 허용 — data 속성으로 전달해 applyIrStyles()가 DOM API 적용
             const validBg = b && /^[0-9A-Fa-f]{3}([0-9A-Fa-f]{3})?$/.test(String(b)) ? String(b) : null;
             const bgAttr = validBg ? ` data-ir-bg="${validBg}"` : '';
-            h += `<${tag}${span}${numClass}${bgAttr}>${txt(c)}</${tag}>`;
+            h += `<${tag}${span}${numClass}${bgAttr}${alignAttr(c)}>${txt(c)}</${tag}>`;
         }
         h += '</tr>';
     }
@@ -6206,6 +6213,10 @@ function applyIrStyles(root) {
     root.querySelectorAll('[data-ir-bg]').forEach(el => {
         el.style.backgroundColor = `#${el.dataset.irBg}`;
         el.removeAttribute('data-ir-bg');
+    });
+    root.querySelectorAll('[data-ir-align]').forEach(el => {
+        el.style.textAlign = el.dataset.irAlign;
+        el.removeAttribute('data-ir-align');
     });
     root.querySelectorAll('[data-ir-width]').forEach(el => {
         const w = Math.max(0, Math.min(100, Number(el.dataset.irWidth) || 0));

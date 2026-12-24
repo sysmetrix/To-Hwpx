@@ -10,6 +10,25 @@
   },
   "phases": [
     {
+      "id": "phase-38",
+      "name": "엑셀 글자 서식",
+      "status": "done",
+      "versions": [
+        "4.23.4"
+      ],
+      "prs": [
+        208
+      ],
+      "goal": "엑셀 표의 강조와 링크를 문서에서도 남긴다.",
+      "items": [
+        {
+          "title": "글자 서식·가로 맞춤·링크",
+          "status": "done",
+          "note": "엑셀이 저장한 파일을 한글 2024 PDF로 확인했다. 구형 XLS는 표와 칸 색만 옮긴다."
+        }
+      ]
+    },
+    {
       "id": "phase-37",
       "name": "EMF·WMF 그림",
       "status": "done",

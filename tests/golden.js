@@ -1470,7 +1470,7 @@ async function validateCommercialUx(page) {
   await page.keyboard.press('Escape');
   await page.locator('#panel-basic .format-card[data-ext="csv"]').click();
   const sheetInfo = await page.locator('#format-modal').textContent();
-  assert(/칸 바탕색과 열 너비 비율도 유지/.test(sheetInfo) && /한글에서 편집할 수 있는 차트/.test(sheetInfo) && /테두리·조건부 서식·도형은 옮기지 않음/.test(sheetInfo) && /구형 XLS의 차트와 그림은 옮기지 않음/.test(sheetInfo),
+  assert(/칸 바탕색과 열 너비 비율도 유지/.test(sheetInfo) && /한글에서 편집할 수 있는 차트/.test(sheetInfo) && /글자 색·굵게·기울임·밑줄·취소선·가로 맞춤/.test(sheetInfo) && /글꼴·글자 크기·테두리·조건부 서식·도형은 옮기지 않음/.test(sheetInfo) && /구형 XLS의 글자 서식·링크·차트·그림은 옮기지 않음/.test(sheetInfo),
     'ux: 엑셀 카드가 옮기는 서식과 빠지는 서식을 함께 알리지 않음');
   await page.keyboard.press('Escape');
   await page.locator('#panel-basic .format-card[data-ext="html"]').click();
