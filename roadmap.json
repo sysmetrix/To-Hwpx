@@ -10,6 +10,25 @@
   },
   "phases": [
     {
+      "id": "phase-43",
+      "name": "워드 문서의 본문 위치",
+      "status": "done",
+      "versions": [
+        "4.23.9"
+      ],
+      "prs": [
+        213
+      ],
+      "goal": "워드와 한글에서 본문이 같은 높이에서 시작하게 한다.",
+      "items": [
+        {
+          "title": "위·아래 여백과 첫 줄 위치",
+          "status": "done",
+          "note": "본문의 시작 위치가 워드 87pt일 때 127pt이던 것이 85pt가 됐다. 구역의 첫 쪽은 95pt다."
+        }
+      ]
+    },
+    {
       "id": "phase-42",
       "name": "전자책(EPUB) 입력",
       "status": "done",

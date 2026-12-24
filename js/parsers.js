@@ -1835,9 +1835,18 @@ function extractDocxPageSetup(sectPr) {
     let heightHwp = docxTwipToHwp(rawHeight);
     if (widthHwp && heightHwp && widthHwp > heightHwp) [widthHwp, heightHwp] = [heightHwp, widthHwp];
     const marginsHwp = {};
-    for (const side of ['left', 'right', 'top', 'bottom', 'header', 'footer']) {
+    for (const side of ['left', 'right']) {
         const value = docxTwipToHwp(docxAttr(pgMar, side, ''));
         if (value != null && value >= 0) marginsHwp[side] = value;
+    }
+    // Word의 위 여백은 종이 끝에서 본문까지, 한글의 위 여백은 종이 끝에서 머리말까지다. 본문은 머리말 여백만큼 더 내려간다.
+    // Word에서 음수는 머리글이 길어도 본문을 밀지 않는다는 뜻이다.
+    for (const [side, area] of [['top', 'header'], ['bottom', 'footer']]) {
+        const toBody = docxTwipToHwp(Math.abs(Number(docxAttr(pgMar, side, '') || NaN)));
+        if (toBody == null) continue;
+        const toArea = Math.min(toBody, docxTwipToHwp(docxAttr(pgMar, area, '720')) ?? toBody);
+        marginsHwp[side] = toArea;
+        marginsHwp[area] = toBody - toArea;
     }
     if (!widthHwp || !heightHwp) return null;
     return {
@@ -2519,11 +2528,17 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
         const columns = sectPr && extractDocxColumns(sectPr);
         const pageStart = pgNum ? Number(docxAttr(pgNum, 'start', '')) || 0 : 0;
         const typeEl = sectPr && docxDirectChildren(sectPr, 'type')[0];
+        const pageSetup = extractDocxPageSetup(sectPr);
+        // Word는 머리글이 여백보다 길면 본문을 민다. 한글은 겹치므로 한 줄 높이는 남긴다.
+        for (const kind of ['header', 'footer']) {
+            const used = Object.values(areas).some(area => area[kind]?.text || area[kind]?.hasPage);
+            if (used && pageSetup?.marginsHwp[kind] < 1500) pageSetup.marginsHwp[kind] = 1500;
+        }
         const special = variants ? docxSpecialPages(areas, hasTitlePage(sectPr), evenAndOdd, i === 0 && !pageStart) : null;
         sections.push({
             startsNewPage: !typeEl || docxAttr(typeEl, 'val', 'nextPage') !== 'continuous',
             props: {
-                pageSetup: extractDocxPageSetup(sectPr),
+                pageSetup,
                 ...(header?.text ? { header: header.text } : {}),
                 ...(footer?.text ? { footer: footer.text } : {}),
                 ...(header?.hasPage || footer?.hasPage ? { pageNumber: (footer?.hasPage ? footer : header).side || ((footer?.hasPage ? footer : header).right ? 'right' : 'center') } : {}),

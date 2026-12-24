@@ -465,8 +465,11 @@ async function validateHwpxPackage(page, zip, testCase) {
   if (testCase.name === 'docx-fidelity') {
     assert(pageWidth === 61200 && pageHeight === 79200,
       `${testCase.name}: 원본 Letter 용지 크기가 보존되지 않음 (${pageWidth}×${pageHeight})`);
-    assert(/<hp:margin\b[^>]*\bleft="4250"[^>]*\bright="4250"[^>]*\btop="4800"[^>]*\bbottom="4800"/.test(sectionXml),
-      `${testCase.name}: 원본 DOCX 페이지 여백이 HWPUNIT으로 보존되지 않음`);
+    const marginTag = (/<hp:margin\b[^>]*>/.exec(sectionXml) || [''])[0];
+    const margin = name => +(new RegExp(`\\b${name}="(\\d+)"`).exec(marginTag) || [])[1];
+    // 한글의 본문은 위 여백 + 머리말 여백에서 시작한다. 그 합이 Word의 위 여백과 같아야 한다.
+    assert(margin('left') === 4250 && margin('right') === 4250 && margin('top') + margin('header') === 4800 && margin('bottom') + margin('footer') === 4800,
+      `${testCase.name}: 원본 DOCX 페이지 여백이 HWPUNIT으로 보존되지 않음 (${marginTag})`);
     assert(sectionXml.includes('<hp:lineBreak/>'),
       `${testCase.name}: DOCX 수동 줄바꿈이 hp:lineBreak로 보존되지 않음`);
     const sourceTable = [...sectionXml.matchAll(/<hp:tbl\b[\s\S]*?<\/hp:tbl>/g)]
