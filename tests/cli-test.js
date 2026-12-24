@@ -220,6 +220,49 @@ function run(args) {
         note(r10.code === 2 && /--roster|--name-column/.test(r10.err), `⑩ 잘못된 명단 옵션 거절: ${args.slice(1).join(' ')}`, `code=${r10.code}`);
     }
 
+    // ⑪ 위·아래 첨자: 모든 입력 → HWPX → Markdown에서 자리가 같아야 한다.
+    const scripts = {
+        md: '문서 제목 m^2|제목 CO_2 배출|본문 m^2 와 H_2O, 굵게 x^3, 빨강^위, 코드^n, 유니코드 m² CO₂, 이모지^🚀^2|목록 10m^2|링크 m^2|인용 SO_4|넓이 m^2|CO_2',
+        html: '문서 제목 m^2|제목 CO_2|본문 m^2, CSS ^위 _아래 굵게^3 보통 x^2 링크 m^2|목록 H_2O|머리 m^2|문단 칸 CO_2|칸 제목 m^2|칸 목록 x^2',
+        ipynb: '노트 m^2|CO_2 본문',
+        docx: 'Heading area m^2|body m^2 and CO_2 end|style H_2O child SO_4|bold color x^3|item 10m^2|link m^2|head m^2|CO_2',
+        pptx: '슬라이드 제목 m^2|목록 CO_2|빨강 굵게 x^3|넓이 m^2|SO_4|글상자 x^n',
+        xlsx: 'area m^2|^all super|CO_2|_all sub',
+    };
+    for (const [ext, expected] of Object.entries(scripts)) {
+        const made = path.join(TMP, `script-${ext}.hwpx`);
+        run([`tests/fixtures/script.${ext}`, '-o', made, '-q']);
+        const back = path.join(TMP, `script-${ext}.md`);
+        run([made, '--to', 'md', '-o', back, '-q']);
+        const text = fs.readFileSync(back, 'utf8').replace(/\]\([^)]*\)|[*`[\]]/g, '').replace(/<sup>/g, '^').replace(/<sub>/g, '_').replace(/<\/su[bp]>/g, '');
+        const missing = expected.split('|').filter(part => !text.includes(part));
+        note(!missing.length, `⑪ ${ext} 첨자가 HWPX를 거쳐도 남음`, missing.join(' | '));
+    }
+
+    const { irToHwpx } = await import('../js/core/index.js');
+    const { checkIr } = await import('../js/core/prepare-ir.js');
+    const { applyGovDocStructure } = await import('../js/gov-doc.js');
+    const { irToHtml } = await import('../js/core/ir-to-text.js');
+    /** 글자 조각마다 첨자를 붙여 한 줄로 적는다. */
+    const marked = async (ir, options) => {
+        const zip = await JSZip.loadAsync((await irToHwpx(ir, options)).bytes);
+        const header = await zip.file('Contents/header.xml').async('string');
+        const kinds = new Map([...header.matchAll(/<hh:charPr id="(\d+)"[\s\S]*?<\/hh:charPr>/g)].map(([xml, id]) => [id, xml.includes('<hh:supscript/>') ? '^' : xml.includes('<hh:subscript/>') ? '_' : '']));
+        return [...(await zip.file('Contents/section0.xml').async('string')).matchAll(/<hp:run charPrIDRef="(\d+)"><hp:t>([^<]*)/g)].map(([, id, text]) => (text ? kinds.get(id) + text : '')).join('');
+    };
+    const href = 'https://example.com/';
+    const linked = { title: '', blocks: [{ type: 'para', runs: [{ text: 'm', href }, { text: '2', href, script: 'super' }, { text: '끝' }] }] };
+    note(await marked(linked, { options: { linkStyle: 'url' } }) === `m^2 (${href})끝`, '⑪ 첨자로 나뉜 링크의 주소는 한 번만');
+    note(await marked(linked, { options: { linkStyle: 'plain' } }) === 'm^2끝', '⑪ 글만 남긴 링크의 첨자');
+    const titled = { title: '면적 m2', titleRuns: [{ text: '면적 m' }, { text: '2', script: 'super' }], doc_type: 'titleblock', blocks: [{ type: 'para', text: '본문' }] };
+    note((await marked(titled)).includes('면적 m^2') && !(await marked({ ...titled, title: '다른 제목' })).includes('^'), '⑪ 표지 제목의 첨자, 바꾼 제목에는 쓰지 않음');
+    const official = { title: '', blocks: [{ type: 'para', runs: [{ text: '제목: 면적 m' }, { text: '2', script: 'super' }, { text: ' 안내\n1. 넓이 10m' }, { text: '2', script: 'super' }, { text: '\n이상\n2. CO' }, { text: '2', script: 'sub' }] }] };
+    applyGovDocStructure(official);
+    const officialText = await marked(official);
+    note(['면적 m^2 안내', '1. 넓이 10m^2 이상', '2. CO_2'].every(part => officialText.includes(part)), '⑪ 공문서 줄 나누기 뒤의 첨자', officialText);
+    note(checkIr({ blocks: [{ type: 'para', runs: [{ text: '2', script: 'up' }] }] })[0]?.includes('script'), '⑪ 모르는 첨자 값 거절');
+    note(irToHtml({ blocks: linked.blocks }, { fragment: true }).includes('<sup>2</sup>'), '⑪ HTML 내보내기의 첨자');
+
     // ⑨ --help / --version
     const r9 = run(['--help']);
     note(r9.code === 0 && /사용법/.test(r9.out), '⑨ --help', `code=${r9.code}`);

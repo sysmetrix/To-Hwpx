@@ -274,7 +274,7 @@ export function parseMd(text, docType = 'plain', { promoteTitle = true } = {}) {
             addNotice(ir, 'HTML_IMAGE_SKIPPED', HTML_IMAGE_LOST_MESSAGE, _mdSkippedImages);
             const firstH1Idx = promoteTitle ? ir.blocks.findIndex(b => b.type === 'heading' && b.level === 1) : -1;
             if (firstH1Idx !== -1) {
-                ir.title = ir.blocks[firstH1Idx].text;
+                promoteHeading(ir, ir.blocks[firstH1Idx]);
                 ir.blocks.splice(firstH1Idx, 1);
             } else if (fmMeta.title) {
                 ir.title = sanitize(fmMeta.title);
@@ -322,6 +322,27 @@ function decodeMdEntities(s) {
         const code = parseInt(dec || hex, dec ? 10 : 16);
         return code > 0 && code <= 0x10FFFF ? String.fromCodePoint(code) : whole;
     });
+}
+
+/** HTML 태그 이름과 style 속성이 정한 첨자. 정하지 않았으면 undefined, 되돌렸으면 ''. */
+function htmlScript(tag, style) {
+    const align = /(?:^|[;"'\s])vertical-align\s*:\s*(super|sub|baseline)\b/i.exec(style || '')?.[1].toLowerCase();
+    return align ? { super: 'super', sub: 'sub', baseline: '' }[align] : { sup: 'super', sub: 'sub' }[tag];
+}
+
+/** 제목은 글만 옮긴다. 첨자가 있을 때만 글과 첨자로 된 runs를 함께 둔다. */
+function headingScript(runs) {
+    const parts = mergeSameRuns((runs || []).filter(run => run.text).map(({ text, script }) => ({ text, ...(script ? { script } : {}) })));
+    if (!parts.some(run => run.script)) return {};
+    parts[0].text = parts[0].text.trimStart();
+    parts.at(-1).text = parts.at(-1).text.trimEnd();
+    return { runs: parts.filter(run => run.text) };
+}
+
+/** 제목 블록을 문서 제목으로 올린다. 첨자는 titleRuns에 남긴다. */
+export function promoteHeading(ir, heading) {
+    ir.title = heading.text;
+    if (heading.runs?.some(run => run.script)) ir.titleRuns = heading.runs;
 }
 
 /** 문장 안에 섞인 HTML 태그. 아는 태그만 서식·줄바꿈으로 바꾸고, List<String> 같은 글자는 그대로 둔다. */
@@ -396,6 +417,9 @@ function markdownInlineRuns(tokens, base = {}) {
             inherited = { ...base };
             for (const open of openTags) {
                 if (INLINE_HTML_STYLE[open.name]) inherited[INLINE_HTML_STYLE[open.name]] = true;
+                const script = htmlScript(open.name, open.attrs);
+                if (script) inherited.script = script;
+                else if (script === '') delete inherited.script;
                 const color = /color\s*[:=]\s*["']?\s*(#[\da-f]{3,6}|[a-z]+)/i.exec(open.attrs || '');
                 if (color && ['span', 'font'].includes(open.name)) inherited.color = normalizeHexColor(color[1]) || inherited.color;
                 const href = /href\s*=\s*["']([^"']+)["']/i.exec(open.attrs || '');
@@ -464,13 +488,14 @@ function markdownTableCell(cell) {
     const source = cell?.tokens || cell?.text || cell || '';
     const text = sanitize(plainMdText(source).trim());
     const runs = markdownInlineRuns(Array.isArray(source) ? source : [{ type: 'text', text: source }])
-        .map(({ text: runText, bold, italic, code, underline, strike, color, href, title, footnote, equation }) => ({
+        .map(({ text: runText, bold, italic, code, underline, strike, script, color, href, title, footnote, equation }) => ({
             text: sanitize(runText ?? ''),
             ...(bold ? { bold: true } : {}),
             ...(italic ? { italic: true } : {}),
             ...(code ? { code: true } : {}),
             ...(underline ? { underline: true } : {}),
             ...(strike ? { strike: true } : {}),
+            ...(script ? { script } : {}),
             ...(color ? { color } : {}),
             ...(href ? { href, ...(title ? { title } : {}) } : {}),
             ...(footnote ? { footnote } : {}),
@@ -635,7 +660,7 @@ function extractMarkdownTokens(tokens, blocks) {
             const runs = markdownInlineRuns(token.tokens || []);
             if (text) blocks.push({
                 type: 'heading', level: token.depth || 1, text,
-                ...(runs.some(run => run.footnote || run.equation) ? { runs } : {}),
+                ...(runs.some(run => run.footnote || run.equation) ? { runs } : headingScript(runs)),
             });
         } else if (token.type === 'paragraph') {
             processMdInlineBlocks(token.tokens || [{ type: 'text', text: token.text || '' }], blocks);
@@ -730,7 +755,7 @@ export function parseHtml(htmlText, docType = 'plain', { promoteTitle = true } =
     if (!explicitTitle && promoteTitle) {
         const firstH1Idx = ir.blocks.findIndex(b => b.type === 'heading' && b.level === 1);
         if (firstH1Idx !== -1) {
-            ir.title = ir.blocks[firstH1Idx].text;
+            promoteHeading(ir, ir.blocks[firstH1Idx]);
             ir.blocks.splice(firstH1Idx, 1);
         }
     }
@@ -848,7 +873,7 @@ function htmlImageSource(img) {
 
 /**
  * DOM 요소 안의 인라인 서식을 runs 배열로 추출
- * bold/italic/code 외에 underline(u/ins)·strike(s/strike/del)·color(style/font)도 보존.
+ * bold/italic/code 외에 underline(u/ins)·strike(s/strike/del)·color(style/font)·첨자(sup/sub/vertical-align)도 보존.
  * hwpx.js buildParaRuns()와 대응됨
  */
 function extractInlineRuns(el) {
@@ -885,7 +910,7 @@ function collectInlineRuns(el) {
             const text = sanitize(node.textContent || '').replace(/[ \t\r\n\f]+/g, ' ');
             if (text) runs.push({ text, bold: st.bold, italic: st.italic, code: st.code,
                 underline: st.underline, strike: st.strike, color: st.color || null,
-                href: st.href || undefined, title: st.title || undefined });
+                href: st.href || undefined, title: st.title || undefined, ...(st.script ? { script: st.script } : {}) });
         } else if (node.nodeType === 1) {
             const t = (node.tagName || '').toLowerCase();
             if (HTML_SKIP_TAGS.has(t)) return;
@@ -906,6 +931,7 @@ function collectInlineRuns(el) {
                 underline: st.underline || t === 'u'      || t === 'ins',
                 strike:    st.strike    || t === 's'      || t === 'strike' || t === 'del',
                 color:     extractNodeColor(node) || st.color,
+                script:    htmlScript(t, node.getAttribute('style')) ?? st.script,
                 href, title,
             };
             for (const ch of node.childNodes) walk(ch, next);
@@ -917,7 +943,7 @@ function collectInlineRuns(el) {
 
 /** 서식이 없으면 { text }만, 있으면 { runs }로 담은 문단 블록. */
 function htmlPara(runs) {
-    const formatted = runs.some(run => run.bold || run.italic || run.code || run.underline || run.strike || run.color || run.href);
+    const formatted = runs.some(run => run.bold || run.italic || run.code || run.underline || run.strike || run.script || run.color || run.href);
     return formatted ? { type: 'para', runs } : { type: 'para', text: runsPlainText(runs) };
 }
 
@@ -941,11 +967,12 @@ function extractFromNode(node, blocks) {
         if (/^h[1-6]$/.test(tag)) {
             // h1~h6 → heading 블록 (level = 숫자 부분)
             // 제목 글은 나누지 않는다. 글 앞의 그림은 제목 위에, 나머지 그림은 아래에 둔다.
-            const text = runsPlainText(extractInlineRuns(child));
+            const headingRuns = extractInlineRuns(child);
+            const text = runsPlainText(headingRuns);
             const parts = extractInlineParts(child);
             const textAt = parts.findIndex(part => part.runs);
             blocks.push(...parts.slice(0, Math.max(0, textAt)).map(part => part.image));
-            if (text) blocks.push({ type: 'heading', level: parseInt(tag[1], 10), text });
+            if (text) blocks.push({ type: 'heading', level: parseInt(tag[1], 10), text, ...headingScript(headingRuns) });
             blocks.push(...parts.slice(Math.max(0, textAt)).map(part => part.image).filter(Boolean));
 
         } else if (isCaption) {
@@ -1055,7 +1082,7 @@ function extractHtmlTable(tableEl) {
                 const blocks = [];
                 extractFromNode(td, blocks);
                 const text = blocks.map(docxBlockText).filter(Boolean).join('\n');
-                return blocks.every(block => block.type === 'para') ? { text, ...span } : { text, blocks, ...span };
+                return blocks.every(block => block.type === 'para' && !block.runs?.some(run => run.script)) ? { text, ...span } : { text, blocks, ...span };
             }
             const parts = extractInlineParts(td);
             if (parts.some(part => part.image)) {
@@ -1063,7 +1090,7 @@ function extractHtmlTable(tableEl) {
                 return { text: blocks.map(docxBlockText).filter(Boolean).join('\n'), blocks, ...span };
             }
             const runs = parts[0]?.runs || [];
-            const formatted = runs.some(run => run.bold || run.italic || run.code || run.underline || run.strike || run.color || run.href);
+            const formatted = runs.some(run => run.bold || run.italic || run.code || run.underline || run.strike || run.script || run.color || run.href);
             return { text: runsPlainText(runs), ...(formatted ? { runs } : {}), ...span };
         })
     );
@@ -1641,7 +1668,7 @@ function parseIpynb(text, docType = 'plain') {
             // 마크다운 셀 → MD 파서 재사용
             // 제목으로 올리는 것은 첫 H1 하나뿐이다. 뒤 셀의 H1은 본문 제목으로 남긴다.
             const mdIR = parseMd(source, docType, { promoteTitle: ir.title === 'Jupyter Notebook' });
-            if (mdIR.title && mdIR.title !== '제목 없음') ir.title = mdIR.title;
+            if (mdIR.title && mdIR.title !== '제목 없음') promoteHeading(ir, { text: mdIR.title, runs: mdIR.titleRuns });
             ir.blocks.push(...mdIR.blocks);
 
         } else if (cell.cell_type === 'code') {
@@ -1940,7 +1967,7 @@ function groupDocxListItems(blocks) {
 /**
  * w:p 단락에서 인라인 런 배열 추출.
  * w:r, w:hyperlink(URL 포함), ins/del/sdt 컨테이너를 재귀 순회해
- * 공통 run 계약({text,bold,italic,underline,strike,color,href?})으로 반환한다.
+ * 공통 run 계약({text,bold,italic,underline,strike,color,script?,href?})으로 반환한다.
  */
 function extractDocxInlineRuns(pNode, relsMap = {}, footnotesMap = {}, commentsMap = {}, styleFormatMap = {}, paraStyleId = '') {
     const runs = [];
@@ -2009,6 +2036,8 @@ function extractDocxInlineRuns(pNode, relsMap = {}, footnotesMap = {}, commentsM
                     highlight: docxRunHighlight(child) || inherited.highlight || null,
                     sizePt:    docxRunSizePt(child) || inherited.sizePt || null,
                 };
+                const script = (rPrEl && docxRunScript(rPrEl)) ?? inherited.script;
+                if (script) run.script = script;
                 if (href) run.href = href;
                 runs.push(run);
             } else if (local === 'hyperlink') {
@@ -2291,7 +2320,7 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
     // 색이 없을 때 이 맵으로 제목 색을 복원한다(basedOn 상속은 따라가지 않고 스타일 자체 값만 봄).
     const styleColorMap = {};
     const styleAlignMap = {};
-    // 스타일 ID → 그 스타일이 정의하는 글자 서식 전체({bold,italic,underline,strike,color,highlight}).
+    // 스타일 ID → 그 스타일이 정의하는 글자 서식 전체({bold,italic,underline,strike,script,color,highlight}).
     // 문자 스타일(w:rStyle, 예: "lbl2" = 굵게+#8A5A08)과 문단 스타일(w:pStyle, 예: "none1" =
     // 기울임+#8B95A1)은 서식을 run마다 반복하지 않고 styles.xml에만 두는 경우가 많다. 이 맵이
     // 없으면 그런 run은 서식 없는 검은 글자로 떨어진다(실제 원본에서 콜아웃 라벨 전체가 유실됨).
@@ -2349,6 +2378,8 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
                         if (docxDirectChildren(rPr, tag).length) fmt[key] = docxRunToggle(rPr, tag);
                     }
                     if (docxDirectChildren(rPr, 'dstrike').length && docxRunToggle(rPr, 'dstrike')) fmt.strike = true;
+                    const script = docxRunScript(rPr);
+                    if (script !== null) fmt.script = script;
                     const sizePt = docxRunSizePt(rPr);
                     if (sizePt) fmt.sizePt = sizePt;
                     const color = docxRunColor(rPr);
@@ -2562,7 +2593,7 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
     // (섹션 제목인 '제목 1'/Heading 1 등은 본문에 그대로 둔다 — 잘못된 제목 방지)
     const titleIdx = ir.blocks.findIndex(b => b.type === 'heading' && b.docTitle);
     if (titleIdx !== -1) {
-        ir.title = ir.blocks[titleIdx].text;
+        promoteHeading(ir, ir.blocks[titleIdx]);
         ir.blocks.splice(titleIdx, 1);
     }
     // docTitle 표시는 IR 밖으로 내보내지 않음 (렌더에 불필요)
@@ -2679,6 +2710,12 @@ function docxRunToggle(r, name) {
     const v = el.getAttributeNS(DOCX_NS, 'val') || el.getAttribute('w:val') || el.getAttribute('val');
     if (v == null || v === '') return true;   // 속성만 있고 val 없으면 on
     return !/^(0|false|none|off)$/i.test(v);
+}
+
+/** w:rPr의 위·아래 첨자(w:vertAlign@val). 적지 않았으면 null, baseline이면 '' */
+function docxRunScript(rPr) {
+    const el = docxDirectChildren(rPr, 'vertAlign')[0];
+    return el ? ({ superscript: 'super', subscript: 'sub' }[docxAttr(el, 'val', '')] || '') : null;
 }
 
 /** w:rPr 안의 글자 크기(w:sz@val, half-point) → pt | null */
@@ -2807,6 +2844,7 @@ function extractDocxParagraph(pNode, stylesMap = {}, footnotesMap = {}, relsMap 
     const withColor = (b) => {
         const out = headColor ? { ...b, color: headColor } : { ...b };
         if (hasBadgeRun || hasMath) out.runs = inlineRuns;
+        else Object.assign(out, headingScript(inlineRuns));
         return out;
     };
 
@@ -2843,7 +2881,7 @@ function extractDocxParagraph(pNode, stylesMap = {}, footnotesMap = {}, relsMap 
     const allBold = textRuns.length > 0 && textRuns.every(r => r.bold);
     const hasExtFmt = textRuns.some(r => r.color || r.underline || r.strike);
     if (allBold && !hasExtFmt) {
-        return { type: 'heading', level: 3, text };
+        return { type: 'heading', level: 3, text, ...headingScript(inlineRuns) };
     }
 
     const base = inlineRuns.length ? { type: 'para', runs: inlineRuns } : { type: 'para', text };
@@ -3215,6 +3253,7 @@ function pptxRuns(p, { links, palette }, bg = 'FFFFFF', base = '') {
             ...(flag('i') ? { italic: true } : {}),
             ...(!['none', ''].includes(pr?.getAttribute('u') || '') ? { underline: true } : {}),
             ...(!['noStrike', ''].includes(pr?.getAttribute('strike') || '') ? { strike: true } : {}),
+            ...(Number.parseFloat(pr?.getAttribute('baseline')) ? { script: Number.parseFloat(pr.getAttribute('baseline')) > 0 ? 'super' : 'sub' } : {}),
             ...(color && !isDefault && colorContrast(color, bg) >= PPTX_MIN_CONTRAST ? { color: `#${color}` } : {}),
             ...(href ? { href, ...(title ? { title } : {}) } : {}),
         });
@@ -3528,7 +3567,7 @@ async function collectPptxSpTreeItems(container, zip, relsMap, slideDir, imageCo
                 const inherited = isTitle || hasBuNone || hasBuAutoNum || hasBuChar ? '' : inheritedPptxBullet(child, ph, lvl, relsMap.inherited);
                 const bullet = !isTitle && !hasBuNone && (hasBuAutoNum || hasBuChar || inherited);
                 // 제목은 제목 서식이 따로 있다. 글만 옮기고, 모양을 맞추려고 나눈 줄은 잇는다.
-                if (isTitle) items.push({ kind: 'title', text: text.replace(/[ \t]*\n[ \t]*/g, ' ') });
+                if (isTitle) items.push({ kind: 'title', text: text.replace(/[ \t]*\n[ \t]*/g, ' '), ...headingScript(runs.map(run => ({ ...run, text: run.text.replace(/[ \t]*\n[ \t]*/g, ' ') }))) });
                 else if (bullet) items.push({ kind: 'listItem', text, runs, level: Math.max(0, Math.min(lvl, 2)), ordered: hasBuAutoNum || inherited === 'num' });
                 else items.push({ kind: 'para', text, ...(formatted ? { runs } : {}) });
             }
@@ -3701,7 +3740,7 @@ async function parsePptx(arrayBuffer, docType = 'plain') {
         for (const item of items) {
             if (item.kind === 'title') {
                 flushList();
-                ir.blocks.push({ type: 'heading', level: 3, text: item.text });
+                ir.blocks.push({ type: 'heading', level: 3, text: item.text, ...(item.runs ? { runs: item.runs } : {}) });
             } else if (item.kind === 'listItem') {
                 listBuf.push({
                     text: item.text,

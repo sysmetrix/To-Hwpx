@@ -17,7 +17,7 @@ export function fullFeatureIr() {
                 { text: '각주 앞' }, { text: '', footnote: '첫 각주 🚀' }, { text: ' 각주 뒤' },
                 { text: ' 굵게', bold: true }, { text: ' 기울임', italic: true }, { text: ' 밑줄', underline: true },
                 { text: ' 취소', strike: true }, { text: ' 색', color: '#C00000' }, { text: ' 코드', code: true },
-                { text: ' 링크', href: 'https://example.com/a' }, { text: '', footnote: '둘째 각주' },
+                { text: ' m' }, { text: '2', script: 'super' }, { text: ' CO' }, { text: '2', script: 'sub', bold: true, color: '#C00000' }, { text: ' 링크', href: 'https://example.com/a' }, { text: '', footnote: '둘째 각주' },
             ] },
             { type: 'para', text: '기호 ★ ☎ 이모지 🚀 한자 𠮷 제어\u0001문자\uD800제거' },
             { type: 'list', ordered: false, items: [

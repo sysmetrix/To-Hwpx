@@ -44,7 +44,7 @@
 
 - 포맷별 Parser는 원본 문법/파일 구조 해석만 담당한다. 외부·상대 리소스 확보와 포맷별 실패 복구는 해당 포맷 Resolver가 담당한다.
 - 공통 IR 정규화 이후 `js/hwpx.js`는 입력 확장자를 알지 못해야 한다. 같은 IR은 MD·HTML·DOCX 등 출처와 무관하게 같은 HWPX 구조를 만든다.
-- 공통 `para.runs[]`는 `{text,bold,italic,code,underline,strike,color,href,title}`를 사용한다. `href`가 없으면 기존 run XML과 동일해야 하며, URL 안전성 검사는 출처와 무관하게 공통 적용한다.
+- 공통 `para.runs[]`는 `{text,bold,italic,code,underline,strike,script,color,href,title}`를 사용한다. `script`는 `'super'`(위 첨자)나 `'sub'`(아래 첨자)이고, 첨자가 아니면 적지 않는다. `href`가 없으면 기존 run XML과 동일해야 하며, URL 안전성 검사는 출처와 무관하게 공통 적용한다.
 - 최종 `image` 블록은 `{type:'image',binName,mimeType,data,widthHwp,heightHwp,alt,title,sourceFormat}`이며 `data` 확보와 MIME/크기 검증을 끝낸 뒤 Renderer로 넘긴다. 미해결 `image-source`는 Renderer에 넘기지 않는다.
 - Markdown은 `parseMd()`를 동기로 유지하고, 비동기 data URL/원격 이미지 처리는 `fileToIR()` 뒤 `resolveMarkdownAssets()`에서만 한다. HTML 그림도 같은 함수로 푼다. IPYNB Markdown 셀도 `parseMd()`를 재사용하므로 함께 회귀 검사한다.
 - 공용 Renderer를 변경하면 전체 golden을 실행한다. Markdown Parser/Resolver만 변경해도 MD와 IPYNB를 함께 검사하고, 그림 패키징을 변경하면 DOCX 그림 게이트까지 반드시 실행한다.

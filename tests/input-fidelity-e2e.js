@@ -390,6 +390,14 @@ async function main() {
     await viewer.locator('#preview-ir .ir-image').first().waitFor({ state: 'visible' });
     const labels = await viewer.locator('#preview-ir .ir-image').allTextContents();
     check(labels[0]?.includes('[이미지: image1.emf]') && labels.some(text => text.includes('[이미지: 개체]')), '미리보기에 EMF의 자리와 이름', JSON.stringify(labels));
+    // 새 화면에서 첨자를 본다.
+    await viewer.reload({ waitUntil: 'domcontentloaded' });
+    await viewer.waitForFunction(() => window.__appReady);
+    await viewer.setInputFiles('#file-input', path.join(ROOT, 'tests/fixtures/script.md'));
+    await viewer.locator('#preview-before-btn').click();
+    await viewer.waitForFunction(() => document.querySelector('#preview-ir .ir-title sup'), null, { timeout: 15000 }).catch(() => {});
+    const shown = await viewer.locator('#preview-ir :is(.ir-title, h2, p, .ir-li, td, th) :is(sup, sub)').evaluateAll(els => els.map(el => (el.tagName === 'SUP' ? '^' : '_') + el.textContent).join(''));
+    check(shown === '^2_2^2_2^3^위^n^🚀2^2^2_4^2_2', '화면 미리보기의 위·아래 첨자', shown);
     await viewer.close();
 
     // ── IPYNB ──

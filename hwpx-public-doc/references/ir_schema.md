@@ -44,9 +44,11 @@ HWP·HWPX 입력은 원본 모양을 옮기려고 다음 값을 더 쓴다. 직�
 
 ## 글자 조각(run)
 
-`{text, bold, italic, underline, strike, code, color, href, title, footnote, equation}`
+`{text, bold, italic, underline, strike, script, code, color, href, title, footnote, equation}`
 
 - `color`는 `#RRGGBB`.
+- `script`는 `"super"`(위 첨자)나 `"sub"`(아래 첨자). 다른 값은 거절한다. 예: `[{"text": "CO"}, {"text": "2", "script": "sub"}]`. `²`·`₂` 같은 글자는 그대로 써도 된다.
+- 제목 블록은 `text`만 쓴다. 첨자가 있을 때만 `runs`를 함께 적으면 그 자리가 첨자가 된다. 문서 제목의 첨자는 최상위 `titleRuns`에 적고, 이은 글이 `title`과 다르면 무시한다.
 - `href`는 `http:`, `https:`, `mailto:`만 링크가 된다. 그 밖의 주소는 글만 남는다.
 - `footnote`는 각주에 들어갈 글이다.
 - `equation`은 한글 수식 스크립트이고 `text`에는 원문(LaTeX)을 둔다. Markdown의 `$…$`는 자동으로 바뀐다.

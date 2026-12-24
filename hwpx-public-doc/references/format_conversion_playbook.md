@@ -54,6 +54,16 @@ node tests/docx-real-convert.js "원본.docx" && node tests/docx-fidelity-score.
 - `$5`, `$10` 같은 금액과 한글이 섞인 `$…$`는 수식으로 보지 않는다(`looksLikeInlineMath`).
 - 낱말을 추가하면 한글에서 그려지는지 확인한다. `forall`은 한글 2024에서 "for"와 "all"로 갈라져 `∀` 글자를 직접 쓴다.
 
+## 위·아래 첨자 (v4.23.7)
+
+- 공통 run의 `script`(`super`·`sub`) 하나로 옮긴다. DOCX `w:vertAlign`(스타일 상속, `baseline`은 해제), HTML·Markdown·IPYNB `<sup>`·`<sub>`와 `vertical-align: super/sub`, PPTX `a:rPr@baseline`의 부호, XLSX `vertAlign`(칸 전체·부분), HWP·HWPX `hh:supscript`·`hh:subscript`에서 읽는다.
+- 렌더러는 동적 글자 모양 키의 첫 칸에 1(위)·2(아래)를 덧붙인다. 첨자가 없으면 키도 결과도 전과 같다. 이모지를 나눌 때도 이 칸이 따라간다.
+- 제목은 글만 옮기므로 첨자가 있을 때만 `headingScript()`가 글과 첨자로 된 `runs`를 붙인다. 문서 제목으로 올라가면 `ir.titleRuns`에 남는다.
+- 첨자 때문에 나뉜 링크는 링크 표시가 "주소 함께"일 때 주소를 마지막 조각 뒤에 한 번만 적는다.
+- Markdown·HTML로 내보낼 때는 `<sup>`·`<sub>`다. HWP 내보내기(rhwp)에서도 남는 것을 한글 2024에서 확인했다.
+- 옮기지 않는 것: 각주·머리말 글 안의 첨자, 올리고 내린 정도(%·pt), PPTX 마스터에서 물려받은 첨자, 구형 XLS의 첨자. `²`·`₂` 글자는 그대로 둔다.
+- 검증: `tests/fixtures/script.*`(DOCX·XLSX는 오피스가 저장, PPTX는 python-pptx로 만듦)를 `test:cli`가 HWPX로 바꾸고 되읽어 첨자 자리를 대조한다. HWP 왕복은 `test:hwp-input`이 본다.
+
 ## 읽기 쉬운 문서 점검 (v4.22.4)
 
 - `js/doc-check.js`의 `checkDocument(ir)`가 합친 칸, 표 안의 표, 제목·머리행 없는 표, 설명 없는 그림, 건너뛴 제목 단계를 센다. 변환 손실(`ir.notices`)과 섞지 않는다. 이것은 원본 작성에 대한 조언이다.
@@ -486,7 +496,7 @@ DrawOPS는 pdf.js가 내보내지 않으므로 숫자로 적을 수밖에 없다
 - `h1`-`h6`, `p`, `ul`, `ol`, `li`, `table`
 - 들여쓴 중첩 `ul/ol`의 항목 레벨과 `table`의 `rowspan/colspan`
 - `blockquote`(Markdown 인용구와 같은 HWPX 인용 문단)
-- `strong`, `em`, `code`, `u`, `ins`, `s`, `strike`, `del`
+- `strong`, `em`, `code`, `u`, `ins`, `s`, `strike`, `del`, `sup`, `sub`
 - 일부 글자색(`style="color:"`, `<font color>`)
 - (v4.16.12) `<li>` 항목의 인라인 서식과 링크 — `extractHtmlList()`가 `textContent`만 담아 목록 안의 굵게·기울임·글자색·링크가 통째로 사라졌다. Markdown 목록과 같은 공통 run 계약(`{text, runs}`)으로 함께 보존한다. **표 셀 안 링크는 여전히 미지원** — `hwpx.js`의 `buildCellBlockContent()`가 `href: undefined`로 명시적으로 끈다(공용 cell run 계약 설계 후 별도 릴리스).
 - (v4.16.10) `<a href>` 링크 — Markdown `link` 토큰과 같은 공통 run 계약(`href`/`title`)으로 보존해 HWPX 하이퍼링크 필드로 나간다. 허용 스킴은 `http:`, `https:`, `mailto:`, `#`이고 그 외는 표시 문자열만 남는다(IR 레벨 차단 + `hwpx.js`·preview 각자 재검증). 이전엔 `extractInlineRuns()`가 `<a>`를 일반 인라인 요소로만 훑어 **링크가 죽은 텍스트로만 남았다.**
@@ -560,7 +570,7 @@ DrawOPS는 pdf.js가 내보내지 않으므로 숫자로 적을 수밖에 없다
 - XLS/XLSX 입력은 최대 20MB, 시트마다 최대 20,000행·256열, 모두 합쳐 2,000,000셀, 작업자 실행 15초로 제한한다. 한도 초과는 일부를 조용히 자르지 않고 오류와 CSV 대안을 안내한다.
 - (v4.22.20) 칸 바탕색은 SheetJS가 풀어 준 `s.fgColor.rgb`(테마 색·농도 반영)를 쓴다. 무료판은 칸의 테두리와 글자 서식을 주지 않는다. 조건부 서식과 '표 서식'의 색은 파일의 칸에 적혀 있지 않아 옮기지 못한다.
 - (v4.23.4) 글자 서식은 작업자 안의 `lookReader()`가 읽는다. SheetJS는 서식 표(`workbook.Styles`의 `CellXf`·`Fonts`)는 주지만 칸의 서식 번호(`s`)는 버린다. `bookFiles: true`로 압축을 푼 시트 XML을 받아 번호만 정규식으로 다시 훑고, 칸마다 번호 하나(`Uint16Array`)로 넘긴다. 압축을 한 번 더 풀지 않고 메인 스레드도 막지 않는다.
-  - 옮기는 것: 글자 색(rgb·테마+농도·색 번호), 굵게, 기울임, 밑줄(두 줄 밑줄은 한 줄로), 취소선, 가로 맞춤(왼쪽·가운데·오른쪽), 한 칸의 부분 서식, 링크(`http`·`https`·`mailto`, `HYPERLINK("주소")` 수식 포함).
+  - 옮기는 것: 글자 색(rgb·테마+농도·색 번호), 굵게, 기울임, 밑줄(두 줄 밑줄은 한 줄로), 취소선, 위·아래 첨자, 가로 맞춤(왼쪽·가운데·오른쪽), 한 칸의 부분 서식, 링크(`http`·`https`·`mailto`, `HYPERLINK("주소")` 수식 포함).
   - 칸 값: 색만 다르면 `color`, 나머지는 `runs`, 맞춤은 `align`이다. `align`은 공용 칸 계약이라 어느 입력이든 쓸 수 있다. 맞춤이 '일반'이면 적지 않는다. 렌더러가 이미 숫자를 오른쪽에 둔다. 날짜와 논리값은 전처럼 왼쪽이다.
   - 자동(검정) 글자는 어두운 바탕 위에서도 검정으로 둔다. 엑셀에서도 검게 보이고, 색을 알면서 바꾸면 원본과 달라지기 때문이다. 흰 글자 추정은 서식을 읽지 못한 파일(구형 XLS, 100MB가 넘는 시트)에만 쓴다.
   - 흰색에 가까운 글자(밝기 240 이상)인데 칸 바탕색이 없으면 색을 뺀다. 조건부 서식·표 서식·그러데이션의 바탕은 옮기지 못해 흰 종이에 흰 글자가 된다.
@@ -669,7 +679,7 @@ DrawOPS는 pdf.js가 내보내지 않으므로 숫자로 적을 수밖에 없다
 
 - 문서 순서 기준 heading/paragraph 후보
 - 문단, 일부 정렬(center/right/justify)
-- bold, italic, underline, strike, text color, highlight, 탭, 수동 줄바꿈
+- bold, italic, underline, strike, 위·아래 첨자, text color, highlight, 탭, 수동 줄바꿈
 - 원본 페이지 크기·방향·여백과 styles.xml의 기본 글자 크기·줄 간격
 - (v4.16.3) 제목(heading) 글자색 — 1순위 직접 run의 `w:color`, 2순위 해당 문단 스타일 자체의 `w:rPr/w:color`(styles.xml). Word 제목 스타일은 색을 run마다 반복하지 않고 스타일 정의에만 두는 경우가 많아, 이전엔 직접 run 색이 없는 제목은 전부 검정으로 나왔음. 제목 스타일의 왼쪽 테두리(`w:pBdr`)는 아직 미지원 — 글자색만 옮겨진다.
 - (v4.16.5) 문단 배경(`w:pPr/w:shd@w:fill`, 표 셀이 아닌 문단 자체 음영) — "쉽게 말하면"류 콜아웃 박스가 흔히 쓰는 방식. 색상별로 동적 `paraPr`/`borderFill`을 만들어 인용구(quote)와 같은 왼쪽 강조선+배경 박스로 렌더한다(왼쪽 선 색은 고정 `#64748B`, 배경만 원본 색 사용). 원본에 테두리(`w:pBdr`)가 없는 문단 배경만 대상이며, 감지된 배경이 있는 문단은 목록 항목(`_list_item`)이거나 문서 제목(`docTitle`)이 아닌 경우에만 감싼다. 여러 문단에 걸친 콜아웃을 하나로 묶는 기능은 없음(원본이 이미 한 문단인 경우가 대부분).
@@ -766,7 +776,7 @@ DrawOPS는 pdf.js가 내보내지 않으므로 숫자로 적을 수밖에 없다
 - 이미지 binName은 `pptx-img${n}`을 쓴다(다른 포맷과 접두사가 겹치지 않게).
 - `js/app.js`의 `getConversionSummaryForExt()`도 `FORMAT_INFO.pptx`와 같은 말을 하는지 반드시 함께 확인한다. 표/그림 지원 추가 당시 이 함수 갱신을 누락해 포맷 카드에 "이미지가 제외된다"는 문구가 남았던 회귀가 있었다(v4.10.12에서 수정).
 - 본문 콘텐츠가 없는 빈 슬라이드라도 발표자 노트가 있으면 `슬라이드 N` 제목과 노트 문단을 출력한다. 본문과 노트가 모두 없을 때만 건너뛴다.
-- 제목의 글자색·링크, 글꼴·글자 크기, 형광펜, 위·아래 첨자, 그러데이션 채우기, 표 스타일의 줄무늬·첫 열·합계 행 색, 칸 안 글머리표, 도형 전체에 건 링크는 옮기지 않는다. 표 칸에 직접 준 왼쪽 맞춤도 렌더러 기본(머리행 가운데, 숫자 오른쪽)을 따른다.
+- 제목의 글자색·링크, 글꼴·글자 크기, 형광펜, 그러데이션 채우기, 표 스타일의 줄무늬·첫 열·합계 행 색, 칸 안 글머리표, 도형 전체에 건 링크는 옮기지 않는다. 표 칸에 직접 준 왼쪽 맞춤도 렌더러 기본(머리행 가운데, 숫자 오른쪽)을 따른다.
 - `tests/fixtures/office.pptx`와 `tests/fixtures/text-style.pptx`(글자 서식·링크·어두운 배경·표 색)는 PowerPoint 2024가 저장한 파일이다(v4.22.23, v4.23.1). Keynote·Google Slides가 내보낸 PPTX로는 아직 검증하지 않았다.
 
 검증:

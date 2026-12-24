@@ -330,7 +330,7 @@ const IR_SCHEMA_DOC = {
         para: {
             type: 'para',
             text: 'string — 평문일 때',
-            runs: "Run[] — 서식이 있을 때. {text, bold, italic, code, underline, strike, color, href, title, footnote, equation}. footnote는 각주 글, equation은 한글 수식 스크립트(text에는 원문)",
+            runs: "Run[] — 서식이 있을 때. {text, bold, italic, code, underline, strike, script, color, href, title, footnote, equation}. script는 \"super\"(위 첨자)나 \"sub\"(아래 첨자), footnote는 각주 글, equation은 한글 수식 스크립트(text에는 원문)",
         },
         list: {
             type: 'list',

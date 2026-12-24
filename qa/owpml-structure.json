@@ -1,5 +1,5 @@
 {
- "source": "hwpxlib testFile (neolord0/hwpxlib, Apache-2.0)에서 관찰한 요소 관계·속성·열거값. 문서 내용은 포함하지 않는다.",
+ "source": "hwpxlib testFile (neolord0/hwpxlib, Apache-2.0)에서 관찰한 요소 관계·속성·열거값. hh:subscript는 한글 2024가 저장한 파일에서 확인했다. 문서 내용은 포함하지 않는다.",
  "samples": 49,
  "elements": [
   "->hh:head",
@@ -30,6 +30,7 @@
   "hh:charPr>hh:shadow",
   "hh:charPr>hh:spacing",
   "hh:charPr>hh:strikeout",
+  "hh:charPr>hh:subscript",
   "hh:charPr>hh:supscript",
   "hh:charPr>hh:underline",
   "hh:charProperties>hh:charPr",

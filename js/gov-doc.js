@@ -191,8 +191,11 @@ export function applyGovDocStructure(ir) {
             }
         }
 
+        let at = 0;
         for (const g of groups) {
-            out.push(classifyLine({ type: 'para', text: g }, g, depthOf, state, report));
+            const runs = scriptRunsOf(block.runs, g, at);
+            if (runs) at = runs.end;
+            out.push(classifyLine({ type: 'para', text: g, ...(runs ? { runs: runs.parts } : {}) }, g, depthOf, state, report));
         }
     }
 
@@ -205,7 +208,11 @@ export function applyGovDocStructure(ir) {
     // 제목을 찾았으면 문서 제목으로 승격한다. 파서가 첫 줄(기관명)을
     // 제목으로 잡아 두는 경우가 많은데, 공문에서 문서를 대표하는 것은
     // 기관명이 아니라 제목이다.
-    if (report.subject) ir.title = report.subject;
+    if (report.subject) {
+        ir.title = report.subject;
+        if (report.subjectRuns) ir.titleRuns = report.subjectRuns;
+    }
+    delete report.subjectRuns;
 
     return { ir, report };
 }
@@ -276,8 +283,11 @@ function applyElementRoles(blocks, report) {
                 block.type = 'heading';
                 block.level = 1;
                 block.text = el.value || text;
+                const { parts } = scriptRunsOf(block.runs, block.text, Array.from(text.slice(0, text.lastIndexOf(block.text))).length) || {};
                 delete block.runs;
+                if (parts) block.runs = parts;
                 report.subject = block.text;
+                report.subjectRuns = parts;
             }
             continue;
         }
@@ -291,6 +301,29 @@ function applyElementRoles(blocks, report) {
 
         if (sawBody) block.govZone = 'body';
     }
+}
+
+/**
+ * 문단에서 떼어 낸 글(text)의 자리를 찾아 첨자를 되살린다. 줄바꿈을 빈칸으로 이은 것은 같은 글로 본다.
+ * @returns {{parts:object[], end:number}|null} 첨자가 있는 문단이 아니거나 자리를 못 찾으면 null
+ */
+function scriptRunsOf(runs, text, from = 0) {
+    if (!Array.isArray(runs) || !runs.some(run => run.script)) return null;
+    const chars = runs.flatMap(run => Array.from(run.text || '', char => ({ char, script: run.script })));
+    let at = from;
+    const parts = [];
+    for (const char of Array.from(text)) {
+        let script;
+        if (char.trim()) {
+            while (at < chars.length && !chars[at].char.trim()) at++;
+            if (chars[at]?.char !== char) return null;
+            script = chars[at++].script;
+        }
+        const last = parts.at(-1);
+        if (last && last.script === script) last.text += char;
+        else parts.push({ text: char, ...(script ? { script } : {}) });
+    }
+    return { parts, end: at };
 }
 
 /** 한 줄(또는 한 문단)을 분류해 깊이·역할을 붙인다. */

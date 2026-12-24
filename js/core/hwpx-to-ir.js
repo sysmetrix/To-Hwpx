@@ -347,6 +347,7 @@ function readCharProperties(headerDoc, own = false, source = null) {
             // 한글은 쓰지 않는 밑줄·취소선도 NONE으로 적어 둔다. 취소선은 3D로 적는 판도 있다.
             underline: childElements(cp, 'underline').some(el => el.getAttribute('type') !== 'NONE'),
             strike: childElements(cp, 'strikeout').some(el => !['NONE', '3D'].includes(el.getAttribute('shape'))),
+            script: childElements(cp, 'supscript').length ? 'super' : childElements(cp, 'subscript').length ? 'sub' : null,
             color: color && color !== '#000000' ? color : null,
             heightHwp: Number(cp.getAttribute('height')) || null,
             ...(source ? {
@@ -425,6 +426,7 @@ function readRuns(paraEl, charMap, boldFaceIds, source = null) {
             if (fmt.italic) run.italic = true;
             if (fmt.underline) run.underline = true;
             if (fmt.strike) run.strike = true;
+            if (fmt.script) run.script = fmt.script;
             // 바탕색이 없는 곳의 흰 글자는 옮기면 보이지 않는다(바탕은 글상자·문단 배경에 있었다).
             if (fmt.color && !(source && !source.filled && !fmt.highlight && fmt.color === '#FFFFFF')) run.color = fmt.color;
             if (fmt.code) run.code = true;
@@ -574,7 +576,7 @@ function readMarkerMeta(text) {
 // ─────────────────────────────────────────────────────────────────────────
 
 /** 칸을 runs로 돌려줄 만한 서식 */
-const RUN_MARKS = ['bold', 'italic', 'underline', 'strike', 'code', 'color', 'href', 'footnote', 'equation'];
+const RUN_MARKS = ['bold', 'italic', 'underline', 'strike', 'script', 'code', 'color', 'href', 'footnote', 'equation'];
 
 /**
  * 표를 되돌린다.
@@ -713,7 +715,7 @@ function readSourceRuns(p, charMap, boldFaceIds, source, markerApart = false) {
     source.measure(p, runs, markerApart);
     const marker = source.own ? '' : source.marker(p);
     if (markerApart) return { runs, marker };
-    return marker && runsToText(runs).trim() ? [{ ...runs[0], text: `${marker} `, footnote: undefined, equation: undefined }, ...runs] : runs;
+    return marker && runsToText(runs).trim() ? [{ ...runs[0], text: `${marker} `, script: undefined, footnote: undefined, equation: undefined }, ...runs] : runs;
 }
 
 /** 블록에 든 글을 줄 단위로 편다. 칸의 `text`는 미리보기와 비교에 쓴다. */
@@ -969,7 +971,7 @@ export async function hwpxToIr(input, options = {}) {
         if (read?.marker && role.kind !== 'list') {
             const prefix = `${read.marker} `;
             blocks.push({ type: role.kind === 'heading' ? 'heading' : 'para', ...(role.kind === 'heading' ? { level: role.level, keepRunFormat: true } : {}), ...shape,
-                text: prefix + text, runs: [{ ...runs[0], text: prefix, footnote: undefined, equation: undefined }, ...runs] });
+                text: prefix + text, runs: [{ ...runs[0], text: prefix, script: undefined, footnote: undefined, equation: undefined }, ...runs] });
             if (hasObjects) pushObjects();
             continue;
         }

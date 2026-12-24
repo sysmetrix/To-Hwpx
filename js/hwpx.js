@@ -560,15 +560,16 @@ function buildHeaderXml(fontName, basePt, customBfMap = new Map(), imageBlocks =
         const same = value => FONT_LANGS.map(() => value);
         const boldTag   = (bold   && (face || !boldFn)) ? '\n        <hh:bold/>'   : '';
         const italicTag = italic ? '\n        <hh:italic/>' : '';
-        // OWPML CharShape 순서: ...offset → bold → italic → underline → strikeout
+        // OWPML CharShape 순서: ...offset → bold → italic → underline → strikeout → (outline → shadow) → supscript·subscript
         const underlineTag = opts.underline ? `\n        <hh:underline type="BOTTOM" shape="SOLID" color="${color}"/>` : '';
         const strikeTag    = opts.strike    ? `\n        <hh:strikeout shape="SOLID" color="${color}"/>` : '';
+        const scriptTag    = opts.script    ? `\n        <hh:${opts.script === 'super' ? 'supscript' : 'subscript'}/>` : '';
         return `      <hh:charPr id="${id}" height="${height}" textColor="${color}" shadeColor="${shadeColor}" useFontSpace="0" useKerning="0" symMark="NONE" borderFillIDRef="1">
         <hh:fontRef ${perLang(face ? face.fonts.map(name => sourceFontId.get(name)) : same(fi))}/>
         <hh:ratio ${perLang(face?.ratio || same(100))}/>
         <hh:spacing ${perLang(face?.spacing || same(0))}/>
         <hh:relSz ${perLang(face?.relSz || same(100))}/>
-        <hh:offset ${perLang(face?.offset || same(0))}/>${boldTag}${italicTag}${underlineTag}${strikeTag}
+        <hh:offset ${perLang(face?.offset || same(0))}/>${boldTag}${italicTag}${underlineTag}${strikeTag}${scriptTag}
       </hh:charPr>`;
     };
 
@@ -627,7 +628,7 @@ ${[...customCharMap.entries()].map(([key, cid]) => {
     const [flags, color, height, highlight, emoji, typeface] = String(key).split('|');
     return charBase(cid, height ? +height : sz.body, flags[0] === '1', flags[1] === '1',
         emoji === 'E' ? emojiFontId : null,
-        { underline: flags[2] === '1', strike: flags[3] === '1', color, highlight, typeface: typeface ? typefaces[typeface] : null });
+        { underline: flags[2] === '1', strike: flags[3] === '1', script: { 1: 'super', 2: 'sub' }[flags[4]], color, highlight, typeface: typeface ? typefaces[typeface] : null });
 }).join('\n')}
     </hh:charProperties>
     <hh:tabProperties itemCnt="${1 + tabIds.size}"><hh:tabPr id="0" autoTabLeft="0" autoTabRight="0"/>${[...tabIds].map(([key, id]) => {
@@ -1012,18 +1013,38 @@ function hasTypeface(run, context) {
     return run.typeface != null && !!context.typefaces?.[run.typeface];
 }
 
-function runNeedsExtChar(run, context) {
+const SCRIPTS = ['super', 'sub'];
+const hasScript = runs => Array.isArray(runs) && runs.some(run => run?.text && SCRIPTS.includes(run.script));
+
+/** 문장 안 코드와 "글만 남긴" 링크는 고정 글자 모양을 쓴다. 첨자가 붙으면 같은 모양을 동적 글자 모양으로 만든다. */
+function scriptedRun(run, context) {
+    if (!SCRIPTS.includes(run.script)) return run;
+    if (run.code) return { ...INLINE_CODE_STYLE, height: context.codeHeightHwp, script: run.script };
+    if (run.href && context.plainLinks) return { bold: run.bold, italic: run.italic, script: run.script };
+    return run;
+}
+
+/** 첨자가 있는 문서 제목의 runs. 제목을 다른 글로 바꿨으면 쓰지 않는다. */
+export function titleScriptRuns(ir) {
+    const flat = text => String(text || '').replace(/\s+/g, ' ').trim();
+    const runs = ir?.titleRuns;
+    return hasScript(runs) && flat(runs.map(run => run.text || '').join('')) === flat(ir.title) ? runs : null;
+}
+
+function runNeedsExtChar(source, context) {
+    const run = scriptedRun(source, context);
     const color = run.href && !run.color ? '#0563C1' : run.color;
     const hasColor = color && /^#[0-9A-Fa-f]{6}$/.test(color) && color.toUpperCase() !== '#000000';
     const hasHighlight = run.highlight && /^#[0-9A-Fa-f]{6}$/.test(run.highlight);
     const h = runHeightHwp(run);
     const hasSize = h > 0 && h !== context.baseHeightHwp;
-    return !!(run.emoji || run.href || run.underline || run.strike || hasColor || hasHighlight || hasSize || hasTypeface(run, context));
+    return !!(run.emoji || SCRIPTS.includes(run.script) || run.href || run.underline || run.strike || hasColor || hasHighlight || hasSize || hasTypeface(run, context));
 }
 
-/** 확장 charPr 시그니처 키: "bold italic underline strike | #RRGGBB | height"
+/** 확장 charPr 시그니처 키: "bold italic underline strike [첨자 1=위 2=아래] | #RRGGBB | height"
  *  height 비움 = 본문 크기. 제목 색 보존 시 제목 크기(HWPUNIT)를 함께 넣어 구분한다. */
-function extCharKey(run, context) {
+function extCharKey(source, context) {
+    const run = scriptedRun(source, context);
     const rawColor = run.href && !run.color ? '#0563C1' : run.color;
     const color = (rawColor && /^#[0-9A-Fa-f]{6}$/.test(rawColor)) ? rawColor.toUpperCase() : '#000000';
     const highlight = (run.highlight && /^#[0-9A-Fa-f]{6}$/.test(run.highlight))
@@ -1032,7 +1053,7 @@ function extCharKey(run, context) {
     const underline = run.href || run.underline;
     const h = runHeightHwp(run);
     const height = h && h !== context.baseHeightHwp ? h : '';
-    return `${run.bold ? 1 : 0}${run.italic ? 1 : 0}${underline ? 1 : 0}${run.strike ? 1 : 0}|${color}|${height}|${highlight}|${run.emoji ? 'E' : ''}${hasTypeface(run, context) ? `|${run.typeface}` : ''}`;
+    return `${run.bold ? 1 : 0}${run.italic ? 1 : 0}${underline ? 1 : 0}${run.strike ? 1 : 0}${{ super: 1, sub: 2 }[run.script] || ''}|${color}|${height}|${highlight}|${run.emoji ? 'E' : ''}${hasTypeface(run, context) ? `|${run.typeface}` : ''}`;
 }
 
 function normalizeSafeHyperlink(raw) {
@@ -1070,10 +1091,10 @@ function buildHyperlinkEnd(ids) {
 }
 
 /**
- * 인라인 runs 배열(bold/italic/code/underline/strike/color 플래그) → 단락 XML
+ * 인라인 runs 배열(bold/italic/code/underline/strike/color/script 플래그) → 단락 XML
  * parsers.js extractInlineRuns()가 생성한 runs 배열을 처리한다.
  * charPr ID: 0=본문, 6=코드, 7=본문bold, 8=본문italic, 9=본문bold+italic,
- *            10~ = 동적 확장(밑줄/취소선/글자색) — customCharMap 조회.
+ *            10~ = 동적 확장(밑줄/취소선/글자색/첨자) — customCharMap 조회.
  * run.footnote 가 있으면 그 자리에 각주 컨트롤 run을 넣는다.
  */
 /**
@@ -1098,7 +1119,7 @@ function buildParaRuns(runs, paraId = '0', customCharMap = new Map(), options = 
     const pid = nextParaId(context);
     const linkStyle = normalizeLinkStyle(options.linkStyle);
     let runsXml = '';
-    for (const run of (runs || [])) {
+    for (const [index, run] of (runs || []).entries()) {
         if (run.footnote) {
             // 각주 번호는 원문에서 표시가 있던 자리에 온다.
             runsXml += buildFootnoteRun(run.footnote, context);
@@ -1110,13 +1131,16 @@ function buildParaRuns(runs, paraId = '0', customCharMap = new Map(), options = 
         }
         if (!run.text) continue;
         const href = normalizeSafeHyperlink(run.href);
-        const visibleText = href && linkStyle === 'url' && !String(run.text).includes(href)
-            ? `${run.text} (${href})`
-            : run.text;
+        const scripted = SCRIPTS.includes(run.script);
+        const next = runs[index + 1];
+        // 첨자 때문에 나뉜 링크는 주소를 마지막 조각 뒤에 한 번만 적는다.
+        const continues = href && next?.text && next.href === run.href && (scripted || SCRIPTS.includes(next.script));
+        const address = href && linkStyle === 'url' && !continues && !String(run.text).includes(href) ? ` (${href})` : '';
+        const visibleText = scripted ? run.text : run.text + address;
         let cId = '0';
-        if (run.code) {
+        if (run.code && !scripted) {
             cId = '13';   // 6은 검은 상자용 흰 글자라 본문에서 보이지 않는다
-        } else if (href && linkStyle === 'plain') {
+        } else if (href && linkStyle === 'plain' && !scripted) {
             if (run.bold && run.italic) cId = '9';
             else if (run.bold) cId = '7';
             else if (run.italic) cId = '8';
@@ -1130,7 +1154,7 @@ function buildParaRuns(runs, paraId = '0', customCharMap = new Map(), options = 
         } else if (run.italic) {
             cId = '8';
         }
-        const body = textRuns(visibleText, cId, context);
+        const body = textRuns(visibleText, cId, context) + (scripted && address ? textRuns(address, '0', context) : '');
         if (href) {
             const ids = nextHyperlinkIds(context);
             runsXml += buildHyperlinkBegin(href, ids);
@@ -1279,7 +1303,7 @@ function removeHrSpacerBlanks(blocks) {
  *   annual: 상단 #126E3A / 하단 좌 #724598(129.93mm)·우 #FFD900(39.93mm)        (2열)
  * @param {string} style  'basic' | 'unit' | 'annual'
  */
-function buildCoverTable(style, titleText, contentWidthHwp = 48000, context) {
+function buildCoverTable(style, titleText, contentWidthHwp = 48000, context, titleParagraph = null) {
     const pid   = nextParaId(context);
     // 총높이 22.96mm 통일. 색띠 높이는 style별(단위 1.91 / 그 외 1.35), 이름칸 8.22mm,
     // 중간 제목칸은 나머지(= 22.96 - 색띠×2 - 8.22)로 역산.
@@ -1299,7 +1323,7 @@ function buildCoverTable(style, titleText, contentWidthHwp = 48000, context) {
         `<hp:cellSz width="${w}" height="${h}"/><hp:cellMargin left="280" right="280" top="0" bottom="0"/></hp:tc>`;
 
     const band = () => buildBlankPara('12', context);                                       // 1pt 빈줄(띠 높이 최소화)
-    const titlePara = titleText ? buildPara(titleText, '1', '7', context) : buildBlankPara('0', context);// H1 가운데
+    const titlePara = titleText ? (titleParagraph?.('7') || buildPara(titleText, '1', '7', context)) : buildBlankPara('0', context);// H1 가운데
     const nameContent = buildPara('[팀명 / 이름]', '7', '13', context);                     // 모든 스타일 공통, 굵게 우측
     const nameBf = '17';                                                           // 하단 점선(0.12mm)
 
@@ -1972,14 +1996,15 @@ async function buildSection(ir, marginsHwp, paperKey, landscape = false, customB
     const coverStyle = docType === 'titleblock' ? 'basic'
                      : docType === 'cover-unit' ? 'unit'
                      : docType === 'cover-annual' ? 'annual' : null;
+    const titleParagraph = paraId => context.titleRuns && buildParaRuns(context.titleRuns, paraId, customCharMap, options);
     if (coverStyle) {
-        parts.push(buildCoverTable(coverStyle, titleText, contentWidthHwp, context));
+        parts.push(buildCoverTable(coverStyle, titleText, contentWidthHwp, context, titleParagraph));
         const today = new Date();
         const dateStr = `${today.getFullYear()}년 ${today.getMonth() + 1}월 ${today.getDate()}일`;
         parts.push(buildPara(dateStr, '0', '13', context));   // 작성일: 표 밖 바로 아래, 우측 정렬(paraPr 13)
         parts.push(buildBlankPara('0', context));
     } else if (titleText && options.renderDocumentTitle !== 'metadata' && (options.renderDocumentTitle !== false || !titleAlreadyInBody)) {
-        parts.push(buildPara(titleText, '1', '12', context));   // 제목: H1 + 가운데 정렬(paraPr 12)
+        parts.push(titleParagraph('12') || buildPara(titleText, '1', '12', context));   // 제목: H1 + 가운데 정렬(paraPr 12)
         parts.push(buildBlankPara('0', context));  // 제목 아래 빈 줄
     }
 
@@ -2325,6 +2350,13 @@ export async function buildHwpx(ir, fontName = '휴먼명조', fontSize = 12, ma
         1: _headingSizes.h1, 2: _headingSizes.h2, 3: _headingSizes.h3,
         4: _headingSizes.h4, 5: _headingSizes.h5, 6: _headingSizes.h6,
     }[lvl] || _headingSizes.body);
+    renderContext.codeHeightHwp = _headingSizes.code;
+    renderContext.plainLinks = normalizeLinkStyle(buildOptions.linkStyle) === 'plain';
+    const titleRuns = titleScriptRuns(ir);
+    if (titleRuns) {
+        renderContext.titleRuns = titleRuns.map(({ text, script }) => ({ text, script, bold: true, height: _headingSizes.h1 }));
+        renderContext.titleRuns.forEach(addExtChar);
+    }
     const scanCellCharProps = (blocks, isHeader, fallbackColor) => {
         for (const block of (blocks || [])) {
             if (block.type === 'para') {
@@ -2336,7 +2368,11 @@ export async function buildHwpx(ir, fontName = '휴먼명조', fontSize = 12, ma
                     for (const run of (item.runs || [])) {
                         if (run.text) addExtChar({ ...run, bold: isHeader || run.bold, color: run.color || fallbackColor });
                     }
+                    // 칸 안의 목록은 머리행의 굵기와 칸 색을 받지 않고 그려진다.
+                    if (hasScript(item.runs)) item.runs.filter(run => run.text).forEach(addExtChar);
                 }
+            } else if (block.type === 'heading') {
+                if (hasScript(block.runs)) scanCharProps([block]);
             } else if (block.type === 'blank') {
                 if (block.sizePt) addExtChar({ sizePt: block.sizePt });
             } else if (block.type === 'quote') {
@@ -2351,14 +2387,14 @@ export async function buildHwpx(ir, fontName = '휴먼명조', fontSize = 12, ma
             if (block.type === 'para' && Array.isArray(block.runs)) {
                 for (const run of block.runs) if (run.text) addExtChar(run);
             } else if (block.type === 'heading') {
-                // 제목 안에 인라인 배지(배경색 run)가 있으면 run별 서식을 보존해야 한다.
+                // 제목 안에 인라인 배지(배경색 run)나 첨자가 있으면 run별 서식을 보존해야 한다.
                 // 배지 없이 한 가지 색이면 기존처럼 문단 전체를 charPr 하나로 낸다.
                 const badgeRuns = (block.runs || []).filter(r => r.text);
                 if (block.keepRunFormat && buildOptions.preserveSourceTypography) {
                     // 원본 제목의 글자 크기·굵기를 그대로 쓴다. 한글의 개요 문단은 본문과 같은 크기인 경우가 많다.
                     renderContext.headingOverrides.set(block, { runs: badgeRuns });
                     for (const run of badgeRuns) addExtChar(run);
-                } else if (badgeRuns.some(r => r.highlight)) {
+                } else if (badgeRuns.some(r => r.highlight) || hasScript(badgeRuns)) {
                     const height = headingHeightHwp(block.level || 1);
                     const runs = badgeRuns.map(r => ({
                         ...r, bold: true, color: r.color || block.color || null, height,

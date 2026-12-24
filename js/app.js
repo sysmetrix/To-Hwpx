@@ -13,8 +13,8 @@
 
 // [B1 ES 모듈 Phase 1] parsers.js / hwpx.js 공개 API import
 // 자체 호스팅 JSZip/marked/XLSX는 classic <script>로 로드된 window 전역을 사용
-import { fileToIR, readRows, parseMd, parseHtml, parseTxt, parseCsv, parseJson } from './parsers.js';
-import { buildHwpx, isNumericCell } from './hwpx.js';
+import { fileToIR, readRows, parseMd, parseHtml, parseTxt, parseCsv, parseJson, promoteHeading } from './parsers.js';
+import { buildHwpx, isNumericCell, titleScriptRuns } from './hwpx.js';
 import {
     deleteDirectInputDraft, detectDirectInput, diagnoseDirectInput, DIRECT_INPUT_LIMITS,
     draftRecoveryEnabled, loadDirectInputDraft, saveDirectInputDraft, setDraftRecoveryEnabled,
@@ -1108,7 +1108,7 @@ function restoreTitleToBodyIfNeeded(ir, titleText, finalTitle) {
     if (!text || text === normalizeTitleCandidate(finalTitle)) return;
     if (!Array.isArray(ir.blocks)) ir.blocks = [];
     const alreadyInBody = ir.blocks.some(block => blockTitleText(block) === text);
-    if (!alreadyInBody) ir.blocks.unshift({ type: 'heading', level: 1, text });
+    if (!alreadyInBody) ir.blocks.unshift({ type: 'heading', level: 1, text, ...(titleScriptRuns(ir) ? { runs: ir.titleRuns } : {}) });
 }
 
 function blockTitleText(block) {
@@ -1144,7 +1144,7 @@ function applyDocumentTitlePolicy(ir, file, customTitle, titleSource, titleBodyP
         const target = normalizeTitleCandidate(titleText);
         const idx = ir.blocks.findIndex(block =>
             block?.type === 'heading' && blockTitleText(block) === target);
-        if (idx >= 0) ir.blocks.splice(idx, 1);
+        if (idx >= 0) promoteHeading(ir, { text: ir.title, runs: ir.blocks.splice(idx, 1)[0].runs });
     };
     if (direct) {
         restoreTitleToBodyIfNeeded(ir, parsedTitle, direct);
@@ -1165,7 +1165,7 @@ function applyDocumentTitlePolicy(ir, file, customTitle, titleSource, titleBodyP
     }
 
     if (firstTitle) {
-        ir.title = firstTitle.text;
+        promoteHeading(ir, { text: firstTitle.text, runs: firstTitle.block.runs });
         removeFirstHeadingFromBody(firstTitle.text);
         return;
     }
@@ -1398,6 +1398,7 @@ const FORMAT_INFO = {
         features: [
             '제목(H1~H6), 문단, 목록, 표, 코드블록, 클릭 가능한 본문 링크를 중심으로 보존',
             '구두점에 붙은 **굵게**·따옴표·앰퍼샌드(&)·부등호(<,>)도 정확히 처리',
+            'HTML sup·sub 태그로 적은 위·아래 첨자 유지',
             'GitHub Flavored Markdown 표와 머리행, 순서/비순서 목록, 태스크리스트(☑/□) 지원',
             '코드블록(검정 배경·흰 글자), 인라인 코드, 인용구(왼쪽 선·옅은 배경) 지원',
             'PNG/JPEG/GIF/BMP/WebP data URL과 CORS가 허용된 원격 이미지를 HWPX 그림으로 삽입',
@@ -1413,7 +1414,7 @@ const FORMAT_INFO = {
         tech: 'DOMParser API → DOM 트리 순회 → IR → HWPX',
         features: [
             'h1~h6, p, ul/ol, table, blockquote, strong/em, code 등 문서형 태그 중심 지원',
-            '밑줄, 취소선, 일부 글자색처럼 텍스트에 붙은 인라인 서식 일부 보존',
+            '밑줄, 취소선, 위·아래 첨자, 일부 글자색처럼 텍스트에 붙은 인라인 서식 일부 보존',
             '들여쓴 중첩 목록과 표의 rowspan/colspan 병합 구조 보존',
             '본문과 표 칸의 그림을 원래 순서와 표시 크기로 옮기고 그림 설명(figcaption)도 보존 — 문서에 삽입된 그림과 접근이 허용된 인터넷 그림(PNG/JPEG/GIF/BMP/WebP)',
             '일반적으로 HTML 변환은 CSS 화면 배치보다 본문 의미 구조 보존이 우선',
@@ -1428,7 +1429,7 @@ const FORMAT_INFO = {
         features: [
             '잘못된 자식 순서·소수 twip·undefined 속성·sectPr 위치를 감사하고 안전한 항목 자동 복구',
             '원본 용지·방향·여백과 기본 글자 크기·줄 간격, 제목·문단·번호·글머리 목록 추출',
-            '굵게/기울임/밑줄/취소선/글자색·강조색, 가운데·오른쪽 정렬 일부 보존',
+            '굵게/기울임/밑줄/취소선/위·아래 첨자/글자색·강조색, 가운데·오른쪽 정렬 일부 보존',
             '표 폭·열 비율·정렬·셀 여백·다중 문단·수동 줄바꿈과 가로·세로 병합 보존',
             '구역마다 다른 용지 방향·여백·머리글/바닥글·쪽 번호와 다단, 쪽 나눔·단 나눔 보존',
             '첫 쪽·짝수 쪽이 다른 머리글/바닥글의 글과 쪽 번호(머리글이 없는 표지 포함)',
@@ -1447,7 +1448,7 @@ const FORMAT_INFO = {
         tech: 'OLE2(HWP5)이면 @rhwp/core(WASM) 엔진이 HWPX 구조로 바꾸고, ZIP(HWPX)이면 바로 읽음 → 표·그림·문단 모양을 IR로 정리 → HWPX',
         features: [
             '표: 가로·세로 병합, 열 너비, 테두리, 칸 바탕색, 표 안의 표와 그림',
-            '문단: 자동 번호와 글머리표, 들여쓰기, 정렬, 줄 간격, 글자 크기·색·굵게·밑줄, 링크',
+            '문단: 자동 번호와 글머리표, 들여쓰기, 정렬, 줄 간격, 글자 크기·색·굵게·밑줄·위아래 첨자, 링크',
             '문서: 용지·여백, 구역, 다단, 머리말·꼬리말, 쪽 번호, 각주·미주, 본문 그림',
             '암호 보호·손상 파일은 다시 저장하는 방법을 안내',
             '일반적으로 한글 문서는 한컴오피스에서 HWPX로 저장하는 편이 서식까지 보존되어 가장 안전',
@@ -1491,7 +1492,7 @@ const FORMAT_INFO = {
         features: [
             'CSV 전체 데이터 또는 XLSX의 보이는 시트를 모두 HWPX 표로 변환(시트 이름은 제목으로)',
             '엑셀에서 병합한 칸은 병합한 그대로, 칸 바탕색과 열 너비 비율도 유지',
-            'XLSX 칸의 글자 색·굵게·기울임·밑줄·취소선·가로 맞춤과 웹·메일 링크를 유지(한 칸의 일부만 꾸민 글 포함)',
+            'XLSX 칸의 글자 색·굵게·기울임·밑줄·취소선·위아래 첨자·가로 맞춤과 웹·메일 링크를 유지(한 칸의 일부만 꾸민 글 포함)',
             'XLSX의 차트는 한글에서 편집할 수 있는 차트로, 그림은 그림으로 옮겨 그 시트의 표 아래에 배치',
             '첫 행을 표 머리행으로 처리하고 기본 표 테두리 적용',
             '빈 셀, 긴 텍스트, 한글·영문·특수문자 처리',
@@ -1534,7 +1535,7 @@ const FORMAT_INFO = {
         features: [
             '슬라이드 순서대로 제목·본문 텍스트를 문서로 정리',
             '제목 placeholder는 제목으로, 글머리 기호가 있는 문단은 목록으로 변환(레이아웃에서 물려받은 글머리 포함)',
-            '굵게·기울임·밑줄·취소선·글자색과 웹·메일 링크를 유지. 흰 종이에서 읽기 어려운 밝은 글자색은 검은 글자로',
+            '굵게·기울임·밑줄·취소선·위아래 첨자·글자색과 웹·메일 링크를 유지. 흰 종이에서 읽기 어려운 밝은 글자색은 검은 글자로',
             '슬라이드 안 표(가로/세로 병합 포함)를 HWPX 표로 변환하고 칸 바탕색과 머리행 색, 칸 안 문단과 가운데·오른쪽 맞춤을 유지',
             'PNG/JPG/GIF/BMP/EMF/WMF 슬라이드 그림을 HWPX 그림으로 변환',
             '차트는 색을 살린 한글 차트와 값 표로, 스마트아트는 글 목록으로. 폭포처럼 새로 나온 차트는 파일에 든 미리 보기 그림으로',
@@ -3371,7 +3372,7 @@ function renderPastePreview(force = false) {
         // eslint-disable-next-line no-unsanitized/property -- escHtml(ir.title) and irBlocksToHtml() apply escHtml() to all user content
         output.innerHTML = `
             <div class="paste-preview-doc">
-                ${ir.title && ir.title.trim() ? `<h4>${escHtml(ir.title.trim())}</h4>` : ''}
+                ${ir.title && ir.title.trim() ? `<h4>${irHeadingToHtml(ir.title.trim(), titleScriptRuns(ir))}</h4>` : ''}
                 ${irBlocksToHtml(blocks) || '<p class="paste-preview-empty">표시할 본문이 없습니다.</p>'}
                 ${truncated ? `<p class="paste-preview-empty">미리보기는 처음 200개 블록만 표시합니다. HWPX에는 전체 내용이 변환됩니다.</p>` : ''}
             </div>
@@ -4794,27 +4795,27 @@ function getConversionSummaryForExt(ext) {
             lossy: '중첩 표, 글꼴 이름, 페이지 배치, 표 밖의 도형·벡터 장식, 테두리 색·굵기. 스캔 이미지 PDF는 글자 인식을 고를 때만 변환하며 틀린 글자가 있을 수 있음',
         },
         md: {
-            preserved: '제목, 문단, 목록, 표, 코드블록, 클릭 가능한 본문·표 안 링크, PNG/JPEG/GIF/BMP/WebP 이미지, GFM 각주, YAML frontmatter 제목',
+            preserved: '제목, 문단, 목록, 표, 코드블록, 클릭 가능한 본문·표 안 링크, PNG/JPEG/GIF/BMP/WebP 이미지, GFM 각주, sup/sub 첨자, YAML frontmatter 제목',
             lossy: '상대경로·접근 차단 이미지의 실제 그림, Markdown 표 칸의 그림, 복잡한 HTML, 사용자 정의 스타일, 페이지 배치',
         },
         markdown: {
-            preserved: '제목, 문단, 목록, 표, 코드블록, 클릭 가능한 본문·표 안 링크, PNG/JPEG/GIF/BMP/WebP 이미지, GFM 각주, YAML frontmatter 제목',
+            preserved: '제목, 문단, 목록, 표, 코드블록, 클릭 가능한 본문·표 안 링크, PNG/JPEG/GIF/BMP/WebP 이미지, GFM 각주, sup/sub 첨자, YAML frontmatter 제목',
             lossy: '상대경로·접근 차단 이미지의 실제 그림, Markdown 표 칸의 그림, 복잡한 HTML, 사용자 정의 스타일, 페이지 배치',
         },
         html: {
-            preserved: 'h1-h6, p, 줄바꿈, 중첩 ul/ol, 병합 표와 표 안 링크·서식, strong/em/u/s, 일부 글자색과 태그 없는 일반 텍스트, 본문·표 칸의 그림과 그림 설명, 원본 우선 서식 정책',
+            preserved: 'h1-h6, p, 줄바꿈, 중첩 ul/ol, 병합 표와 표 안 링크·서식, strong/em/u/s/sup/sub, 일부 글자색과 태그 없는 일반 텍스트, 본문·표 칸의 그림과 그림 설명, 원본 우선 서식 정책',
             lossy: '웹 화면 배치, CSS 레이아웃, 상대 경로·접근 차단 그림의 실제 그림, SVG·CSS 배경 그림, 그림에 걸린 링크, 스크립트',
         },
         htm: {
-            preserved: 'h1-h6, p, ul/ol, table, strong/em 중심 구조, 본문·표 칸의 그림과 그림 설명',
+            preserved: 'h1-h6, p, ul/ol, table, strong/em/sup/sub 중심 구조, 본문·표 칸의 그림과 그림 설명',
             lossy: 'CSS 레이아웃, 상대 경로·접근 차단 그림의 실제 그림, SVG·CSS 배경 그림, 그림에 걸린 링크, 스크립트',
         },
         docx: {
-            preserved: 'OOXML 결함 안전 복구, 원본 용지·여백·기본 글자 크기·줄 간격, 본문·제목·목록, 표 폭·열 비율·셀 다중 문단·병합, 수동 줄바꿈, 링크·인라인 서식·강조색·이미지, 각주·미주, 가나다·원문자·로마자 번호, 구역별 용지·다단·머리글·바닥글·쪽 번호(첫 쪽·짝수 쪽 전용 포함), 쪽 나눔, 워드 수식, 글상자의 글, 차트와 스마트아트의 글',
+            preserved: 'OOXML 결함 안전 복구, 원본 용지·여백·기본 글자 크기·줄 간격, 본문·제목·목록, 표 폭·열 비율·셀 다중 문단·병합, 수동 줄바꿈, 링크·인라인 서식(위아래 첨자 포함)·강조색·이미지, 각주·미주, 가나다·원문자·로마자 번호, 구역별 용지·다단·머리글·바닥글·쪽 번호(첫 쪽·짝수 쪽 전용 포함), 쪽 나눔, 워드 수식, 글상자의 글, 차트와 스마트아트의 글',
             lossy: '머리글·바닥글의 정렬과 그림, Word 테마·정밀 페이지 배치, 변경 추적 표시, 글상자의 위치와 테두리, 스마트아트의 모양',
         },
         pptx: {
-            preserved: '슬라이드 순서, 제목·본문 텍스트, 글머리 목록, 굵게·기울임·밑줄·취소선·글자색·링크, 슬라이드 안 표(병합·칸 바탕색·머리행 색 포함), 그림, 차트와 스마트아트의 글, 그룹 도형 내부 콘텐츠, 발표자 노트',
+            preserved: '슬라이드 순서, 제목·본문 텍스트, 글머리 목록, 굵게·기울임·밑줄·취소선·위아래 첨자·글자색·링크, 슬라이드 안 표(병합·칸 바탕색·머리행 색 포함), 그림, 차트와 스마트아트의 글, 그룹 도형 내부 콘텐츠, 발표자 노트',
             lossy: '슬라이드 레이아웃·디자인·애니메이션, 도형 위치(텍스트 상자 외), 흰 종이에서 읽기 어려운 밝은 글자색, 제목의 글자색과 링크, 글꼴·글자 크기·본문 맞춤, 표 줄무늬 색과 테두리, 스마트아트의 모양, 끼워 넣은 엑셀·워드 개체의 편집(미리 보기 그림만)',
         },
         txt: {
@@ -4830,7 +4831,7 @@ function getConversionSummaryForExt(ext) {
             lossy: '셀 병합, 수식 자체, 색상, 차트, 이미지, 여러 시트',
         },
         xlsx: {
-            preserved: '보이는 모든 시트의 행/열, 칸 병합, 칸 바탕색, 글자 색·굵게·기울임·밑줄·취소선, 가로 맞춤, 웹·메일 링크, 열 너비 비율, 시트 이름, 날짜, 빈 셀, 첫 행 머리글, 차트(한글 차트로), 그림',
+            preserved: '보이는 모든 시트의 행/열, 칸 병합, 칸 바탕색, 글자 색·굵게·기울임·밑줄·취소선·위아래 첨자, 가로 맞춤, 웹·메일 링크, 열 너비 비율, 시트 이름, 날짜, 빈 셀, 첫 행 머리글, 차트(한글 차트로), 그림',
             lossy: '숨긴 시트, 수식 자체, 차트·그림의 놓인 자리(표 아래로 모음), 도형과 글상자, 글꼴·글자 크기·테두리·조건부 서식',
         },
         xls: {
@@ -4846,7 +4847,7 @@ function getConversionSummaryForExt(ext) {
             lossy: '실행 상태, 차트 라이브러리 위젯 출력, 메타데이터, 일부 복잡한 LaTeX 수식(원문 글자로 남김)',
         },
         hwp: {
-            preserved: '본문 글, 표(병합·열 너비·테두리·바탕색·표 안의 표와 그림), 그림, 자동 번호·글머리표, 들여쓰기·정렬·줄 간격, 글꼴·장평·자간, 글자 크기·색, 링크, 각주·미주, 용지·구역·다단, 머리말·꼬리말·쪽 번호',
+            preserved: '본문 글, 표(병합·열 너비·테두리·바탕색·표 안의 표와 그림), 그림, 자동 번호·글머리표, 들여쓰기·정렬·줄 간격, 글꼴·장평·자간, 글자 크기·색, 위아래 첨자, 링크, 각주·미주, 용지·구역·다단, 머리말·꼬리말·쪽 번호',
             lossy: '글상자·글맵시의 위치와 모양, 차트·동영상, 그러데이션 바탕',
         },
         hwpx: {
@@ -6114,7 +6115,7 @@ async function renderBuiltInPreview(blob, sourceError, loading, countEl) {
     if (countEl) countEl.textContent = `구조 미리보기 · ${paragraphs.length}문단`;
 }
 
-/** IR 인라인 런 배열 → HTML (bold/italic/underline/strike/color/code/footnote) */
+/** IR 인라인 런 배열 → HTML (bold/italic/underline/strike/첨자/color/code/footnote) */
 function irRunsToHtml(runs) {
     let h = '';
     for (const r of (runs || [])) {
@@ -6122,7 +6123,8 @@ function irRunsToHtml(runs) {
         let t = escHtml(r.text || '');
         if (!t) continue;
         if (r.equation) { h += `<span class="ir-equation" title="한글 수식으로 들어갑니다">${t}</span>`; continue; }
-        if (r.code) { h += `<code>${t}</code>`; continue; }
+        const script = { super: 'sup', sub: 'sub' }[r.script];
+        if (r.code) { t = `<code>${t}</code>`; h += script ? `<${script}>${t}</${script}>` : t; continue; }
         if (r.bold) t = `<strong>${t}</strong>`;
         if (r.italic) t = `<em>${t}</em>`;
         const deco = [];
@@ -6132,6 +6134,7 @@ function irRunsToHtml(runs) {
                   + (deco.length ? `text-decoration:${deco.join(' ')};` : '');
         // style= 속성 대신 data 속성 사용 → applyIrStyles()가 DOM API로 적용(CSP unsafe-inline 불필요)
         t = css ? `<span data-ir-run-style="${escHtml(css)}">${t}</span>` : t;
+        if (script) t = `<${script}>${t}</${script}>`;
         let href = '';
         try {
             const url = new URL(String(r.href || ''));
@@ -6230,13 +6233,19 @@ function applyIrStyles(root) {
     });
 }
 
+/** 제목은 글만 보여 준다. 첨자가 있을 때만 그 자리를 살린다. */
+function irHeadingToHtml(text, runs) {
+    return runs?.some(run => run.script)
+        ? irRunsToHtml(runs.map(run => ({ text: run.text, script: run.script }))) : escHtml(text || '');
+}
+
 /** IR blocks → HTML (재귀: 인용 중첩 지원) */
 function irBlocksToHtml(blocks) {
     let h = '';
     for (const b of (blocks || [])) {
         if (b.breakBefore === 'page' || (b.type === 'section' && !b.continuous)) h += '<div class="ir-page-break"></div>';
         switch (b.type) {
-            case 'heading': { const l = Math.min(b.level || 1, 6); h += `<h${l}>${escHtml(b.text || '')}</h${l}>`; break; }
+            case 'heading': { const l = Math.min(b.level || 1, 6); h += `<h${l}>${irHeadingToHtml(b.text, b.runs)}</h${l}>`; break; }
             case 'para':
                 if (b.runs && b.runs.length) { const inner = irRunsToHtml(b.runs); h += `<p>${inner || '&nbsp;'}</p>`; }
                 else if (b.text && b.text.trim()) h += `<p>${escHtml(b.text)}</p>`;
@@ -6440,7 +6449,7 @@ function openPreview(blob) {
         // eslint-disable-next-line no-unsanitized/property -- escHtml(state.ir.title) and irBlocksToHtml() apply escHtml() to all user content
         irBox.innerHTML = state.ir
             ? `<div class="ir-page">${state.ir.title && state.ir.title.trim()
-                ? `<h1 class="ir-title">${escHtml(state.ir.title.trim())}</h1>` : ''}${irBlocksToHtml(state.ir.blocks)}</div>`
+                ? `<h1 class="ir-title">${irHeadingToHtml(state.ir.title.trim(), titleScriptRuns(state.ir))}</h1>` : ''}${irBlocksToHtml(state.ir.blocks)}</div>`
             : '<p class="preview-empty">미리보기할 내용이 없습니다. 먼저 파일을 변환해 주세요.</p>';
         applyIrStyles(irBox);
         const pageCount = paginatePreview(irBox);
