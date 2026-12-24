@@ -24,6 +24,7 @@ import {
     workspaceRunCompleted, workspaceRunStarted,
     goWorkspace,
 } from './workspace.js';
+import { initComparePage, resetComparePage } from './compare-page.js';
 import { docxStructureNotices } from './docx-audit.js';
 import { checkDocument } from './doc-check.js';
 // validateHwpx는 golden test의 window 재할당 패턴 지원을 위해 window에서 접근
@@ -208,6 +209,18 @@ function initApp() {
         notify: message => showToast(`<strong>${escHtml(message)}</strong>`, { timeout: 5000 }),
         track: (name, data) => track(name, data),
     });
+    initComparePage({
+        readFile: async file => {
+            const ext = getFileExtension(file.name);
+            const limit = FORMAT_MAX_MB[ext] || (BINARY_EXTENSIONS.has(ext) ? 50 : 100);
+            if (!SUPPORTED_EXTENSIONS.has(ext)) throw new Error('지원하지 않는 형식입니다.');
+            if (file.size > limit * 1024 * 1024) throw new Error(`${limit}MB까지 읽을 수 있습니다.`);
+            return fileToIR(file, 'plain');
+        },
+        render: renderComparison,
+        safeName: sanitizeBaseName,
+        download: triggerDownload,
+    });
     initConvertButton();        // 변환 시작 버튼 + Ctrl/⌘+Enter 단축키
     initKeyboardShortcuts();     // Ctrl/⌘+O 파일 선택 등 공통 단축키
     initScrollBehavior();       // 스크롤 시 헤더 효과
@@ -229,6 +242,15 @@ function initApp() {
     initScrollAnimations();     // 스크롤 페이드-인 (IntersectionObserver)
     window.__appReady = true;   // 모듈 초기화 완료 — 테스트·디버그용 신호
 }
+/** 대비표 IR을 지금 고른 글꼴·용지 설정으로 HWPX로 만든다. */
+async function renderComparison(ir) {
+    const fontName = await resolveOutputFontName(state.docFont);
+    const raw = await buildHwpx(ir, fontName, state.fontSize, state.pageMargins, state.paperSize, null, state.orientation, state.lineSpacing, {
+        tableStyle: state.tableStyle, pageNumber: state.pageNumber,
+    });
+    return { blob: ensureHwpxBlob(raw), validation: await window.validateHwpx(raw, state.pageMargins) };
+}
+
 function initHelpDots() {
     let tip = document.getElementById('help-popover');
     if (!tip) {
@@ -5738,6 +5760,7 @@ function closeFormatPanels() {
 }
 
 function resetConverterState() {
+    resetComparePage();
     clearSelectedFile();
     hideAlert();
 

@@ -287,6 +287,7 @@ export function buildComparisonTable(oldSource, newSource, options = {}) {
         added: rows.filter(r => r.type === 'added').length,
         removed: rows.filter(r => r.type === 'removed').length,
         degraded,
+        tables: [...oldUnits, ...newUnits].filter(unit => /^\[표 \d+행\]$/.test(unit)).length,
         unit: structured ? '조·항·호' : '문단',
         renumbered: rows.filter(r => r.renumbered).length,
         articles: rows.filter(r => isArticle(r.old || r.new || '')).length,

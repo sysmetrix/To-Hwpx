@@ -188,7 +188,7 @@
                     </li>
                     <li>
                         <!-- [주의] id="open-changelog"는 app.js에서 관리자 모드일 때 업데이트 내역 모달을 여는 연결값 -->
-                        <button class="util-changelog-btn" id="open-changelog" aria-label="버전 정보">📋 v4.22.7</button>
+                        <button class="util-changelog-btn" id="open-changelog" aria-label="버전 정보">📋 v4.22.8</button>
                     </li>
                 </ul>
             </nav>
@@ -267,6 +267,9 @@
                 <div class="start-secondary-actions" aria-label="다른 시작 방법">
                     <button type="button" class="start-action start-action--primary" id="start-paste">
                         <strong>직접 입력 <span class="start-action-badge">자주 사용</span></strong><span>AI 답변·Markdown·표 붙여넣기</span>
+                    </button>
+                    <button type="button" class="start-action" id="start-compare" data-workspace-route="compare">
+                        <strong>신구조문대비표</strong><span>현행과 개정안 두 문서 비교</span>
                     </button>
                     <button type="button" class="start-action" id="start-samples">
                         <strong>샘플 체험</strong><span>내 파일 없이 흐름 확인</span>
@@ -902,6 +905,42 @@
     </div><!-- /.container -->
 </section>
 
+<section id="workspace-compare" class="workspace-page workspace-compare" aria-labelledby="workspace-compare-title" hidden>
+    <div class="container">
+        <div class="workspace-page-head">
+            <div><span class="eyebrow">규정·지침 개정</span><h1 id="workspace-compare-title">신구조문대비표 만들기</h1></div>
+        </div>
+        <div class="history-privacy"><strong>두 문서 모두 이 브라우저 안에서만 비교합니다.</strong><span>파일을 넣거나 본문을 붙여넣으세요. 제N조가 있으면 조·항·호·목 단위로, 없으면 문단 단위로 맞춥니다.</span></div>
+        <div class="compare-layout">
+            <section class="history-card compare-side" id="compare-old" aria-labelledby="compare-old-title">
+                <div class="history-card-head">
+                    <h2 id="compare-old-title">현행</h2>
+                    <div><button type="button" id="compare-old-pick">현행 파일 선택</button><button type="button" id="compare-old-clear" aria-label="현행 파일 빼기" hidden>빼기</button></div>
+                </div>
+                <p id="compare-old-name" class="compare-file" aria-live="polite"></p>
+                <input type="file" id="compare-old-file" hidden accept=".hwpx,.hwp,.docx,.pdf,.txt,.md,.markdown,.html,.htm">
+                <textarea id="compare-old-text" class="paste-textarea" rows="12" aria-label="현행 본문" placeholder="고치기 전 본문을 붙여넣으세요"></textarea>
+            </section>
+            <section class="history-card compare-side" id="compare-new" aria-labelledby="compare-new-title">
+                <div class="history-card-head">
+                    <h2 id="compare-new-title">개정안</h2>
+                    <div><button type="button" id="compare-new-pick">개정안 파일 선택</button><button type="button" id="compare-new-clear" aria-label="개정안 파일 빼기" hidden>빼기</button></div>
+                </div>
+                <p id="compare-new-name" class="compare-file" aria-live="polite"></p>
+                <input type="file" id="compare-new-file" hidden accept=".hwpx,.hwp,.docx,.pdf,.txt,.md,.markdown,.html,.htm">
+                <textarea id="compare-new-text" class="paste-textarea" rows="12" aria-label="개정안 본문" placeholder="고친 뒤 본문을 붙여넣으세요"></textarea>
+            </section>
+        </div>
+        <div class="compare-actions">
+            <label class="compare-title-field">표 제목 <input type="text" id="compare-title" placeholder="신구조문대비표" autocomplete="off"></label>
+            <label><input type="checkbox" id="compare-changed-only"> 바뀐 곳만 넣기</label>
+            <button type="button" id="compare-run" class="history-new-button" disabled>대비표 만들기</button>
+        </div>
+        <p id="compare-status" class="compare-status" role="status"></p>
+        <section id="compare-result" class="history-card compare-result" aria-label="대비표 결과" hidden></section>
+    </div>
+</section>
+
 <section id="workspace-history" class="workspace-page workspace-history" aria-labelledby="workspace-history-title" hidden>
     <div class="container">
         <div class="workspace-page-head">
@@ -1321,7 +1360,7 @@
                 <p>여러 문서를 브라우저 안에서 한글(HWPX)로 변환합니다.</p>
             </div>
             <nav class="footer-nav" aria-label="하단 메뉴">
-                <a href="https://sysmetrix.github.io/To-Hwpx/legacy/v4.22.6/" target="_blank" rel="noopener">이전 버전 v4.22.6</a>
+                <a href="https://sysmetrix.github.io/To-Hwpx/legacy/v4.22.7/" target="_blank" rel="noopener">이전 버전 v4.22.7</a>
                 <!-- 헤더를 단순화하고 필요 시 찾는 지원·설치 정보는 하단에서 제공한다. -->
                 <button type="button" id="open-env-guide">지원 환경·설치</button>
                 <a href="https://md-to-hwpx.vercel.app/" target="_blank" rel="noopener">MD→HWPX</a>

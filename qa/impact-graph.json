@@ -412,6 +412,7 @@
     },
     {
       "whenChanged": [
+        "js/compare-page.js",
         "js/diff-table.js",
         "js/statute.js"
       ],
@@ -420,6 +421,7 @@
       ],
       "tests": [
         "npm run test:diff",
+        "npm run test:compare",
         "npm run test:cli",
         "npm run test:mcp"
       ]
