@@ -778,6 +778,9 @@ function readObjects(p, scope, charMap, boldFaceIds, own, stats, source) {
             if (block.type !== 'code') block.align = align;
             const offsetHwp = block.type === 'table' && align === 'left' ? objectOffset(el, p, pos?.getAttribute('treatAsChar') === '1', charMap, source) : 0;
             if (offsetHwp) block.offsetHwp = offsetHwp;
+            // 표가 쪽을 넘으면 쪽마다 아래 여백만큼 자리가 준다. 원본 값을 써야 쪽 나눔이 맞는다.
+            const outer = block.type === 'table' && !own && childElements(el, 'outMargin')[0];
+            if (outer) block.outMarginHwp = { top: Number(outer.getAttribute('top')) || 0, bottom: Number(outer.getAttribute('bottom')) || 0 };
             if (block.type === 'image') { source.images.push(block); stats.images = (stats.images || 0) + 1; }
             out.push(block);
         }
