@@ -2425,6 +2425,28 @@ async function validateCoreParityHook(page) {
  * 브라우저가 폴더 드롭 시 주는 것과 같은 모양의 FileSystemEntry 트리를 만들어
  * 드롭 처리 진입점을 직접 호출한다.
  */
+/** 양식 채우기의 명단 읽기. 문서 변환과 같은 파일을 읽되 병합한 칸은 아래 줄에도 채운다. */
+async function validateRosterRows(page) {
+  await page.goto(`http://127.0.0.1:${PORT}/index.html`, { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => window.__appReady, null, { timeout: 30000 });
+  const base64 = fs.readFileSync(path.join(FIXTURES, 'sample.xlsx')).toString('base64');
+  const found = await page.evaluate(async data => {
+    const { readRows } = await import('/js/parsers.js');
+    const { matchRoster } = await import('/js/template.js');
+    const bytes = Uint8Array.from(atob(data), char => char.charCodeAt(0));
+    const { sheets } = await readRows('xlsx', bytes.buffer);
+    const roster = matchRoster(sheets, ['항 목', '분류', '없는 칸']);
+    return { sheet: roster.sheet, columns: [...roster.columns], unused: roster.unused, entries: roster.entries,
+      none: matchRoster(sheets, ['없는 칸']) };
+  }, base64);
+  assert(found.none === null && found.sheet === '둘째 시트'
+    && JSON.stringify(found.columns) === '[["항 목",1],["분류",0]]' && found.unused.join() === '금액',
+  `roster: 시트와 열 이름을 잘못 짝지음 (${JSON.stringify(found)})`);
+  const last = found.entries.at(-1);
+  assert(found.entries[0].join() === '사업비,강사료,500000' && last.join() === '사업비,재료비,30000',
+    `roster: 병합한 칸이나 값이 다름 (${JSON.stringify(found.entries)})`);
+}
+
 async function validateFolderDrop(page) {
   await page.goto(`http://127.0.0.1:${PORT}/index.html`, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => window.JSZip && window.marked && window.__appReady, null, { timeout: 30000 });
@@ -2541,6 +2563,7 @@ async function validateFolderDrop(page) {
     ['mobile', validateMobileFormFontSize],
     ['font', validatePretendardCompatibility],
     ['core', validateCoreParityHook],
+    ['roster', validateRosterRows],
     ['folder', validateFolderDrop],
   ];
   // GOLDEN_ONLY=direct,ux 처럼 일부 구역만 돌릴 수 있다. 릴리스에서는 지정하지 않는다.
