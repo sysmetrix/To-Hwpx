@@ -32,6 +32,7 @@ const { irToHwpx, ensureNodeRuntime, parseXml } = await import('./index.js');
 const { prepareIr, readInputFile, writeOutput, LIMITS } = await import('./prepare-ir.js');
 const { checkDocument } = await import('../doc-check.js');
 const { readTemplateStyle, applyTableHeaderBg, listFields, fillFields } = await import('../template.js');
+const { fillFromRoster } = await import('./roster-fill.js');
 const { readDocument, sourceRenderOptions, INPUT_EXTENSIONS } = await import('./node-input.js');
 const { parseMd, parseCsv, parseJson, parseTxt } = await import('../parsers.js');
 const { hwpxToIr, coalesceBlocks } = await import('./hwpx-to-ir.js');
@@ -92,6 +93,15 @@ const FILLED_SCHEMA = {
     type: 'object',
     properties: Object.fromEntries([['path', { type: 'string' }], ...['filled', 'skipped', 'missing', 'empty'].map(key => [key, { type: 'array', items: { type: 'string' } }])]),
     required: ['path', 'filled', 'skipped', 'missing', 'empty'],
+};
+const ROSTER_SCHEMA = {
+    type: 'object',
+    properties: {
+        copies: { type: 'number', description: '만든 장수' }, files: { type: 'array', items: { type: 'string' } },
+        notes: { type: 'array', items: { type: 'string' }, description: '짝지은 칸과 확인할 점' },
+        issues: { type: 'array', items: { type: 'string' }, description: '구조 검사에서 새로 나온 문제' },
+    },
+    required: ['copies', 'files', 'notes', 'issues'],
 };
 const READS = { readOnlyHint: true, openWorldHint: false };
 // overwrite를 주면 기존 파일을 바꿀 수 있으므로 destructive로 알린다.
@@ -275,6 +285,24 @@ const TOOLS = [
         },
     },
     {
+        name: 'fill_form_from_roster',
+        description: '명단(XLSX·XLS·CSV·TSV) 한 줄에 양식 한 장씩 채운다(최대 500장). 명단의 열 이름이 누름틀 이름과 같아야 한다(띄어쓰기는 무시). '
+            + 'outputPath를 주면 한 문서로 잇고, outputDir을 주면 장마다 파일 하나를 만든다. 결과의 notes를 사용자에게 전하라.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                path: { type: 'string', description: '양식 .hwpx 경로(원본은 바뀌지 않는다)' },
+                rosterPath: { type: 'string', description: '명단 파일 경로' },
+                values: { type: 'object', additionalProperties: { type: ['string', 'number'] }, description: '명단에 없는 칸에 모든 장이 함께 쓸 글' },
+                outputPath: { type: 'string', description: '한 문서로 저장할 .hwpx 경로. outputDir과 함께 쓰지 않는다.' },
+                outputDir: { type: 'string', description: '장마다 파일을 만들 폴더. outputPath와 함께 쓰지 않는다.' },
+                nameColumn: { type: 'string', description: '파일 이름에 쓸 열 이름 (기본: 이름·성명 열)' },
+                overwrite: RENDER_OPTION_SCHEMA.overwrite,
+            },
+            required: ['path', 'rosterPath'],
+        },
+    },
+    {
         name: 'get_ir_schema',
         description:
             'ir_to_hwpx가 받는 IR 스키마와 블록 종류별 예시를 반환한다. IR을 직접 만들기 전에 호출하라.',
@@ -286,7 +314,7 @@ for (const tool of TOOLS) {
     tool.inputSchema.additionalProperties = false;
     const reads = ['read_hwpx', 'get_ir_schema', 'list_form_fields'].includes(tool.name);
     tool.annotations = reads ? READS : WRITES;
-    const output = tool.name === 'list_form_fields' ? FIELDS_SCHEMA : tool.name === 'fill_form' ? FILLED_SCHEMA : reads ? null : CREATED_SCHEMA;
+    const output = tool.name === 'list_form_fields' ? FIELDS_SCHEMA : tool.name === 'fill_form' ? FILLED_SCHEMA : tool.name === 'fill_form_from_roster' ? ROSTER_SCHEMA : reads ? null : CREATED_SCHEMA;
     if (output) tool.outputSchema = output;
 }
 
@@ -462,6 +490,15 @@ async function fillFormTool(args) {
     return { isError: false, text: lines.join('\n'), data: { path: outputPath, ...result } };
 }
 
+async function fillRosterTool(args) {
+    readHwpxFile(args.path);   // 확장자와 크기를 먼저 본다
+    const data = await fillFromRoster({ formPath: path.resolve(args.path), rosterPath: path.resolve(args.rosterPath), values: args.values,
+        outputPath: args.outputPath && resolveOutputPath(args.outputPath), outputDir: args.outputDir, nameColumn: args.nameColumn,
+        overwrite: args.overwrite === true, how: 'overwrite: true' });
+    const where = args.outputPath ? `한 문서로 저장했습니다: ${data.files[0]}` : `파일 ${data.files.length}개로 저장했습니다: ${path.dirname(data.files[0])}`;
+    return { isError: false, text: [`${data.copies}장을 ${where}`, ...[...data.notes, ...data.issues].map(note => `  - ${note}`)].join('\n'), data };
+}
+
 /**
  * HWPX를 읽어 텍스트 형식으로 돌려준다.
  *
@@ -603,6 +640,9 @@ async function callTool(name, args = {}) {
 
         case 'fill_form':
             return await fillFormTool(args);
+
+        case 'fill_form_from_roster':
+            return await fillRosterTool(args);
 
         case 'read_hwpx':
             return await readHwpxTool(args);

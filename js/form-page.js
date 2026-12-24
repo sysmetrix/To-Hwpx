@@ -10,8 +10,6 @@
 const $ = id => document.getElementById(id);
 
 // 한 번에 만들 수 있는 양. 브라우저 메모리에 다 들고 있어야 ZIP으로 묶을 수 있다.
-const MAX_COPIES = 500;
-const MAX_TOTAL_BYTES = 300 * 1024 * 1024;
 
 let form = null;          // {name, bytes, fields, inputs: Map<누름틀 이름, textarea>}
 let roster = null;        // {name, sheet, headers, columns, entries, typed: Map<누름틀 이름, 명단을 넣기 전 글>}
@@ -102,7 +100,7 @@ function removeRoster() {
     setRosterStatus('');
 }
 
-function showRoster(name, found, emptyFormulas) {
+function showRoster(name, found) {
     roster = { name, ...found, typed: new Map() };
     const first = roster.entries[0];
     for (const [field, column] of roster.columns) {
@@ -115,24 +113,10 @@ function showRoster(name, found, emptyFormulas) {
     roster.headers.forEach((text, column) => {
         if (text) picker.append(new Option(text, String(column)));
     });
-    const used = [...roster.columns.values()];
-    picker.value = String(used.find(column => /이름|성명|성함/.test(roster.headers[column])) ?? used[0]);
+    picker.value = String(roster.nameColumn);
 
     setRosterStatus(`${roster.name}${roster.sheet ? ` '${roster.sheet}' 시트` : ''}에서 ${roster.entries.length}줄을 찾았습니다. 아래 칸에는 첫 줄의 글이 보입니다.`);
-    const values = roster.entries.flatMap(row => used.map(column => row[column]));
-    const blanks = values.filter(value => !value).length;
-    const broken = values.filter(value => /^-?\d(\.\d+)?E\+\d+$|^#+$|^#(REF|N\/A|VALUE|DIV\/0|NAME|NULL|NUM)[!?]?$/i.test(value));
-    const rest = [...form.inputs.keys()].filter(field => !roster.columns.has(field));
-    const notes = [
-        `명단에서 채우는 칸: ${[...roster.columns.keys()].join(', ')}`,
-        rest.length && `명단에 없는 칸: ${rest.join(', ')}`,
-        roster.unused.length && `쓰지 않는 열: ${roster.unused.join(', ')}`,
-        roster.repeated.length && `이름이 같은 열이 여럿이라 첫 열만 씁니다: ${roster.repeated.join(', ')}`,
-        blanks && `명단의 빈칸 ${blanks}개는 빈칸으로 둡니다.`,
-        broken.length && `엑셀에서 숫자가 줄었거나 오류인 칸이 ${broken.length}개 있습니다(예: ${broken[0]}). 엑셀에서 글자로 바꾼 뒤 다시 넣어 주세요.`,
-        emptyFormulas && `계산값이 없는 수식 칸이 ${emptyFormulas}개 있습니다. 엑셀에서 열어 저장한 뒤 다시 넣어 주세요.`,
-    ].filter(Boolean);
-    $('form-roster-notes').replaceChildren(...notes.map(text => element('li', text)));
+    $('form-roster-notes').replaceChildren(...roster.notes.map(text => element('li', text)));
 }
 
 async function openRoster(file) {
@@ -144,16 +128,9 @@ async function openRoster(file) {
     setRosterStatus('명단을 읽는 중입니다.');
     sync();
     try {
-        const [{ sheets, emptyFormulas }, { matchRoster }] = await Promise.all([callbacks.readRoster(file), import('./template.js')]);
+        const [{ sheets, emptyFormulas }, { readRoster }] = await Promise.all([callbacks.readRoster(file), import('./template.js')]);
         if (turn !== generation) return;
-        const names = [...form.inputs.keys()];
-        const found = matchRoster(sheets, names);
-        if (!found) throw new Error(`칸 이름과 같은 열이 없습니다. 열 이름을 이렇게 적어 주세요: ${names.join(', ')}`);
-        const count = found.entries.length;
-        if (!count) throw new Error('열 이름 아래에 채울 줄이 없습니다.');
-        if (count > MAX_COPIES) throw new Error(`한 번에 ${MAX_COPIES}장까지 만들 수 있습니다. 명단이 ${count}줄이니 나누어 넣어 주세요.`);
-        if (count * form.bytes.length > MAX_TOTAL_BYTES) throw new Error(`양식이 커서 한 번에 ${Math.floor(MAX_TOTAL_BYTES / form.bytes.length)}장까지 만들 수 있습니다. 명단을 나누어 넣어 주세요.`);
-        showRoster(file.name, found, emptyFormulas);
+        showRoster(file.name, readRoster(sheets, [...form.inputs.keys()], { emptyFormulas, formSize: form.bytes.length }));
     } catch (error) {
         if (turn !== generation) return;
         setRosterStatus(`명단을 쓰지 못했습니다. ${error.message}`, true);
@@ -240,14 +217,13 @@ async function fillRoster(fill, typed, turn) {
     const zip = new (requireZip())();
     const { entries } = roster;
     const nameColumn = Number($('form-roster-name').value);
-    const digits = Math.max(2, String(entries.length).length);
+    const { copyFileName } = await import('./template.js');
     const newIssues = [];
     for (const [index, row] of entries.entries()) {
         if (turn !== generation) return null;
         setStatus(`${entries.length}장 가운데 ${index + 1}번째를 만드는 중입니다.`);
         const result = await fill(rowValues(row, typed));
-        const label = callbacks.safeName(row[nameColumn].replace(/\s+/g, ' ')).slice(0, 60);
-        const fileName = `${String(index + 1).padStart(digits, '0')}${label ? `_${label}` : ''}.hwpx`;
+        const fileName = copyFileName(row[nameColumn], index, entries.length);
         zip.file(fileName, result.bytes);
         newIssues.push(...result.newIssues.map(issue => `${fileName} ${issue}`));
     }

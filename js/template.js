@@ -4,7 +4,7 @@
  * 세 가지만 한다.
  *   ① readTemplateStyle  양식의 글꼴·크기·줄 간격·용지·여백·표 머리행 색을 읽는다.
  *   ② fillFields         누름틀 안의 글자만 바꾼다. 나머지 XML은 한 글자도 건드리지 않는다.
- *   ③ matchRoster        명단의 열을 누름틀 이름과 짝짓는다. fillCopies는 여러 장을 한 문서로 잇는다.
+ *   ③ readRoster         명단의 열을 누름틀 이름과 짝짓고 알릴 점을 적는다. fillCopies는 여러 장을 한 문서로 잇는다.
  *
  * 양식의 모양을 통째로 복제하지 않는다. 읽지 못한 값은 null로 두고 지어내지 않는다.
  * XML을 다시 직렬화하면 한글이 쓴 속성 순서·공백이 바뀌므로 문자열로 다룬다.
@@ -225,6 +225,44 @@ export function matchRoster(sheets, names) {
             .map(row => headers.map((_, column) => String(row[column] ?? '').trim()))
             .filter(row => [...used].some(column => row[column])),
     };
+}
+
+const MAX_COPIES = 500;
+const MAX_TOTAL_BYTES = 300 * 1024 * 1024;
+
+/**
+ * 명단을 짝짓고 만들기 전에 알릴 것을 함께 돌려준다. 만들 수 없는 명단이면 이유를 던진다.
+ * @param {object} info emptyFormulas = 계산값이 없는 수식 칸 수, formSize = 양식 바이트 수, given = 명단 말고 따로 채우는 칸
+ * @returns matchRoster의 결과에 nameColumn(파일 이름에 쓸 열)과 notes(알릴 글)를 더한 것
+ */
+export function readRoster(sheets, names, { emptyFormulas = 0, formSize = 0, given = [] } = {}) {
+    const found = matchRoster(sheets, names);
+    if (!found) throw new Error(`칸 이름과 같은 열이 없습니다. 열 이름을 이렇게 적어 주세요: ${names.join(', ')}`);
+    const { entries, columns, headers } = found;
+    if (!entries.length) throw new Error('열 이름 아래에 채울 줄이 없습니다.');
+    if (entries.length > MAX_COPIES) throw new Error(`한 번에 ${MAX_COPIES}장까지 만들 수 있습니다. 명단이 ${entries.length}줄이니 나누어 넣어 주세요.`);
+    if (entries.length * formSize > MAX_TOTAL_BYTES) throw new Error(`양식이 커서 한 번에 ${Math.floor(MAX_TOTAL_BYTES / formSize)}장까지 만들 수 있습니다. 명단을 나누어 넣어 주세요.`);
+    const used = [...columns.values()];
+    const values = entries.flatMap(row => used.map(column => row[column]));
+    const blanks = values.filter(value => !value).length;
+    const broken = values.filter(value => /^-?\d(\.\d+)?E\+\d+$|^#+$|^#(REF|N\/A|VALUE|DIV\/0|NAME|NULL|NUM)[!?]?$/i.test(value));
+    const rest = names.filter(name => !columns.has(name) && !given.includes(name));
+    const notes = [
+        `명단에서 채우는 칸: ${[...columns.keys()].join(', ')}`,
+        rest.length && `명단에 없는 칸: ${rest.join(', ')}`,
+        found.unused.length && `쓰지 않는 열: ${found.unused.join(', ')}`,
+        found.repeated.length && `이름이 같은 열이 여럿이라 첫 열만 씁니다: ${found.repeated.join(', ')}`,
+        blanks && `명단의 빈칸 ${blanks}개는 빈칸으로 둡니다.`,
+        broken.length && `엑셀에서 숫자가 줄었거나 오류인 칸이 ${broken.length}개 있습니다(예: ${broken[0]}). 엑셀에서 글자로 바꾼 뒤 다시 넣어 주세요.`,
+        emptyFormulas && `계산값이 없는 수식 칸이 ${emptyFormulas}개 있습니다. 엑셀에서 열어 저장한 뒤 다시 넣어 주세요.`,
+    ].filter(Boolean);
+    return { ...found, notes, nameColumn: used.find(column => /이름|성명|성함/.test(headers[column])) ?? used[0] };
+}
+
+/** 장마다 만드는 파일의 이름: 01_홍길동.hwpx */
+export function copyFileName(label, index, total) {
+    const safe = label.replace(/\s+/g, ' ').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '').trim().slice(0, 60);
+    return `${String(index + 1).padStart(Math.max(2, String(total).length), '0')}${safe ? `_${safe}` : ''}.hwpx`;
 }
 
 /**

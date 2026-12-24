@@ -27,6 +27,7 @@ const { buildComparisonTable } = await import('../diff-table.js');
 const { TEXT_EXPORTERS } = await import('./ir-to-text.js');
 const { checkDocument } = await import('../doc-check.js');
 const { readTemplateStyle, applyTableHeaderBg, listFields, fillFields } = await import('../template.js');
+const { fillFromRoster } = await import('./roster-fill.js');
 
 const VERSION = require('../../package.json').version;
 
@@ -81,6 +82,9 @@ const HELP = `tohwpx ${VERSION} — 문서를 HWPX(한글)로 변환합니다
       --fields             양식의 누름틀 이름을 보여 줍니다
       --fill <값.json>     {"이름": "넣을 글"} 파일로 누름틀을 채워 새 파일을 만듭니다
                           (-o로 결과 파일을 꼭 지정)
+      --roster <명단>      명단(.xlsx .xls .csv .tsv) 한 줄에 한 장씩 만듭니다. 열 이름이 누름틀 이름과 같아야 합니다
+                          (-o는 한 문서로 잇고, --out-dir은 장마다 파일 하나. --fill을 함께 주면 명단에 없는 칸에 씁니다)
+      --name-column <열>   장마다 만드는 파일의 이름에 쓸 열 (기본: 이름·성명 열)
 
 신구조문대비표
       --diff <현행파일>     현행과 비교해 신구조문대비표를 만듭니다
@@ -100,6 +104,7 @@ const HELP = `tohwpx ${VERSION} — 문서를 HWPX(한글)로 변환합니다
   tohwpx 개정안.txt --diff 현행.txt -o 신구조문대비표.hwpx
   tohwpx 보고.md --template 기관양식.hwpx
   tohwpx 신청서.hwpx --fill 값.json -o 신청서_작성.hwpx
+  tohwpx 수료증.hwpx --roster 명단.xlsx --out-dir 수료증
 `;
 
 function parseArgs(argv) {
@@ -110,7 +115,7 @@ function parseArgs(argv) {
         title: null, docType: 'plain', showHorizontalRules: false, pageNumber: 'none',
         jsonIr: false, quiet: false, help: false, version: false,
         to: null, diff: null, changedOnly: false,
-        summary: null, keywords: null, template: null, check: false, fields: false, fill: null, verify: false, force: false,
+        summary: null, keywords: null, template: null, check: false, fields: false, fill: null, roster: null, nameColumn: null, verify: false, force: false,
         marginsMm: null, tableHeaderBg: null, given: new Set(),
     };
     for (let i = 0; i < argv.length; i++) {
@@ -139,6 +144,8 @@ function parseArgs(argv) {
             case '-f': case '--force': opts.force = true; break;
             case '--fields': opts.fields = true; break;
             case '--fill': opts.fill = next(); break;
+            case '--roster': opts.roster = next(); break;
+            case '--name-column': opts.nameColumn = next(); break;
             case '--hr': opts.showHorizontalRules = true; break;
             case '--json-ir': opts.jsonIr = true; break;
             case '--to': opts.to = String(next()).toLowerCase(); break;
@@ -184,10 +191,12 @@ function validateOptions(o) {
     if (o.diff && o.to) {
         errors.push('--diff와 --to는 함께 쓸 수 없습니다.');
     }
-    if ((o.fields || o.fill) && (o.inputs.length !== 1 || path.extname(o.inputs[0]).toLowerCase() !== '.hwpx')) {
-        errors.push('--fields와 --fill은 .hwpx 양식 파일 하나에만 씁니다.');
+    if ((o.fields || o.fill || o.roster) && (o.inputs.length !== 1 || path.extname(o.inputs[0]).toLowerCase() !== '.hwpx')) {
+        errors.push('--fields와 --fill, --roster는 .hwpx 양식 파일 하나에만 씁니다.');
     }
-    if (o.fill && !o.out) errors.push('--fill은 -o로 결과 파일을 지정해야 합니다(양식을 덮어쓰지 않기 위해서입니다).');
+    if (o.roster && !o.out === !o.outDir) errors.push('--roster는 -o(한 문서)와 --out-dir(장마다 파일) 가운데 하나를 지정해야 합니다.');
+    if (o.nameColumn != null && !(o.roster && o.outDir)) errors.push('--name-column은 --roster와 --out-dir을 함께 쓸 때만 씁니다.');
+    if (o.fill && !o.roster && !o.out) errors.push('--fill은 -o로 결과 파일을 지정해야 합니다(양식을 덮어쓰지 않기 위해서입니다).');
     if (o.fill && o.out && path.resolve(o.out) === path.resolve(o.inputs[0] || '')) errors.push('결과 파일이 양식과 같습니다. 다른 이름을 지정하세요.');
     if (o.out && o.inputs.length > 1) {
         errors.push('--out은 입력이 하나일 때만 쓸 수 있습니다. 여러 개는 --out-dir을 쓰세요.');
@@ -244,10 +253,17 @@ async function runFields(o, log) {
         for (const f of fields) console.log(`${f.name}${f.count > 1 ? ` (${f.count}곳)` : ''}${f.guide ? ` — ${f.guide}` : ''}${f.fillable ? '' : ' [채울 수 없음: 표나 여러 문단이 들어 있음]'}`);
         return 0;
     }
-    const values = JSON.parse(fs.readFileSync(o.fill, 'utf8').replace(/^\uFEFF/, ''));
+    const values = o.fill ? JSON.parse(fs.readFileSync(o.fill, 'utf8').replace(/^\uFEFF/, '')) : {};
     if (!values || typeof values !== 'object' || Array.isArray(values)
         || Object.values(values).some(v => !['string', 'number'].includes(typeof v))) {
         throw new Error('--fill 파일은 {"누름틀 이름": "넣을 글"} 형식이어야 합니다.');
+    }
+    if (o.roster) {
+        const { copies, files, notes, issues } = await fillFromRoster({ formPath: o.inputs[0], rosterPath: o.roster, values, outputPath: o.out,
+            outputDir: o.outDir, nameColumn: o.nameColumn, overwrite: o.force, how: '--force' });
+        log(o.out ? `✓ ${o.out} — ${copies}장을 한 문서로` : `✓ ${o.outDir} — ${copies}장 (${path.basename(files[0])}${copies > 1 ? ` … ${path.basename(files.at(-1))}` : ''})`);
+        for (const note of [...notes, ...issues]) console.error(`  ! ${note}`);
+        return issues.length ? 1 : 0;
     }
     const result = await fillFields(bytes, values);
     if (!result.filled.length && result.skipped.length) throw new Error(`표나 여러 문단이 들어 있어 채울 수 없는 누름틀입니다: ${result.skipped.join(', ')}`);
@@ -311,7 +327,7 @@ async function main() {
 
     ensureNodeRuntime();
     if (o.verify) process.exit(await runVerify(o.inputs));
-    if (o.fields || o.fill) process.exit(await runFields(o, log));
+    if (o.fields || o.fill || o.roster) process.exit(await runFields(o, log));
     if (o.template) await applyTemplate(o, log);
 
     // 출력 경로 충돌을 미리 잡는다. notes.csv와 notes.json은 둘 다 notes.hwpx가
