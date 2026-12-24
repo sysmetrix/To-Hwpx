@@ -30,6 +30,7 @@ node scripts/tohwpx.mjs 문서.json --json-ir -o 문서.hwpx
 | `quote` | `text`·`runs` 또는 `blocks` |
 | `code` | `text`, `lang`(선택) |
 | `image` | `data`(base64 PNG·JPG·GIF·BMP), `alt`. `binName`·`mimeType`·`widthHwp`·`heightHwp`는 생략하면 채운다 |
+| `chart` | `xml`(오피스 차트 XML `c:chartSpace`), `widthHwp`·`heightHwp`(선택). 한글에서 편집할 수 있는 차트가 된다. 숫자를 읽을 수 있게 값 표를 함께 넣는다 |
 | `hr`, `blank` | 구분선, 빈 줄 |
 | `section` | 이 자리부터 새 구역. `columns`, `header`, `footer`, `pageNumber`(`center`·`right`), `pageStart`(시작 쪽 번호). 새 쪽에서 시작하고, `continuous: true`면 같은 쪽에서 단만 바꾼다. 앞 구역 값을 이어받지 않으므로 계속 쓸 머리말은 다시 적는다 |
 
