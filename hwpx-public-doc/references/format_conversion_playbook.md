@@ -68,6 +68,7 @@ node tests/docx-real-convert.js "원본.docx" && node tests/docx-fidelity-score.
 - 셀 필드(`hp:tc name`)는 다루지 않는다.
 - 웹 화면은 `js/form-page.js`(`#/form`)다. 원래 글과 달라진 칸만 `fillFields()`에 넘기고, 구조 검사는 채운 뒤 새로 생긴 문제만 알린다. 양식과 적은 글은 저장하지 않는다. `npm run test:form`이 웹과 명령줄의 결과를 대조한다.
 - 명단(XLSX·XLS·CSV·TSV)은 `readRows()`로 칸 글자만 읽고 `matchRoster()`로 열 이름과 누름틀 이름을 짝짓는다. 제목 줄이 위에 있어도 되도록 앞 20줄에서 가장 많이 맞는 줄을 고른다. 비슷한 이름을 추측해 잇지 않는다. 세로로 병합한 칸은 아래 줄에도 같은 글을 넣는다. 명단이 빈칸이면 빈칸으로 두고 개수를 알린다. 한 줄에 `fillFields()` 한 번이며 명단은 저장하지 않는다.
+- 한 문서로 받을 때는 `fillCopies()`가 장마다 새 구역(`section{n}.xml`)을 붙인다. `content.hpf`의 item·itemref, `container.rdf`, `header.xml`의 `secCnt`를 함께 늘려야 한글이 모든 장을 읽는다. 누름틀 번호는 장마다 새로 매기고 첫 구역의 시작 쪽 번호를 1로 적는다. 한글 2024에서 500구역까지 확인했다.
 - 검증: `npm run test:official`.
 
 ## 제목 정책

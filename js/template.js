@@ -4,7 +4,7 @@
  * 세 가지만 한다.
  *   ① readTemplateStyle  양식의 글꼴·크기·줄 간격·용지·여백·표 머리행 색을 읽는다.
  *   ② fillFields         누름틀 안의 글자만 바꾼다. 나머지 XML은 한 글자도 건드리지 않는다.
- *   ③ matchRoster        명단의 열을 누름틀 이름과 짝짓는다.
+ *   ③ matchRoster        명단의 열을 누름틀 이름과 짝짓는다. fillCopies는 여러 장을 한 문서로 잇는다.
  *
  * 양식의 모양을 통째로 복제하지 않는다. 읽지 못한 값은 null로 두고 지어내지 않는다.
  * XML을 다시 직렬화하면 한글이 쓴 속성 순서·공백이 바뀌므로 문자열로 다룬다.
@@ -228,6 +228,52 @@ export function matchRoster(sheets, names) {
 }
 
 /**
+ * 같은 양식을 여러 벌 채워 한 문서로 잇는다. 장마다 새 구역이라 새 쪽에서 시작하고 쪽 번호도 1부터다.
+ * 글자·문단 모양과 그림은 한 벌을 같이 쓴다.
+ * @param {Record<string,string>[]} list 장마다 누름틀 이름 → 넣을 글
+ * @returns {Promise<{bytes:Uint8Array}>}
+ */
+export async function fillCopies(input, list) {
+    const { zip, sections } = await openPackage(input);
+    const sources = await Promise.all(sections.map(name => readZipText(zip, name)));
+    const copies = list.flatMap((values, copy) => sources.map((source, part) => {
+        const filled = fillSection(source, values, new Map(), new Set());
+        let xml = filled === source ? source : dropLineLayout(filled);
+        if (part === 0) xml = xml.replace(/(<hp:startNum\s[^>]*\bpage=")0"/, '$11"');
+        // 누름틀·링크의 시작과 끝은 번호로 이어진다. 장마다 달라야 남의 끝을 가리키지 않는다.
+        const ids = new Map([...xml.matchAll(/<hp:fieldBegin\s[^>]*?\bid="([^"]*)"/g)].map((match, index) => [match[1], String((copy + 1) * 100000 + part * 10000 + index)]));
+        return xml.replace(/(<hp:fieldBegin\s[^>]*?\bid="|<hp:fieldEnd\s[^>]*?\bbeginIDRef=")([^"]*)"/g, (token, head, id) => (ids.has(id) ? `${head}${ids.get(id)}"` : token));
+    }));
+    copies.forEach((xml, index) => zip.file(`Contents/section${index}.xml`, xml));
+
+    // 첫 구역을 적은 줄 뒤에 늘어난 구역을 같은 모양으로 적는다. 하나라도 빠지면 한글이 그 장을 읽지 않는다.
+    const last = sections.length - 1;
+    const more = copies.map((_, index) => index).slice(sections.length);
+    let hpf = await readZipText(zip, 'Contents/content.hpf');
+    for (const pattern of [`<opf:item\\s[^>]*id="section${last}"[^>]*/>`, `<opf:itemref\\s[^>]*idref="section${last}"[^>]*/>`]) {
+        const line = new RegExp(pattern).exec(hpf)?.[0];
+        if (!line) throw new Error('양식의 구역 목록을 읽지 못했습니다. 장마다 파일로 받아 주세요.');
+        hpf = hpf.replace(line, () => line + more.map(index => line.replaceAll(`section${last}`, `section${index}`)).join(''));
+    }
+    zip.file('Contents/content.hpf', hpf);
+    const pkg = 'http://www.hancom.co.kr/hwpml/2016/meta/pkg#';
+    const rdf = zip.file('META-INF/container.rdf') ? await readZipText(zip, 'META-INF/container.rdf') : '';
+    if (rdf) {
+        const lines = copies.map((_, index) => `Contents/section${index}.xml`).filter(name => !rdf.includes(`"${name}"`))
+            .map(name => `<rdf:Description rdf:about=""><ns0:hasPart xmlns:ns0="${pkg}" rdf:resource="${name}"/></rdf:Description><rdf:Description rdf:about="${name}"><rdf:type rdf:resource="${pkg}SectionFile"/></rdf:Description>`);
+        zip.file('META-INF/container.rdf', rdf.replace('</rdf:RDF>', () => `${lines.join('')}</rdf:RDF>`));
+    }
+    zip.file('Contents/header.xml', (await readZipText(zip, 'Contents/header.xml')).replace(/(<hh:head\s[^>]*\bsecCnt=")\d+"/, `$1${copies.length}"`));
+    return { bytes: await packForm(zip) };
+}
+
+async function packForm(zip) {
+    const mimetype = await zip.file('mimetype')?.async('string');
+    if (mimetype) zip.file('mimetype', mimetype, { compression: 'STORE' });
+    return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+}
+
+/**
  * 누름틀을 채운 새 HWPX를 만든다. 원본은 바꾸지 않는다.
  * @param {Record<string,string|number>} values 누름틀 이름 → 넣을 글
  * @returns {Promise<{bytes:Uint8Array, filled:string[], skipped:string[], missing:string[], empty:string[]}>}
@@ -242,10 +288,8 @@ export async function fillFields(input, values) {
         const next = fillSection(xml, values, filled, skipped);
         if (next !== xml) zip.file(name, dropLineLayout(next));
     }
-    const mimetype = await zip.file('mimetype')?.async('string');
-    if (mimetype) zip.file('mimetype', mimetype, { compression: 'STORE' });
     return {
-        bytes: await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }),
+        bytes: await packForm(zip),
         filled: [...filled.keys()].reverse(),
         skipped: [...skipped],
         missing: Object.keys(values).filter(name => !names.has(name)),
