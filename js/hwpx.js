@@ -1861,7 +1861,7 @@ function buildColPr(columns) {
 
 function buildSectionBootstrap(secPrXml, contentWidthHwp, context, pageFurnitureXml = '', columns = null) {
     const pid = nextParaId(context);
-    // 구역 설정을 담는 빈 문단. 한글 원본을 옮길 때는 1pt로 줄여 본문이 한 줄 밀리지 않게 한다.
+    // 구역 설정을 담는 빈 문단. 원본 용지를 따를 때는 1pt로 줄여 본문이 한 줄 밀리지 않게 한다.
     const char = context.thinSectionStart ? '12' : '0';
     const [size, base, gap] = context.thinSectionStart ? [100, 85, 60] : [1000, 850, 600];
     return `<hp:p id="${pid}" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
@@ -2227,7 +2227,7 @@ export async function buildHwpx(ir, fontName = '휴먼명조', fontSize = 12, ma
         ? sourceLineSpacing
         : lineSpacingPercent;
     const renderContext = createRenderContext(Math.round((Number(effectiveFontSize) || 12) * 100));
-    renderContext.thinSectionStart = buildOptions.paragraphSpacing === 'source';
+    renderContext.thinSectionStart = buildOptions.paragraphSpacing === 'source' || !!(buildOptions.preserveSourcePageSetup && ir.pageSetup);
     if (buildOptions.preserveSourceFonts && ir.typefaces?.length) {
         renderContext.typefaces = ir.typefaces;
         // 머리말·쪽 번호처럼 글꼴을 따로 적지 않은 글도 원본에서 가장 많이 쓴 글꼴로 쓴다.
