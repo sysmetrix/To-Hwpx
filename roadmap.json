@@ -10,6 +10,25 @@
   },
   "phases": [
     {
+      "id": "phase-44",
+      "name": "오픈 문서(ODT) 입력",
+      "status": "done",
+      "versions": [
+        "4.23.10"
+      ],
+      "prs": [
+        214
+      ],
+      "goal": "ODT를 DOCX로 바꿔 저장하지 않고 바로 변환한다.",
+      "items": [
+        {
+          "title": "ODT 해석기",
+          "status": "done",
+          "note": "워드 2024가 저장한 ODT를 워드 PDF와 한글 2024 PDF로 견주었다."
+        }
+      ]
+    },
+    {
       "id": "phase-43",
       "name": "워드 문서의 본문 위치",
       "status": "done",
@@ -1430,6 +1449,11 @@
       "title": "실제로 산 전자책",
       "why": "공개 책으로 확인했다. 국내 서점의 책은 대부분 잠겨 있어 열리지 않고, 잠기지 않은 책도 장 구성이 다를 수 있다.",
       "where": "qa/release-qa.md v4.23.8"
+    },
+    {
+      "title": "LibreOffice가 저장한 ODT",
+      "why": "워드가 저장한 파일과 구조를 본뜬 표본으로 확인했다. 실제 파일의 목록 번호·표·머리글은 다를 수 있다.",
+      "where": "qa/release-qa.md v4.23.10"
     }
   ],
   "candidates": [

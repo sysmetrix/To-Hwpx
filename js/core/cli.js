@@ -37,7 +37,7 @@ const REFUSED = {
     '.hwpx': 'HWPX는 출력 형식입니다. 내용을 꺼내려면 --to md를 쓰세요.',
 };
 
-/** 용지·글꼴을 직접 정했으면 그 부분은 원본(DOCX)을 따르지 않는다. */
+/** 용지·글꼴을 직접 정했으면 그 부분은 원본(DOCX·ODT)을 따르지 않는다. */
 function sourceOptions(input, o) {
     const options = sourceRenderOptions(input);
     if (o.template || o.given.has('paperSize') || o.given.has('orientation')) delete options.preserveSourcePageSetup;
@@ -94,7 +94,7 @@ const HELP = `tohwpx ${VERSION} — 문서를 HWPX(한글)로 변환합니다
 
 지원 입력
   ${INPUT_EXTENSIONS.join(' ')}  (역방향은 .hwpx)
-  .docx는 원본의 용지·여백·글자 크기를 따릅니다(--paper·--size·--template을 주면 그 값을 씁니다)
+  .docx와 .odt는 원본의 용지·여백·글자 크기를 따릅니다(--paper·--size·--template을 주면 그 값을 씁니다)
 
 예시
   tohwpx README.md

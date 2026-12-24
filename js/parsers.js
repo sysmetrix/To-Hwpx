@@ -4192,6 +4192,12 @@ async function unpackMetafile(bytes, ref) {
 
 export { sniffImage, sniffMetafile, sniffRasterImage };
 
+// odt.js가 함께 쓰는 것
+export {
+    convertWebpToPng, docxBlockText, docxNumberText, emptyIR, groupDocxListItems, IMAGE_LOST_MESSAGE,
+    isWebP, mergeSameRuns, normalizeHexColor, sanitize, stripInvisibleWhiteRuns, uiYield, unpackMetafile,
+};
+
 export function imageSizeHwp(meta) {
     const pxToHwp = 75; // 96dpi 기준: 7200 HWPUNIT / 96px
     const width = Math.max(1, Number(meta.width) || 0);
@@ -4463,6 +4469,7 @@ const PARSERS = {
     'ipynb':    { fn: parseIpynb, async: false, label: 'IPYNB',    accept: 'text'   },
     'docx':     { fn: parseDocx,  async: true,  label: 'DOCX',     accept: 'buffer' },
     'pptx':     { fn: parsePptx,  async: true,  label: 'PPTX',     accept: 'buffer' },
+    'odt':      { fn: parseOdtLazy, async: true, label: 'ODT',     accept: 'buffer' },
     'hwp':      { fn: parseHwp,   async: true,  label: 'HWP',      accept: 'buffer' },
     'hwpx':     { fn: parseHwp,   async: true,  label: 'HWPX',     accept: 'buffer' },
     'epub':     { fn: parseEpubLazy, async: true, label: 'EPUB',   accept: 'buffer' },
@@ -4481,6 +4488,12 @@ async function parseEpubLazy(buffer, docType = 'plain') {
 async function parsePdfLazy(buffer, docType = 'plain', options = {}) {
     const { parsePdf } = await import('./pdf-parser.js');
     return await parsePdf(buffer, { ...options, docType });
+}
+
+/** ODT 파서 지연 로드 — ODT가 들어왔을 때만 읽는다. */
+async function parseOdtLazy(buffer, docType = 'plain') {
+    const { parseOdt } = await import('./odt.js');
+    return await parseOdt(buffer, docType);
 }
 
 /**
