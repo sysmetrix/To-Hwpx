@@ -196,6 +196,18 @@ async function main() {
     const objectNotice = code => ir.notices?.find(n => n.code === code)?.count;
     check(objectNotice('DOCX_OBJECT_FLATTENED') === 3 && objectNotice('DOCX_OBJECT_SKIPPED') === 1 && ir.audit.metrics.tables === 2 && ir.audit.metrics.rows === 6, 'DOCX 바꾼 것과 빠진 것을 따로 알림', JSON.stringify([ir.notices, ir.audit.metrics]));
 
+    // ── PPTX: 파워포인트가 저장한 파일 ──
+    ir = await parse('office.pptx', fs.readFileSync(path.join(ROOT, 'tests/fixtures/office.pptx')));
+    const slideChart = ir.blocks.find(b => b.type === 'table');
+    check(has(ir, '[차트] 지역별 매출') && JSON.stringify([slideChart?.header, slideChart?.rows[1]]) === '[["항목","계열 1","계열 2","계열 3"],["항목 2","2.5","4.4","2"]]', 'PPTX 차트를 값 표로', JSON.stringify(slideChart));
+    const slideLists = ir.blocks.filter(b => b.type === 'list').map(b => b.items.map(item => `${item.level}${item.text}`).join());
+    check(slideLists[0] === '0단계 1,0단계 2,0단계 3,0단계 4,0단계 5', 'PPTX 스마트아트를 목록으로', slideLists.join('|'));
+    check(slideLists[1] === '0첫 과제,1세부 과제,0둘째 과제' && slideLists.length === 2 && ir.blocks.some(b => b.type === 'para' && b.text === '꼬리 설명') && ir.blocks.some(b => b.type === 'para' && b.text === '부제목'),
+      'PPTX 레이아웃에서 물려받은 글머리표', slideLists.join('|'));
+    const slideImages = ir.blocks.filter(b => b.type === 'image');
+    check(slideImages.length === 2 && slideImages[0].widthHwp === 14400 && slideImages[0].heightHwp === 7200, 'PPTX 그림 크기와 새 차트의 미리 보기 그림', JSON.stringify(slideImages.map(b => [b.widthHwp, b.heightHwp])));
+    check(ir.notices?.find(n => n.code === 'PPTX_OBJECT_FLATTENED')?.count === 2 && ir.notices.find(n => n.code === 'PPTX_OBJECT_SKIPPED')?.count === 1, 'PPTX 바꾼 것과 빠진 것을 따로 알림', JSON.stringify(ir.notices));
+
     // ── XLSX ──
     const xlsx = await buildXlsx();
     ir = await parse('a.xlsx', xlsx);
