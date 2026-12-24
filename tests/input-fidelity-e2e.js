@@ -15,6 +15,7 @@ const { chromium } = require('playwright');
 const { listenOnSafePort } = require('./listen');
 const { makeEmf, makeWmf, makePictureDocx } = require('./metafile-samples');
 const epub = require('./make-epub-fixtures');
+const { makeRichOdt, packOdt, contentXml, paragraph } = require('./odt-samples');
 
 const ROOT = path.resolve(__dirname, '..');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
@@ -400,6 +401,60 @@ async function main() {
     const shown = await viewer.locator('#preview-ir :is(.ir-title, h2, p, .ir-li, td, th) :is(sup, sub)').evaluateAll(els => els.map(el => (el.tagName === 'SUP' ? '^' : '_') + el.textContent).join(''));
     check(shown === '^2_2^2_2^3^위^n^🚀2^2^2_4^2_2', '화면 미리보기의 위·아래 첨자', shown);
     await viewer.close();
+
+    // ── ODT: LibreOffice의 구조를 본떠 만든 파일 ──
+    const mark = run => (run.footnote ? `{${run.footnote}}` : run.text + ['bold', 'italic', 'underline', 'strike', 'color', 'highlight', 'script', 'href'].filter(key => run[key]).map(key => `<${run[key] === true ? key : run[key]}>`).join(''));
+    const line = block => (block.runs ? block.runs.map(mark).join('|') : block.text);
+    const items = ir => ir.blocks.filter(b => b.type === 'list').map(b => b.items.map(item => `${item.level}:${item.marker ?? item.bullet ?? '-'} ${item.text}`).join(' / '));
+    ir = await parse('rich.odt', await makeRichOdt());
+    const odtLines = ir.blocks.filter(b => b.type === 'para').map(line);
+    check(ir.title === '오픈 문서 표본' && ir.blocks.filter(b => b.type === 'heading').map(b => `${b.level} ${b.text}`).join(' / ') === '1 1. 추진 배경 / 2 1.1 세부 배경 / 2 1.2 다른 배경 / 1 2. 추진 내용', 'ODT 문서 제목, 제목 단계와 개요 번호', JSON.stringify(ir.blocks.filter(b => b.type === 'heading')));
+    check(odtLines.includes('여러 칸은 하나로   세 칸 |굵은 한글<bold>| |bold |기울임 밑줄<italic><underline>| |빨간 취소선<strike><#C00000>| |바탕색<#FFFF00>| m|2<super>| H|2<sub>|O |큰 글자'), 'ODT 공백·글자 서식(한글과 영문의 굵기 구분)·첨자', odtLines[2]);
+    check(odtLines.includes('누리집<underline><#000080><https://example.com/?a=1&b=2>| 위험한 주소\t|탭 뒤\n다음 줄') || odtLines.some(text => /^누리집<underline><#000080><https:\/\/example\.com\/\?a=1&b=2>\|/.test(text) && /위험한 주소/.test(text) && !/javascript/.test(text)), 'ODT 웹 링크만 링크로, 탭과 줄바꿈', odtLines[3]);
+    check(JSON.stringify(items(ir)) === JSON.stringify(['0:1 하나 / 0:2 둘 / 1:a) 둘의 가 / 1:b) 둘의 나 / 2:(가) 셋째 수준', '0:3 이어서 셋', '0:10 열로 건너뜀 / 0:1 새로 하나 / 0:※ 참고 / 1:- 기호 글꼴']), 'ODT 중첩·이어지는 번호·시작 번호·글머리표', JSON.stringify(items(ir)));
+    check(!/비밀|숨긴 구획/.test(JSON.stringify(ir)), 'ODT 지운 글·주석·숨긴 글이 새지 않음', JSON.stringify(ir.blocks));
+    const odtTable = ir.blocks.find(b => b.type === 'table');
+    check(odtTable.header[0].colSpan === 2 && odtTable.rows[0][0].rowSpan === 2 && odtTable.rows[1].length === 2 && odtTable.header[0].bg === '1F4E79' && odtTable.rows[0][0].bg === 'E2EFDA'
+      && odtTable.align === 'center' && odtTable.rowMeta[0].repeatHeader && !odtTable.rowMeta[1].repeatHeader && Math.abs(odtTable.columnWidthsHwp[2] / odtTable.columnWidthsHwp[0] - 2) < 0.01, 'ODT 표 병합·바탕색·머리행·열 너비', JSON.stringify(odtTable));
+    check(odtTable.rows[0][2].blocks.map(b => b.type).join() === 'para,para,list' && odtTable.rows[1][1].blocks[0].type === 'image' && odtTable.header[0].blocks[0].runs[0].color === '#FFFFFF', 'ODT 칸 안 문단·목록·그림, 어두운 칸의 흰 글자', JSON.stringify(odtTable.rows));
+    const odtImages = ir.blocks.filter(b => b.type === 'image');
+    check(odtImages.map(b => [b.mimeType, b.widthHwp, b.heightHwp, b.align, b.alt].join()).join(' / ') === 'image/png,14400,3600,center,그림의 설명 / image/emf,8504,4252,left,', 'ODT 그림 크기 단위·설명, SVG 대신 PNG, EMF', JSON.stringify(odtImages));
+    check(odtLines.some(text => text.includes('각주|{각주의 첫 줄\n각주의 둘째 줄}|와 미주|{미주의 글}')) && odtLines.includes('넓이는 |S=(a+b)/2 h^2| 이다.') && odtLines.includes('도형 안의 글') && odtLines.includes('[이미지: 인터넷 그림]'), 'ODT 각주·미주·수식 글자·도형의 글·원격 그림', odtLines.join('\n'));
+    const odtSections = ir.blocks.filter(b => b.type === 'section');
+    check(ir.header === '표지 머리글' && !ir.pageNumber && odtSections[0].header === '둘째 쪽부터의 머리글' && !odtSections[0].footer && odtSections[0].pageNumber === 'right' && odtSections[1].continuous && odtSections[1].columns.count === 2
+      && !odtSections[2].columns && odtSections[3].pageSetup.orientation === 'landscape' && odtSections[3].pageSetup.widthHwp === 59530 && !odtSections[3].header && ir.pageSetup.marginsHwp.left === 7087, 'ODT 용지·머리글·쪽 번호·다단·표지 다음 쪽', JSON.stringify(odtSections));
+    check(JSON.stringify(codes(ir)) === '["IMAGE_NOT_EMBEDDED","TEXT_BOX_FLATTENED","EQUATION_KEPT_AS_TEXT","ODT_OBJECT_SKIPPED","ODT_SHAPE_SKIPPED","ODT_COMMENT_SKIPPED","ODT_HIDDEN_SKIPPED"]', 'ODT 옮기지 못한 것을 알림', JSON.stringify(ir.notices));
+
+    // ── ODT: 워드가 저장한 파일 ──
+    ir = await parse('office.odt', fs.readFileSync(path.join(ROOT, 'tests/fixtures/office.odt')));
+    check(ir.title === '오픈 문서 변환 시험' && ir.header === '머리글 시험' && ir.pageNumber === 'center' && ir.blocks.find(b => b.type === 'section')?.header === '둘째 구역 머리글', '워드 ODT 제목·구역별 머리글·글상자 속 쪽 번호', JSON.stringify(ir.blocks[0]));
+    check(items(ir).join(' // ') === '0:1 첫째 항목 / 0:2 둘째 항목 / 1:2.1 둘째의 아래 / 1:2.2 둘째의 아래 2 / 0:3 셋째 항목 // 0:4 넷째로 이어지는 항목 / 0:- 글머리 하나 / 0:- 글머리 둘', '워드 ODT 여러 수준 번호가 끊겼다 이어짐', items(ir).join(' // '));
+    check(has(ir, 'a/b+√(x^2+1)') && ir.blocks.find(b => b.breakBefore === 'page')?.runs[0].text === '쪽 나눔 뒤의 글' && !ir.blocks[0].breakBefore && !/새면안되는|비밀/.test(JSON.stringify(ir)), '워드 ODT 수식 글자·쪽 나눔·주석과 지운 글 제외', JSON.stringify(ir.blocks));
+
+    // ── ODT: 받지 않는 파일 ──
+    const refuse = async data => { try { await parse('a.odt', data); return '변환됨'; } catch (error) { return error.message; } };
+    const emptyOdt = contentXml(paragraph('글'));
+    const refusals = {
+      '암호': [/암호가 걸린 ODT/, await packOdt({ content: 'x', files: { 'META-INF/manifest.xml': '<manifest:manifest><manifest:file-entry manifest:full-path="content.xml"><manifest:encryption-data manifest:checksum="x"/></manifest:file-entry></manifest:manifest>' } })],
+      '이름만 바꾼 ODS': [/스프레드시트\(ODS\)/, await packOdt({ content: emptyOdt, mimetype: 'application/vnd.oasis.opendocument.spreadsheet' })],
+      'mimetype이 없는 ODP': [/프레젠테이션\(ODP\)/, await packOdt({ content: emptyOdt.replace(/office:text>/g, 'office:presentation>'), files: { mimetype: null } })],
+      '이름만 바꾼 DOCX': [/DOCX 파일입니다/, fs.readFileSync(path.join(ROOT, 'tests/fixtures/sample.docx'))],
+      'content.xml 없음': [/content\.xml 없음/, await packOdt({ content: null })],
+      '깨진 XML': [/content\.xml을 해석할 수 없습니다/, await packOdt({ content: '<a><b></a>' })],
+      'ZIP이 아님': [/ZIP 열기 실패/, Buffer.from('hello')],
+      '압축 폭탄': [/50MB/, await packOdt({ content: emptyOdt, files: { 'Pictures/x.bmp': Buffer.alloc(51 * 1024 * 1024) } })],
+      '되풀이 폭탄(열)': [/열이 너무 많습니다/, await packOdt({ content: contentXml('<table:table><table:table-row><table:table-cell table:number-columns-repeated="99999999"/></table:table-row></table:table>') })],
+      '되풀이 폭탄(행)': [/행이 너무 많습니다/, await packOdt({ content: contentXml('<table:table><table:table-row table:number-rows-repeated="99999999"><table:table-cell/></table:table-row></table:table>') })],
+      '되풀이 폭탄(공백)': [/공백이 너무 많습니다/, await packOdt({ content: contentXml(paragraph('<text:s text:c="999999999"/>')) })],
+    };
+    for (const [name, [reason, data]] of Object.entries(refusals)) {
+      const message = await refuse(data);
+      check(reason.test(message), `ODT 거절: ${name}`, message);
+    }
+    // 가려진 칸을 적지 않은 표, 자기를 부모로 둔 스타일, 없는 스타일 파일
+    ir = await parse('odd.odt', await packOdt({ content: contentXml(paragraph('순환', 'A') + '<table:table><table:table-row><table:table-cell table:number-rows-spanned="99" table:number-columns-spanned="2"><text:p>큰 칸</text:p></table:table-cell><table:table-cell><text:p>옆</text:p></table:table-cell></table:table-row><table:table-row><table:table-cell><text:p>아래</text:p></table:table-cell></table:table-row></table:table>',
+      '<style:style style:name="A" style:family="paragraph" style:parent-style-name="A"/>') }));
+    check(has(ir, '순환') && ir.blocks[1].header[0].rowSpan === 2 && ir.blocks[1].rows[0][0].text === '아래' && codes(ir).join() === 'ODT_STYLES_MISSING', 'ODT 이상한 표와 순환 스타일', JSON.stringify(ir));
 
     // ── IPYNB ──
     ir = await parse('a.ipynb', JSON.stringify({ nbformat: 4, metadata: {}, cells: [

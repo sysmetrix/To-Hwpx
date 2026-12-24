@@ -767,6 +767,41 @@ DrawOPS는 pdf.js가 내보내지 않으므로 숫자로 적을 수밖에 없다
 - 남은 한계: 머리글의 글 정렬과 그림은 옮기지 않는다. 쪽 번호는 머리글에 있었더라도 아래쪽에 놓는다.
 - 한글 구조와 감추기 방법은 rendering gotchas의 `첫 쪽·짝수 쪽 머리말`.
 
+## ODT
+
+관련 코드: `parseOdt()` in `js/odt.js`(js/parsers.js가 ODT를 만날 때만 불러온다)
+
+보존:
+
+- 제목 수준과 개요 번호, 문단 맞춤·바탕색, 굵게·기울임·밑줄·취소선·위아래 첨자·글자색·바탕색·글자 크기, http/https/mailto 링크
+- 중첩 목록, 이어지는 번호, 시작 번호, 글머리 기호
+- 표의 가로·세로 병합, 칸 바탕색, 열 너비 비율, 머리행 반복, 칸 안의 여러 문단·목록·그림
+- PNG/JPG/GIF/BMP/EMF/WMF 그림의 크기와 설명, 각주
+- 용지 크기·방향·여백, 구역, 다단, 쪽 나눔, 머리글·바닥글 글과 쪽 번호
+
+바뀌거나 빠지는 것(모두 `ir.notices`로 알린다. 미주만 알리지 않는다):
+
+- 미주는 각주로, 수식은 한 줄 글자로, 글상자와 도형의 글은 본문 문단으로 옮긴다.
+- 주석, 지운 글, 숨긴 글, 글 없는 도형, 문서 밖을 가리키는 그림은 옮기지 않는다. 지운 글은 알리지 않는다.
+- 차트와 표 계산 개체는 파일에 든 미리 보기 그림으로 옮긴다. 머리글·바닥글의 그림은 옮기지 않는다.
+- 첫 쪽(`header-first`)과 왼쪽 쪽(`header-left`) 전용 머리글·바닥글은 아직 읽지 않는다. 보통 쪽의 머리글만 옮긴다.
+
+주의:
+
+- 서식은 `자동 스타일 → 부모 스타일 → 기본 스타일` 순서로 찾는다. 굵게·기울임·크기는 영문(`fo:`)과 한글(`style:…-asian`) 값이 따로 있어 글자에 맞는 쪽을 쓴다. 공백과 부호는 앞 글자를 따른다.
+- 줄 간격 100%는 뜻이 다르다. ODF는 글꼴이 정한 줄 높이, 한글은 글자 크기가 기준이다. 그대로 옮기면 줄이 붙으므로 1.3을 곱한다.
+- 쪽 모양은 `style:master-page-name`이 바뀌는 문단에서 새 구역이 된다. 첫 쪽 전용 마스터는 `style:next-style-name`으로 다음 쪽 모양을 찾는다.
+- Word는 그림을 `media/`에, 수식을 `Object 1/content.xml`에 둔다. LibreOffice는 `Pictures/`를 쓴다. 폴더 이름을 정해 두지 말고 `xlink:href`를 따른다.
+- 암호 문서, 이름만 바꾼 파일, `content.xml`이 없는 파일, 지나치게 큰 파일은 이유를 알리고 거절한다.
+- 각주가 있는 쪽에서 다단이 시작되면 한글이 단을 다음 쪽으로 넘긴다. 같은 문서를 DOCX로 넣어도 같다. ODT 해석기에서 고칠 일이 아니다.
+- `1`, `2.1`처럼 마침표 없는 번호는 만든 HWPX를 다시 읽을 때 목록으로 돌아오지 않고 글자로 남는다. DOCX도 같다. 그래서 `office.odt`는 왕복 게이트에 넣지 않았다.
+
+검증:
+
+- `tests/fixtures/office.odt`(Word 2024가 저장), `tests/odt-samples.js`(LibreOffice 구조를 본떠 만든 표본)
+- `npm run test:input`, `npm run test:input-parity`, `npm run test:golden`
+- LibreOffice가 저장한 실제 파일로는 아직 확인하지 못했다.
+
 ## PPTX
 
 관련 코드: `parsePptx()`, `parsePptxSlideItems()`, `collectPptxSpTreeItems()`, `pptxRuns()`, `pptxColor()`, `pptxCell()`, `extractPptxTable()`, `extractPptxImage()`, `extractPptxNotesText()` in `js/parsers.js`

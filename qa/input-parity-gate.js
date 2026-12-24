@@ -9,9 +9,10 @@ const path = require('node:path');
 const { withConverter, ROOT } = require('./lib/browser-convert.js');
 const { makeEmf, makeWmf, makePictureDocx } = require('../tests/metafile-samples.js');
 const epub = require('../tests/make-epub-fixtures.js');
+const { makeRichOdt, packOdt } = require('../tests/odt-samples.js');
 
 const DIRS = ['qa/fixtures', 'tests/fixtures', 'tests/fixtures/fidelity', 'samples'];
-const EXT = /\.(md|html|docx|pptx|xlsx|ipynb|csv|txt|json|epub)$/;
+const EXT = /\.(md|html|docx|odt|pptx|xlsx|ipynb|csv|txt|json|epub)$/;
 
 /** 브라우저의 HTML 오류 복구 규칙까지 같은지 보는 입력. */
 const TRICKY = {
@@ -44,6 +45,8 @@ const bytesToText = (_, value) => (value instanceof Uint8Array ? { u8: Buffer.fr
         'OEBPS/d.svg': '<svg xmlns="http://www.w3.org/2000/svg"><title>쪽</title><image href="none.png"/></svg>',
     })]);
 
+    inputs.push(['odt LibreOffice 구조', 'odt', await makeRichOdt()], ['odt 깨진 XML', 'odt', await packOdt({ content: '<a>' })]);
+
     let failed = 0;
     const seen = {};
     await withConverter(async (_, { page }) => {
@@ -67,7 +70,7 @@ const bytesToText = (_, value) => (value instanceof Uint8Array ? { u8: Buffer.fr
             console.error(`FAIL  ${label}\n      웹  : …${web.slice(Math.max(0, at - 60), at + 120)}\n      Node: …${node.slice(Math.max(0, at - 60), at + 120)}`);
         }
     });
-    for (const ext of ['html', 'docx', 'pptx', 'xlsx', 'ipynb', 'epub']) if (!seen[ext]) { failed++; console.error(`FAIL  ${ext} 표본이 없음`); }
+    for (const ext of ['html', 'docx', 'odt', 'pptx', 'xlsx', 'ipynb', 'epub']) if (!seen[ext]) { failed++; console.error(`FAIL  ${ext} 표본이 없음`); }
     console.log(`${inputs.length - failed}/${inputs.length} 같음 (${Object.entries(seen).map(([ext, n]) => `${ext} ${n}`).join(' · ')})`);
     if (failed) { console.error('입력 동등성 실패 — 웹앱과 명령줄이 같은 파일을 다르게 읽는다.'); process.exit(1); }
     console.log('INPUT PARITY: PASS');

@@ -239,6 +239,13 @@ const CASES = [
     mustContain: ['CO'],
   })),
   {
+    name: 'odt-office',
+    file: 'office.odt',
+    format: 'ODT',
+    minTables: 1,
+    mustContain: ['오픈 문서 변환 시험', '보통 글', '넷째로 이어지는 항목', '둘째 문단', '각주 내용입니다', '글상자의 글', '쪽 나눔 뒤의 글', '머리글 시험'],
+  },
+  {
     name: 'pptx',
     file: 'sample.pptx',
     format: 'PPTX',
@@ -370,7 +377,7 @@ async function validateHwpxPackage(page, zip, testCase) {
   assert(sectionXml.includes('hancom.co.kr/hwpml/2011/paragraph'), `${testCase.name}: paragraph namespace 누락`);
   assert(headerXml.includes('hancom.co.kr/hwpml/2011/head'), `${testCase.name}: header namespace 누락`);
   const bodyParaPr = (/<hh:paraPr\b[^>]*\bid="0"[\s\S]*?<\/hh:paraPr>/.exec(headerXml) || [])[0] || '';
-  const expectedBodyLineSpacing = testCase.name === 'docx-fidelity' ? 120 : 160;
+  const expectedBodyLineSpacing = { 'docx-fidelity': 120, 'odt-office': 130 }[testCase.name] || 160;
   assert(bodyParaPr.includes(`<hh:lineSpacing type="PERCENT" value="${expectedBodyLineSpacing}" unit="HWPUNIT"/>`),
     `${testCase.name}: 기본 본문 줄 간격 ${expectedBodyLineSpacing}% 누락`);
   if (testCase.name === 'docx-fidelity') {
@@ -536,6 +543,14 @@ async function validateHwpxPackage(page, zip, testCase) {
       `${testCase.name}: 글자색이 바탕에 맞지 않음`);
     assert(['156082', '1F3864', 'C1E5F5'].every(color => headerXml.includes(`faceColor="#${color}"`)), `${testCase.name}: 칸 바탕색이 빠짐`);
     assert((sectionXml.match(/type="HYPERLINK"/g) || []).length === 3, `${testCase.name}: 링크 수가 다름`);
+  }
+  if (testCase.name === 'odt-office') {
+    const secondXml = await zip.file('Contents/section1.xml').async('string');
+    assert(secondXml.includes('가로 구역의 글') && secondXml.includes('둘째 구역 머리글'), `${testCase.name}: 가로 구역의 글이나 머리글이 빠짐`);
+    assert((sectionXml.match(/<hc:img\b/g) || []).length === 2 && contentHpf.includes('media-type="image/emf"'), `${testCase.name}: PNG와 EMF 그림이 모두 들어가지 않음`);
+    assert(/<hp:cellSpan colSpan="1" rowSpan="2"\/>/.test(sectionXml) && /<hp:cellSpan colSpan="2" rowSpan="1"\/>/.test(sectionXml), `${testCase.name}: 표 병합이 빠짐`);
+    assert(headerXml.includes('faceColor="#003366"') && /pageBreak="1"/.test(sectionXml), `${testCase.name}: 칸 바탕색이나 쪽 나눔이 빠짐`);
+    assert(!/새면안되는주석|지운글비밀/.test(sectionXml), `${testCase.name}: 주석이나 지운 글이 본문에 새어 나옴`);
   }
   if (testCase.name === 'pptx') {
     assert((sectionXml.match(/<hc:img\b/g) || []).length === 1,
@@ -1221,7 +1236,7 @@ async function validateCommercialUx(page) {
     'privacy: 분석 거부/철회 상태가 저장·반영되지 않음');
 
   const heroDropText = await page.locator('#drop-zone .drop-sub').textContent();
-  assert(heroDropText.includes('MD · PDF · DOCX · PPTX · XLSX · CSV · JSON · IPYNB · EPUB'),
+  assert(heroDropText.includes('MD · PDF · DOCX · PPTX · XLSX · CSV · JSON · IPYNB · ODT · EPUB'),
     'ux: 첫 화면 드롭존 입력 포맷 순서가 안내 기준과 다름');
   const expectedDropFormats = ['MD', 'PDF', 'DOCX', 'PPTX', 'XLSX', 'CSV', 'JSON', 'IPYNB'];
   const heroDropFormats = await page.locator('#drop-zone .drop-fmt-icons img').evaluateAll(
@@ -1257,7 +1272,7 @@ async function validateCommercialUx(page) {
     'ux: 관리자 모드에서 베타 배지가 표시되지 않음');
   await page.goto(`${baseUrl}?admin=0`, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => window.JSZip && window.marked && window.__appReady, null, { timeout: 30000 });
-  assert((await page.locator('#file-input').getAttribute('accept')).startsWith('.md,.markdown,.pdf,.docx,.pptx,.xlsx,.xls,.csv,.json,.ipynb,.epub'),
+  assert((await page.locator('#file-input').getAttribute('accept')).startsWith('.md,.markdown,.pdf,.docx,.pptx,.xlsx,.xls,.csv,.json,.ipynb,.odt,.epub'),
     'ux: 파일 선택 accept 순서가 드롭존 입력 포맷 순서와 다름');
   const versionButtonText = (await page.locator('#open-changelog').textContent()).trim();
   assert(/^📋 v\d+\.\d+\.\d+$/.test(versionButtonText) && !versionButtonText.includes('업데이트 내역'),
@@ -1496,8 +1511,8 @@ async function validateCommercialUx(page) {
     'ux: 입력 포맷 패널 리드문에 카드 선택 안내 문구가 없음');
   const basicCardOrder = await page.locator('#panel-basic .format-card').evaluateAll(cards =>
     cards.map(card => card.getAttribute('data-ext')));
-  assert(JSON.stringify(basicCardOrder) === JSON.stringify(['md', 'docx', 'pptx', 'html', 'csv', 'json', 'txt', 'hwp', 'ipynb', 'pdf', 'epub']),
-    'ux: 입력 포맷 카드 순서가 MD/DOCX/PPTX/HTML/CSV/XLSX/JSON/TXT/HWP/IPYNB/PDF/EPUB 기준과 다름');
+  assert(JSON.stringify(basicCardOrder) === JSON.stringify(['md', 'docx', 'pptx', 'html', 'csv', 'json', 'txt', 'hwp', 'ipynb', 'pdf', 'odt', 'epub']),
+    'ux: 입력 포맷 카드 순서가 MD/DOCX/PPTX/HTML/CSV/XLSX/JSON/TXT/HWP/IPYNB/PDF/ODT/EPUB 기준과 다름');
   await tabs.nth(1).click();
   // HWP는 표·그림·글꼴을 옮기지만 글상자는 그대로가 아니다. 카드가 둘 다 말해야 한다.
   const hwpCard = page.locator('#panel-basic .format-card[data-ext="hwp"]');
@@ -1521,6 +1536,11 @@ async function validateCommercialUx(page) {
   assert(/워드 수식/.test(docxInfo) && /첫 쪽·짝수 쪽이 다른 머리글/.test(docxInfo) && /그 쪽의 글상자로/.test(docxInfo) && /글상자는 글만 본문으로/.test(docxInfo) && /한글 차트와 값 표로/.test(docxInfo) && /스마트아트의 모양은 빠짐/.test(docxInfo),
     'ux: DOCX 카드가 글상자·수식·차트를 어떻게 다루는지 알리지 않음');
   await page.keyboard.press('Escape');
+  await page.locator('#panel-basic .format-card[data-ext="odt"]').click();
+  const odtInfo = await page.locator('#format-modal').textContent();
+  assert(/개요 번호/.test(odtInfo) && /글상자와 도형은 글만/.test(odtInfo) && /수식은 한 줄 글자로/.test(odtInfo) && /암호가 걸린 파일/.test(odtInfo) && !/RTF/.test(odtInfo),
+    'ux: ODT 카드가 옮기는 것과 빠지는 것을 함께 알리지 않음');
+  await page.keyboard.press('Escape');
   const pdfCard = page.locator('#panel-basic .format-card[data-ext="pdf"]');
   assert(await pdfCard.getAttribute('aria-disabled') !== 'true', 'ux: 지원 중인 PDF 카드가 비활성 상태임');
   await pdfCard.click();
@@ -1536,15 +1556,15 @@ async function validateCommercialUx(page) {
   await tabs.nth(2).click();
   assert((await page.locator('#panel-ext > .section-sub').textContent()).includes('변환 품질 검증'),
     'ux: 예정 포맷 패널 리드문 누락');
-  assert(await page.locator('#panel-ext .format-card').first().getAttribute('data-ext') === 'odt',
-    'ux: 지원 중인 PDF가 예정 포맷에 남았거나 ODT/RTF 카드 순서가 잘못됨');
+  assert(await page.locator('#panel-ext .format-card').first().getAttribute('data-ext') === 'rtf',
+    'ux: 지원 중인 PDF·ODT가 예정 포맷에 남았거나 RTF 카드 순서가 잘못됨');
   await tabs.nth(3).click();
   assert(!(await page.locator('#panel-support').textContent()).includes('PC / 모바일 브라우저'),
     'ux: 지원 현황에 포맷이 아닌 PC / 모바일 브라우저 행이 남아 있음');
   const supportOrder = await page.locator('#panel-support tbody tr').evaluateAll(rows =>
-    rows.slice(0, 12).map(row => row.cells[0].textContent.trim()));
+    rows.slice(0, 13).map(row => row.cells[0].textContent.trim()));
   assert(JSON.stringify(supportOrder) === JSON.stringify([
-    'MD (Markdown)', 'DOCX', 'PPTX', 'HTML', 'CSV', 'XLSX', 'JSON', 'TXT', 'HWP', 'IPYNB', 'PDF', 'EPUB',
+    'MD (Markdown)', 'DOCX', 'PPTX', 'HTML', 'CSV', 'XLSX', 'JSON', 'TXT', 'HWP', 'IPYNB', 'PDF', 'ODT', 'EPUB',
   ]), 'ux: 지원 현황 표 순서가 포맷 카드/안내 순서와 다름');
   assert((await page.locator('#panel-support tbody tr').nth(10).textContent()).includes('베타'),
     'ux: 지원 현황에서 PDF가 베타 입력으로 표시되지 않음');
