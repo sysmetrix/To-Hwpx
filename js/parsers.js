@@ -1234,11 +1234,140 @@ export async function readRows(ext, buffer) {
     return { sheets, emptyFormulas: result.emptyFormulas || 0 };
 }
 
+/** 시트 XML → 열 너비와 행 높이(HWPUNIT). 차트의 크기는 어느 칸에서 어느 칸까지인지로만 적혀 있다. */
+function xlsxGrid(xml) {
+    const number = (tag, name) => Number(new RegExp(`\\s${name}="([^"]*)"`).exec(tag)?.[1]) || 0;
+    const size = (tag, value) => (/\shidden="(?:1|true)"/.test(tag) ? 0 : value);
+    const format = /<(?:\w+:)?sheetFormatPr\b[^>]*>/.exec(xml)?.[0] || '';
+    const column = chars => (chars || 8.75) * 600;   // 한 글자 8픽셀(맑은 고딕 11pt), 1픽셀 = 75
+    const row = points => (points || 16.5) * 100;
+    const cols = new Map();
+    const rows = new Map();
+    for (const [tag] of xml.matchAll(/<(?:\w+:)?col\s[^>]*>/g)) {
+        const last = Math.min(number(tag, 'max'), 16384);
+        for (let i = number(tag, 'min'); i <= last; i++) cols.set(i - 1, size(tag, column(number(tag, 'width'))));
+    }
+    for (const [tag] of xml.matchAll(/<(?:\w+:)?row\s[^>]*>/g)) {
+        if (/\s(?:ht|hidden)="/.test(tag)) rows.set(number(tag, 'r') - 1, size(tag, row(number(tag, 'ht') || number(format, 'defaultRowHeight'))));
+    }
+    const span = (sizes, fallback, from, to) => {
+        let sum = 0;
+        for (let i = from; i < Math.min(to, from + 2000); i++) sum += sizes.get(i) ?? fallback;
+        return sum;
+    };
+    return {
+        width: (from, to) => span(cols, column(number(format, 'defaultColWidth')), from, to),
+        height: (from, to) => span(rows, row(number(format, 'defaultRowHeight')), from, to),
+    };
+}
+
+/** 차트가 가리키는 시트 이름들. 예) '내 시트'!$A$1 → 내 시트 */
+function chartSourceSheets(xml) {
+    const plain = text => text.replace(/&(apos|quot|lt|gt|amp);/g, (_, name) => ({ apos: "'", quot: '"', lt: '<', gt: '>', amp: '&' })[name]);
+    return [...xml.matchAll(/<(?:\w+:)?f>([^<]*)</g)].map(([, formula]) => {
+        const name = /^\(?(?:'((?:[^']|'')+)'|([^'!]+))!/.exec(plain(formula));
+        return name ? (name[1]?.replace(/''/g, "'") ?? name[2]) : null;
+    });
+}
+
+/**
+ * XLSX의 보이는 시트마다 놓인 차트와 그림. 놓인 자리의 위에서 아래, 왼쪽에서 오른쪽 순서다.
+ * SheetJS 무료판은 그림과 차트를 주지 않아 압축 파일에서 직접 읽는다. 구형 XLS는 압축 파일이 아니어서 읽지 못한다.
+ * @returns {Promise<{sheets:{name:string, blocks:object[]}[], placed:number, lost:number}>}
+ */
+async function readXlsxObjects(arrayBuffer) {
+    const found = { format: 'xlsx', sheets: [], placed: 0, lost: 0 };
+    const LIMIT = 50 * 1024 * 1024;
+    let zip;
+    try { zip = await JSZip.loadAsync(arrayBuffer); } catch (_) { return found; }
+    const sizeOf = entry => entry?._data?.uncompressedSize || 0;
+    let total = 0;
+    zip.forEach((name, entry) => { if (!/^xl\/(worksheets\/[^/]+|sharedStrings\.xml)$/.test(name)) total += sizeOf(entry); });
+    if (total > LIMIT) { found.lost = Object.keys(zip.files).filter(name => /^xl\/(charts\/chart|media\/)[^/]+$/.test(name)).length; return found; }
+
+    const read = async part => {
+        const file = part && zip.file(part);
+        return file ? new DOMParser().parseFromString(await file.async('string'), 'application/xml') : null;
+    };
+    const elements = (node, name) => Array.from(node?.getElementsByTagName('*') || []).filter(el => el.localName === name);
+    const child = (node, name) => Array.from(node?.childNodes || []).find(el => el.localName === name);
+    const relations = async part => {
+        const dir = part.replace(/\/[^/]+$/, '');
+        const map = {};
+        for (const rel of elements(await read(`${dir}/_rels/${part.split('/').pop()}.rels`), 'Relationship')) {
+            map[rel.getAttribute('Id')] = { type: (rel.getAttribute('Type') || '').split('/').pop(), part: resolvePptxRelPath(dir, rel.getAttribute('Target')) };
+        }
+        return map;
+    };
+
+    const colors = await readThemeColors(zip, 'xl/theme/theme1.xml');
+    const bookRels = await relations('xl/workbook.xml');
+    const visible = elements(await read('xl/workbook.xml'), 'sheet').filter(sheet => !/hidden/i.test(sheet.getAttribute('state') || ''));
+    const names = new Set(visible.map(sheet => sheet.getAttribute('name')));
+    for (const sheet of visible) {
+        const entry = { name: sheet.getAttribute('name'), blocks: [] };
+        found.sheets.push(entry);
+        const sheetPart = bookRels[sheet.getAttributeNS(DOCX_NS_R, 'id') || sheet.getAttribute('r:id')]?.part;
+        const drawingPart = sheetPart && Object.values(await relations(sheetPart)).find(rel => rel.type === 'drawing')?.part;
+        const drawing = await read(drawingPart);
+        if (!drawing) continue;
+        const file = zip.file(sheetPart);
+        const grid = xlsxGrid(sizeOf(file) > LIMIT ? '' : await file.async('string'));
+        const rels = await relations(drawingPart);
+        const parts = Object.fromEntries(Object.entries(rels).map(([id, rel]) => [id, rel.part && `/${rel.part}`]));
+        const anchors = Array.from(drawing.documentElement?.childNodes || []).filter(node => /Anchor$/.test(node.localName || '')).map((anchor, order) => {
+            const at = (corner, name) => Number(child(child(anchor, corner), name)?.textContent) || 0;
+            const ext = child(anchor, 'ext');
+            const [row, col] = [at('from', 'row'), at('from', 'col')];
+            const measure = (axis, from, to, offset) => Math.round(grid[axis](from, to) + (at('to', offset) - at('from', offset)) / 127);
+            const size = ext ? { widthHwp: Math.round(Number(ext.getAttribute('cx')) / 127) || 0, heightHwp: Math.round(Number(ext.getAttribute('cy')) / 127) || 0 }
+                : { widthHwp: measure('width', col, at('to', 'col'), 'colOff'), heightHwp: measure('height', row, at('to', 'row'), 'rowOff') };
+            return { anchor, order, row, col, size: size.widthHwp > 0 && size.heightHwp > 0 ? size : null };
+        }).sort((a, b) => a.row - b.row || a.col - b.col || a.order - b.order);
+
+        const collect = async (container, size) => {
+            for (const node of Array.from(container.childNodes)) {
+                if (node.localName === 'grpSp') await collect(node, null);
+                // 새 기능으로 만든 개체. Fallback에는 "이 차트는 볼 수 없습니다" 같은 안내만 있다.
+                else if (node.localName === 'AlternateContent' && child(node, 'Choice')) await collect(child(node, 'Choice'), size);
+                else if (node.localName === 'graphicFrame') {
+                    const blocks = await extractOfficeObject(node, zip, rId => rels[rId]?.part, colors, size);
+                    if (blocks) {
+                        const sources = blocks[0].type === 'chart' ? chartSourceSheets(blocks[0].xml) : [];
+                        // 값이 보이는 시트에 있으면 그 표가 이미 문서에 있다. 숨긴 시트나 다른 파일의 값이면 값 표를 남긴다.
+                        entry.blocks.push(...(sources.length && sources.every(name => names.has(name)) ? blocks.slice(0, 1) : blocks));
+                        found.placed++;
+                    } else if (/chart|diagram/.test(elements(node, 'graphicData')[0]?.getAttribute('uri') || '')) found.lost++;
+                } else if (node.localName === 'pic') {
+                    const image = await extractPptxImage(node, parts, zip, '', found);
+                    if (image?.type === 'image') {
+                        if (size && !elements(node, 'ext').some(el => Number(el.getAttribute('cx')))) Object.assign(image, size);
+                        found.placed++;
+                    } else found.lost++;
+                    if (image) entry.blocks.push(image);
+                }
+            }
+        };
+        for (const { anchor, size } of anchors) await collect(anchor, size);
+    }
+    return found;
+}
+
 async function parseXlsx(arrayBuffer, docType = 'plain') {
+    // 작업자에 넘긴 버퍼는 여기서 다시 읽을 수 없다. 압축 파일(xlsx)이면 먼저 복사해 둔다.
+    const isZip = new Uint8Array(arrayBuffer, 0, Math.min(2, arrayBuffer.byteLength)).join() === '80,75';
+    const copy = isZip && typeof JSZip !== 'undefined' ? arrayBuffer.slice(0) : null;
     const result = await readSheet(arrayBuffer);
     if (!result.ok) throw new Error(result.error || 'XLSX 파싱 실패');
     const ir = emptyIR('XLSX 문서', docType);
-    const sheets = result.sheets.map(sheet => ({ name: sanitize(sheet.name), blocks: sheetToBlocks(sheet) })).filter(sheet => sheet.blocks.length);
+    // 그림을 읽다가 실패해도 표는 옮긴다.
+    const objects = copy ? await readXlsxObjects(copy).catch(() => ({ sheets: [], placed: 0, lost: 1 })) : { sheets: [], placed: 0, lost: 0 };
+    const objectsOf = new Map(objects.sheets.map(sheet => [sheet.name, sheet.blocks]));
+    const tables = new Map(result.sheets.map(sheet => [sheet.name, sheetToBlocks(sheet)]));
+    // 그림만 있는 시트는 작업자의 결과에 없다. 통합 문서의 시트 순서를 따른다.
+    const sheets = [...new Set([...objectsOf.keys(), ...tables.keys()])]
+        .map(name => ({ name: sanitize(name), blocks: [...(tables.get(name) || []), ...(objectsOf.get(name) || [])] })).filter(sheet => sheet.blocks.length);
+    const skipped = (result.skippedSheets || []).filter(name => !objectsOf.get(name)?.length);
     // 첫 시트 이름은 문서 제목이 되고, 다음 시트부터는 이름을 제목 줄로 넣는다.
     sheets.forEach((sheet, index) => {
         if (index === 0) ir.title = sheet.name || ir.title;
@@ -1246,7 +1375,9 @@ async function parseXlsx(arrayBuffer, docType = 'plain') {
         ir.blocks.push(...sheet.blocks);
     });
     addNotice(ir, 'XLSX_SHEETS_MERGED', `보이는 시트를 모두 옮겼습니다: ${sheets.slice(0, 5).map(sheet => sheet.name).join(', ')}${sheets.length > 5 ? ' 등' : ''}. 필요 없는 시트는 엑셀에서 숨긴 뒤 다시 변환하세요.`, sheets.length > 1 ? sheets.length : 0);
-    addNotice(ir, 'XLSX_SHEETS_SKIPPED', `차트만 있는 시트는 옮기지 못했습니다: ${(result.skippedSheets || []).slice(0, 5).map(sanitize).join(', ')}`, (result.skippedSheets || []).length);
+    addNotice(ir, 'XLSX_SHEETS_SKIPPED', `차트만 있는 시트는 옮기지 못했습니다: ${skipped.slice(0, 5).map(sanitize).join(', ')}`, skipped.length);
+    addNotice(ir, 'XLSX_OBJECT_PLACED', '차트와 그림을 그 시트의 표 아래에 옮겼습니다. 차트의 글꼴과 간격, 색을 따로 정하지 않은 차트의 색은 다를 수 있습니다.', objects.placed);
+    addNotice(ir, 'XLSX_OBJECT_SKIPPED', '옮기지 못한 차트나 그림이 있습니다. 엑셀에서 열어 저장하거나 그림으로 바꿔 넣은 뒤 다시 변환해 주세요.', objects.lost);
     addNotice(ir, 'XLSX_FORMULA_WITHOUT_VALUE', '계산값이 저장되지 않은 수식 칸이 비어 있습니다. 엑셀에서 열어 저장한 뒤 다시 변환해 주세요.', result.emptyFormulas || 0);
     return ir;
 }
@@ -1870,7 +2001,7 @@ async function extractDocxImage(pNode, relsMap, zip, counter) {
 }
 
 /** 차트는 한글 차트와 값 표로, 스마트아트는 글 목록으로 바꾼다. 읽지 못하면 null. */
-async function extractOfficeObject(drawing, zip, partOf, colors) {
+async function extractOfficeObject(drawing, zip, partOf, colors, anchorSize = null) {
     const graphic = Array.from(drawing.getElementsByTagName('*')).find(el => el.localName === 'graphicData');
     const kind = /\/(chart|diagram)$/.exec(docxAttr(graphic, 'uri', ''))?.[1];
     const ref = kind && Array.from(graphic.childNodes).find(node => node.nodeType === 1);
@@ -1885,7 +2016,7 @@ async function extractOfficeObject(drawing, zip, partOf, colors) {
         // EMU ÷ 127 = HWPUNIT
         const size = Array.from(drawing.getElementsByTagName('*')).find(el => ['extent', 'ext'].includes(el.localName) && el.getAttribute('cx'));
         const hwp = name => Math.round((Number(size?.getAttribute(name)) || 0) / 127);
-        return chartToBlocks(doc, chartBlock(xml, { widthHwp: hwp('cx'), heightHwp: hwp('cy'), colors }));
+        return chartToBlocks(doc, chartBlock(xml, { widthHwp: hwp('cx'), heightHwp: hwp('cy'), ...anchorSize, colors }));
     } catch (_) { return null; }
 }
 
@@ -2843,7 +2974,7 @@ function resolvePptxRelPath(baseDir, target) {
 }
 
 /**
- * p:pic(그림 도형) → IR image 블록. r:embed로 슬라이드 rels에서 실제 media 경로를 찾는다.
+ * p:pic·xdr:pic(그림 도형) → IR image 블록. r:embed로 슬라이드 rels에서 실제 media 경로를 찾는다.
  * @param {Element} picNode
  * @param {object}  relsMap   슬라이드 rels의 rId → Target 맵
  * @param {JSZip}   zip
@@ -2861,7 +2992,7 @@ async function extractPptxImage(picNode, relsMap, zip, slideDir, counterRef) {
     if (!resolved) return null;
     const ext = resolved.split('.').pop().toLowerCase();
 
-    const cNvPr = picNode.getElementsByTagName('p:cNvPr')[0];
+    const cNvPr = Array.from(picNode.getElementsByTagName('*')).find(el => el.localName === 'cNvPr');
     const altText = cNvPr
         ? sanitize(cNvPr.getAttribute('descr') || cNvPr.getAttribute('title') || cNvPr.getAttribute('name') || '').trim()
         : '';
@@ -2921,13 +3052,13 @@ async function extractPptxImage(picNode, relsMap, zip, slideDir, counterRef) {
     counterRef.n = (counterRef.n || 0) + 1;
     return {
         type: 'image',
-        binName: `pptx-img${counterRef.n}.${finalExt}`,
+        binName: `${counterRef.format || 'pptx'}-img${counterRef.n}.${finalExt}`,
         mimeType: finalMime,
         data: imgData,
         widthHwp: widthHwp || 40000,
         heightHwp: heightHwp || 30000,
         alt: altText,
-        sourceFormat: 'pptx',
+        sourceFormat: counterRef.format || 'pptx',
     };
 }
 

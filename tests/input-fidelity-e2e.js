@@ -229,6 +229,24 @@ async function main() {
     const [w1, w2, w3, w4] = styled.columnWidthsHwp;
     check(styled.columnWidthsHwp.length === 4 && w2 > w3 && w3 > w1 && w1 > w4 && Math.abs(w2 / w3 - 30.7 / 12.7) < 0.01, 'XLSX 열 너비 비율', JSON.stringify(styled.columnWidthsHwp));
 
+    // 엑셀이 저장한 파일: 표와 차트·그림이 있는 시트, 그림만 있는 시트, 차트 시트, 숨긴 시트
+    const objectBook = fs.readFileSync(path.join(ROOT, 'tests/fixtures/object.xlsx'));
+    const shape = blocks => blocks.map(b => (b.type === 'heading' ? b.text : b.type)).join();
+    ir = await parse('object.xlsx', objectBook);
+    check(ir.title === '실적' && shape(ir.blocks) === 'table,chart,image,그림만,image,차트시트,chart', 'XLSX 차트와 그림을 시트의 표 아래에', shape(ir.blocks));
+    const [bookChart, bookImage] = ir.blocks.slice(1);
+    check(Math.abs(bookChart.widthHwp / 36000 - 1) < 0.02 && Math.abs(bookChart.heightHwp / 22000 - 1) < 0.02 && bookImage.widthHwp === 14400 && bookImage.heightHwp === 7200, 'XLSX 차트와 그림의 크기', JSON.stringify([bookChart.widthHwp, bookChart.heightHwp, bookImage.widthHwp, bookImage.heightHwp]));
+    check(ir.notices.find(n => n.code === 'XLSX_OBJECT_PLACED')?.count === 4 && !codes(ir).includes('XLSX_SHEETS_SKIPPED') && !codes(ir).includes('XLSX_OBJECT_SKIPPED'), 'XLSX 옮긴 개체 수를 알림', JSON.stringify(ir.notices));
+    // 같은 파일을 고쳐 본다: 절대 경로, 값이 저장되지 않은 차트, 숨긴 시트를 가리키는 차트
+    const altered = await JSZip.loadAsync(objectBook);
+    const rewrite = async (part, change) => altered.file(part, change(await altered.file(part).async('string')));
+    await rewrite('xl/drawings/_rels/drawing1.xml.rels', xml => xml.replace(/Target="\.\.\//g, 'Target="/xl/'));
+    await rewrite('xl/charts/chart1.xml', xml => xml.replace(/<c:f>실적!/g, '<c:f>숨김!'));
+    await rewrite('xl/charts/chart2.xml', xml => xml.replace(/<c:(num|str)Cache>[\s\S]*?<\/c:\1Cache>/g, ''));
+    ir = await parse('altered.xlsx', await altered.generateAsync({ type: 'nodebuffer' }));
+    check(shape(ir.blocks) === 'table,chart,para,table,image,그림만,image' && ir.blocks[3].rows[1].join() === '2분기,120,131', 'XLSX 숨긴 시트의 값은 값 표로 남김', shape(ir.blocks));
+    check(ir.notices.find(n => n.code === 'XLSX_OBJECT_SKIPPED')?.count === 1 && codes(ir).includes('XLSX_SHEETS_SKIPPED'), 'XLSX 옮기지 못한 차트를 알림', JSON.stringify(ir.notices));
+
     // ── IPYNB ──
     ir = await parse('a.ipynb', JSON.stringify({ nbformat: 4, metadata: {}, cells: [
       { cell_type: 'markdown', source: ['# 첫 제목'] }, { cell_type: 'markdown', source: ['# 둘째 제목'] },

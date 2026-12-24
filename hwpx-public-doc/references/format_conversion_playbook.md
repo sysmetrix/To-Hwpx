@@ -555,8 +555,14 @@ DrawOPS는 pdf.js가 내보내지 않으므로 숫자로 적을 수밖에 없다
 - 직접 입력의 CSV 모드는 쉼표 CSV와 Excel·Google Sheets에서 복사한 탭 구분 표(TSV)를 따옴표 밖 구분자 개수로 자동 판별한다.
 - 행마다 열 수가 다르면 가장 넓은 행에 맞춰 빈 셀을 보충해 HWPX 표 격자 불일치를 막는다.
 - 첫 시트 이름은 문서 제목, 다음 시트 이름은 제목 줄이 된다. 빈 행을 빼면 그 행을 지나던 세로 병합도 줄여야 격자가 맞는다.
-- 숨긴 시트는 옮기지 않는다. 차트만 있는 시트와 계산값이 저장되지 않은 수식 칸은 `ir.notices`로 알린다. 값 없는 수식 칸은 SheetJS `sheetStubs: true`가 있어야 읽힌다.
-- 차트, 이미지, 글꼴, 글자 색, 테두리, 조건부 서식은 보존 대상이 아니다.
+- 숨긴 시트는 옮기지 않는다. 차트를 읽지 못한 차트 시트와 계산값이 저장되지 않은 수식 칸은 `ir.notices`로 알린다. 값 없는 수식 칸은 SheetJS `sheetStubs: true`가 있어야 읽힌다.
+- (v4.23.0) 차트와 그림은 `readXlsxObjects()`가 압축 파일에서 직접 읽는다(SheetJS 무료판은 주지 않는다). 작업자에 넘긴 버퍼는 비워지므로 그 전에 복사한다.
+  - 시트의 표 아래에 놓인 순서(행 → 열)대로 둔다. 시트를 한 표로 옮기므로 칸 사이의 자리는 재현하지 않는다.
+  - 차트 크기는 `from`~`to` 칸으로만 적혀 있어 시트의 열 너비와 행 높이로 계산한다. 글자 폭은 8픽셀(맑은 고딕 11pt)로 본다. Calibri 파일은 폭이 10%쯤 넓어진다.
+  - 차트가 가리키는 시트(`c:f`)가 모두 보이는 시트면 값 표를 넣지 않는다. 그 값이 이미 시트의 표에 있다. 숨긴 시트나 다른 파일의 값이면 값 표를 함께 둔다.
+  - 계열 색을 적지 않은 차트(다른 프로그램이나 매크로로 만든 것)는 한글의 기본 색으로 보인다.
+  - 값이 저장되지 않은 차트(openpyxl이 만든 파일)와 폭포 같은 새 차트는 `XLSX_OBJECT_SKIPPED`로 알린다. 구형 XLS는 압축 파일이 아니어서 읽지 못한다.
+- 도형, 글상자, 글꼴, 글자 색, 테두리, 조건부 서식은 보존 대상이 아니다.
 - 수식 자체가 아니라 계산된 표시 값 중심으로 안내한다.
 - 표 폭/열 너비 변경은 HWPX 렌더링에 민감하므로 `buildTable()`의 grid/rowSpan/colSpan 무결성을 확인한다.
 - 일반 데이터 표는 `pageBreak="CELL"`(여러 쪽 지원: 나눔. `TABLE`은 칸 안에서 나누지 않아 한 쪽보다 긴 칸이 잘린다), `treatAsChar="0"`(글자처럼 취급 해제), `flowWithText="1"`로 출력한다. 단 기준 오른쪽 정렬은 배치만 바꾸며 행 높이·열 너비·병합 계산에는 관여하지 않는다.
@@ -568,6 +574,7 @@ DrawOPS는 pdf.js가 내보내지 않으므로 숫자로 적을 수밖에 없다
 - `tests/fixtures/sample.csv`
 - `tests/fixtures/long-table.csv`
 - `tests/fixtures/sample.xlsx`
+- `tests/fixtures/object.xlsx` — 엑셀이 저장한 차트·그림·그림만 있는 시트·차트 시트·숨긴 시트. `npm run test:input`이 순서와 크기, 숨긴 시트 제외를 본다
 - `tests/golden.js`의 손상 XLSX worker 거부 및 20MB 초과 사전 차단
 - `qa/vendor-integrity.json`의 SheetJS 0.20.3 SHA-256과 `qa/commercial-gate.js`의 취약 URL 재유입 검사
 - `tests/golden.js` 직접 입력 회귀: MD/HTML/TXT/CSV/JSON 파일 입력과 직접 입력 HWPX 본문·표 개수 동등성, TSV 표 생성, 태그 없는 HTML 텍스트 보존
