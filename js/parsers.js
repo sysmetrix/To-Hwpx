@@ -21,7 +21,7 @@
 import { auditAndNormalizeDocxXml } from './docx-audit.js';
 import { sniffImage, sniffMetafile, sniffRasterImage } from './image-info.js';
 import { chartToBlocks, diagramToBlocks, chartBlock, themeColors } from './docx-objects.js';
-import { latexToHwpScript, looksLikeInlineMath, ommlToRun } from './equation.js';
+import { latexToHwpScript, looksLikeInlineMath, mathmlToRun, mathmlToText, ommlToRun } from './equation.js';
 
 'use strict';
 
@@ -744,6 +744,8 @@ export function htmlDocumentToIr(doc, docType = 'plain', { promoteTitle = true, 
     const ir = emptyIR(explicitTitle || '제목 없음', docType);
 
     _htmlImages = { read: 0, linked: 0 };
+    _htmlKeptMath = new Set();
+    removeMathCopies(doc);
     _htmlNotes = notes;
     extractFromNode(doc.body || doc.documentElement, ir.blocks);
     _htmlNotes = [];
@@ -756,6 +758,7 @@ export function htmlDocumentToIr(doc, docType = 'plain', { promoteTitle = true, 
     addNotice(ir, 'HTML_IMAGE_SKIPPED', HTML_IMAGE_LOST_MESSAGE, countShown('img') - _htmlImages.read);
     addNotice(ir, 'HTML_SVG_SKIPPED', 'SVG로 그린 그림은 옮기지 않고 그 안의 글자만 남겼습니다. 필요한 그림은 PNG로 저장해 한글에서 넣어 주세요.', countShown('svg'));
     addNotice(ir, 'HTML_IMAGE_LINK_SKIPPED', '그림에 걸린 링크는 옮기지 않았습니다. 필요하면 한글에서 그림에 링크를 넣어 주세요.', _htmlImages.linked);
+    addNotice(ir, 'EQUATION_KEPT_AS_TEXT', '한글 수식으로 바꾸지 못한 수식은 한 줄 글자로 남겼습니다. 원본과 견주어 확인해 주세요.', _htmlKeptMath.size);
     if (!explicitTitle && promoteTitle) {
         const firstH1Idx = ir.blocks.findIndex(b => b.type === 'heading' && b.level === 1);
         if (firstH1Idx !== -1) {
@@ -806,7 +809,7 @@ function trimHtmlRuns(runs) {
     const out = [];
     let atStart = true;
     for (const run of runs) {
-        if (run.footnote) { out.push(run); atStart = false; continue; }
+        if (run.footnote || run.equation) { out.push(run); atStart = false; continue; }
         const text = atStart ? run.text.replace(/^ +/, '') : run.text;
         if (!text) continue;
         out.push({ ...run, text });
@@ -814,7 +817,7 @@ function trimHtmlRuns(runs) {
     }
     while (out.length) {
         const last = out[out.length - 1];
-        if (last.footnote) break;
+        if (last.footnote || last.equation) break;
         last.text = last.text.replace(/[ \n]+$/, '');
         if (last.text) break;
         out.pop();
@@ -823,11 +826,26 @@ function trimHtmlRuns(runs) {
     return out;
 }
 
-const isFormattedRun = run => run.bold || run.italic || run.code || run.underline || run.strike || run.script || run.color || run.href || run.footnote;
+const isFormattedRun = run => run.bold || run.italic || run.code || run.underline || run.strike || run.script || run.color || run.href || run.footnote || run.equation;
 const runsPlainText = runs => runs.map(run => run.text).join('');
 
 /** 이번 HTML에서 읽은 그림 수(read)와 링크가 걸려 있던 그림 수(linked). */
 let _htmlImages = { read: 0, linked: 0 };
+/** 이번 HTML에서 한글 수식으로 바꾸지 못한 수식. 제목은 두 번 읽으므로 요소로 센다. */
+let _htmlKeptMath = new Set();
+
+/** 수식을 그려 주는 도구(KaTeX·MathJax·위키백과)는 같은 수식을 MathML과 화면용으로 두 번 적는다. 화면용을 뺀다. */
+function removeMathCopies(doc) {
+    if (!doc.querySelector('math')) return;
+    for (const el of Array.from(doc.getElementsByTagName('*'))) {
+        const tag = (el.tagName || '').toLowerCase();
+        const name = el.getAttribute('class') || '';
+        const copy = /(?:^|\s)(?:katex-html|MathJax_Preview|MathJax_SVG)(?:\s|$)|mwe-math-fallback/.test(name) || tag === 'mjx-math'
+            || (tag === 'svg' && (el.parentNode?.tagName || '').toLowerCase() === 'mjx-container');
+        if (copy && el.parentNode?.querySelector?.('math')) el.remove();
+    }
+}
+
 /** 이번 HTML의 각주 글. 전자책만 쓴다. */
 let _htmlNotes = [];
 
@@ -881,12 +899,12 @@ function htmlImageSource(img) {
 }
 
 /**
- * DOM 요소 안의 인라인 서식을 runs 배열로 추출
+ * DOM 요소 안의 인라인 서식을 runs 배열로 추출(제목용). 제목에는 수식 개체를 넣지 않으므로 수식은 한 줄 글자가 된다.
  * bold/italic/code 외에 underline(u/ins)·strike(s/strike/del)·color(style/font)·첨자(sup/sub/vertical-align)도 보존.
  * hwpx.js buildParaRuns()와 대응됨
  */
 function extractInlineRuns(el) {
-    return trimHtmlRuns(collectInlineRuns(el).filter(run => !run.image));
+    return trimHtmlRuns(collectInlineRuns(el).filter(run => !run.image).map(({ block, plain, ...run }) => (plain ? { text: plain } : run)));
 }
 
 /** 글과 그림이 섞인 요소를 순서대로 나눈다: [{ runs } | { image }] */
@@ -899,7 +917,14 @@ function extractInlineParts(el) {
         if (runs.length) parts.push({ runs });
     };
     for (const run of collectInlineRuns(el)) {
-        if (!run.image) { pending.push(run); continue; }
+        if (run.block) {
+            // 따로 놓인 수식은 앞뒤 글과 나눠 가운데에 둔다.
+            const { block, plain, ...equation } = run;
+            flush();
+            parts.push({ runs: [equation], align: 'center' });
+            continue;
+        }
+        if (!run.image) { const { plain, ...rest } = run; pending.push(rest); continue; }
         _htmlImages.read++;
         const image = htmlImageSource(run.image);
         if (!image) continue;
@@ -927,6 +952,12 @@ function collectInlineRuns(el) {
             if (HTML_SKIP_TAGS.has(t)) return;
             if (t === 'br') { runs.push({ text: '\n' }); return; }
             if (t === 'img') { runs.push({ image: node }); return; }
+            if (t === 'math') {
+                const { text, equation } = mathmlToRun(node);
+                if (!equation) { _htmlKeptMath.add(node); pushText(sanitize(text), st); return; }
+                runs.push({ text: sanitize(text), equation, plain: sanitize(mathmlToText(node)), ...(node.getAttribute('display') === 'block' ? { block: true } : {}) });
+                return;
+            }
             // 루비(글자 위에 작게 적는 읽는 소리)는 본문과 섞이지 않게 글(읽기)로 적는다.
             if (t === 'rp') return;
             if (t === 'rt') {
@@ -962,9 +993,9 @@ function collectInlineRuns(el) {
 }
 
 /** 서식이 없으면 { text }만, 있으면 { runs }로 담은 문단 블록. */
-function htmlPara(runs) {
+function htmlPara(runs, align) {
     const formatted = runs.some(isFormattedRun);
-    return formatted ? { type: 'para', runs } : { type: 'para', text: runsPlainText(runs) };
+    return formatted ? { type: 'para', runs, ...(align ? { align } : {}) } : { type: 'para', text: runsPlainText(runs) };
 }
 
 /** HTML 노드 재귀 순회 → 의미 있는 요소를 IR 블록으로 추출 */
@@ -972,7 +1003,7 @@ function extractFromNode(node, blocks) {
     // 블록 태그 사이에 놓인 글자와 인라인 태그는 한 문단으로 이어진다(<div>가 <b>나</b>다</div>).
     let inline = [];
     const flushInline = () => {
-        for (const part of extractInlineParts(inline)) blocks.push(part.image || htmlPara(part.runs));
+        for (const part of extractInlineParts(inline)) blocks.push(part.image || htmlPara(part.runs, part.align));
         inline = [];
     };
     for (const child of node.childNodes) {
@@ -1007,7 +1038,7 @@ function extractFromNode(node, blocks) {
             // 문단 안의 그림은 따로 떼어 글과 같은 순서로 놓는다.
             const parts = extractInlineParts(child);
             if (parts.length) {
-                blocks.push(...parts.map(part => part.image || { type: 'para', runs: part.runs }));
+                blocks.push(...parts.map(part => part.image || { type: 'para', runs: part.runs, ...(part.align ? { align: part.align } : {}) }));
             } else {
                 blocks.push({ type: 'blank' });
             }
@@ -1103,11 +1134,11 @@ function extractHtmlTable(tableEl) {
                 const blocks = [];
                 extractFromNode(td, blocks);
                 const text = blocks.map(docxBlockText).filter(Boolean).join('\n');
-                return blocks.every(block => block.type === 'para' && !block.runs?.some(run => run.footnote || run.script)) ? { text, ...span } : { text, blocks, ...span };
+                return blocks.every(block => block.type === 'para' && !block.runs?.some(run => run.footnote || run.equation || run.script)) ? { text, ...span } : { text, blocks, ...span };
             }
             const parts = extractInlineParts(td);
-            if (parts.some(part => part.image)) {
-                const blocks = parts.map(part => part.image || htmlPara(part.runs));
+            if (parts.length > 1 || parts[0]?.image) {
+                const blocks = parts.map(part => part.image || htmlPara(part.runs, part.align));
                 return { text: blocks.map(docxBlockText).filter(Boolean).join('\n'), blocks, ...span };
             }
             const runs = parts[0]?.runs || [];

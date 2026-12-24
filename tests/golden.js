@@ -1528,7 +1528,7 @@ async function validateCommercialUx(page) {
   await page.keyboard.press('Escape');
   await page.locator('#panel-basic .format-card[data-ext="html"]').click();
   const htmlInfo = await page.locator('#format-modal').textContent();
-  assert(/표 칸의 그림/.test(htmlInfo) && /SVG 그림/.test(htmlInfo) && /접근 차단 그림은 대체 문구/.test(htmlInfo) && !/이미지·SVG 미지원/.test(htmlInfo),
+  assert(/표 칸의 그림/.test(htmlInfo) && /SVG 그림/.test(htmlInfo) && /MathML/.test(htmlInfo) && /접근 차단 그림은 대체 문구/.test(htmlInfo) && !/이미지·SVG 미지원/.test(htmlInfo),
     'ux: HTML 카드가 옮기는 그림과 빠지는 그림을 함께 알리지 않음');
   await page.keyboard.press('Escape');
   await page.locator('#panel-basic .format-card[data-ext="docx"]').click();
@@ -1538,7 +1538,7 @@ async function validateCommercialUx(page) {
   await page.keyboard.press('Escape');
   await page.locator('#panel-basic .format-card[data-ext="odt"]').click();
   const odtInfo = await page.locator('#format-modal').textContent();
-  assert(/개요 번호/.test(odtInfo) && /글상자와 도형은 글만/.test(odtInfo) && /수식은 한 줄 글자로/.test(odtInfo) && /암호가 걸린 파일/.test(odtInfo) && !/RTF/.test(odtInfo),
+  assert(/개요 번호/.test(odtInfo) && /글상자와 도형은 글만/.test(odtInfo) && /바꾸지 못한 수식은 한 줄 글자로/.test(odtInfo) && /암호가 걸린 파일/.test(odtInfo) && !/RTF/.test(odtInfo),
     'ux: ODT 카드가 옮기는 것과 빠지는 것을 함께 알리지 않음');
   await page.keyboard.press('Escape');
   const pdfCard = page.locator('#panel-basic .format-card[data-ext="pdf"]');
@@ -1550,7 +1550,7 @@ async function validateCommercialUx(page) {
   await page.keyboard.press('Escape');
   await page.locator('#panel-basic .format-card[data-ext="epub"]').click();
   const epubInfo = await page.locator('#format-modal').textContent();
-  assert(/장\(파일\)마다 새 쪽/.test(epubInfo) && /각주로/.test(epubInfo) && /잠긴 책\(DRM\)은 변환할 수 없음/.test(epubInfo) && !/예정/.test(epubInfo),
+  assert(/장\(파일\)마다 새 쪽/.test(epubInfo) && /각주로/.test(epubInfo) && /고칠 수 있는 한글 수식으로/.test(epubInfo) && !/수식은 글자만/.test(epubInfo) && /잠긴 책\(DRM\)은 변환할 수 없음/.test(epubInfo) && !/예정/.test(epubInfo),
     'ux: EPUB 카드가 옮기는 것과 잠긴 책 제한을 함께 알리지 않음');
   await page.keyboard.press('Escape');
   await tabs.nth(2).click();

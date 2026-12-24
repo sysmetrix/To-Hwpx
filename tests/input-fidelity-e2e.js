@@ -419,17 +419,17 @@ async function main() {
     check(odtTable.rows[0][2].blocks.map(b => b.type).join() === 'para,para,list' && odtTable.rows[1][1].blocks[0].type === 'image' && odtTable.header[0].blocks[0].runs[0].color === '#FFFFFF', 'ODT 칸 안 문단·목록·그림, 어두운 칸의 흰 글자', JSON.stringify(odtTable.rows));
     const odtImages = ir.blocks.filter(b => b.type === 'image');
     check(odtImages.map(b => [b.mimeType, b.widthHwp, b.heightHwp, b.align, b.alt].join()).join(' / ') === 'image/png,14400,3600,center,그림의 설명 / image/emf,8504,4252,left,', 'ODT 그림 크기 단위·설명, SVG 대신 PNG, EMF', JSON.stringify(odtImages));
-    check(odtLines.some(text => text.includes('각주|{각주의 첫 줄\n각주의 둘째 줄}|와 미주|{미주의 글}')) && odtLines.includes('넓이는 |S=(a+b)/2 h^2| 이다.') && odtLines.includes('도형 안의 글') && odtLines.includes('[이미지: 인터넷 그림]'), 'ODT 각주·미주·수식 글자·도형의 글·원격 그림', odtLines.join('\n'));
+    check(odtLines.some(text => text.includes('각주|{각주의 첫 줄\n각주의 둘째 줄}|와 미주|{미주의 글}')) && ir.blocks.some(b => b.runs?.some(run => run.equation === 'S = {{a + b} over {2}} h ^{2}')) && odtLines.includes('도형 안의 글') && odtLines.includes('[이미지: 인터넷 그림]'), 'ODT 각주·미주·수식·도형의 글·원격 그림', odtLines.join('\n'));
     const odtSections = ir.blocks.filter(b => b.type === 'section');
     check(ir.header === '표지 머리글' && !ir.pageNumber && odtSections[0].header === '둘째 쪽부터의 머리글' && !odtSections[0].footer && odtSections[0].pageNumber === 'right' && odtSections[1].continuous && odtSections[1].columns.count === 2
       && !odtSections[2].columns && odtSections[3].pageSetup.orientation === 'landscape' && odtSections[3].pageSetup.widthHwp === 59530 && !odtSections[3].header && ir.pageSetup.marginsHwp.left === 7087, 'ODT 용지·머리글·쪽 번호·다단·표지 다음 쪽', JSON.stringify(odtSections));
-    check(JSON.stringify(codes(ir)) === '["IMAGE_NOT_EMBEDDED","TEXT_BOX_FLATTENED","EQUATION_KEPT_AS_TEXT","ODT_OBJECT_SKIPPED","ODT_SHAPE_SKIPPED","ODT_COMMENT_SKIPPED","ODT_HIDDEN_SKIPPED"]', 'ODT 옮기지 못한 것을 알림', JSON.stringify(ir.notices));
+    check(JSON.stringify(codes(ir)) === '["IMAGE_NOT_EMBEDDED","TEXT_BOX_FLATTENED","ODT_OBJECT_SKIPPED","ODT_SHAPE_SKIPPED","ODT_COMMENT_SKIPPED","ODT_HIDDEN_SKIPPED"]', 'ODT 옮기지 못한 것을 알림', JSON.stringify(ir.notices));
 
     // ── ODT: 워드가 저장한 파일 ──
     ir = await parse('office.odt', fs.readFileSync(path.join(ROOT, 'tests/fixtures/office.odt')));
     check(ir.title === '오픈 문서 변환 시험' && ir.header === '머리글 시험' && ir.pageNumber === 'center' && ir.blocks.find(b => b.type === 'section')?.header === '둘째 구역 머리글', '워드 ODT 제목·구역별 머리글·글상자 속 쪽 번호', JSON.stringify(ir.blocks[0]));
     check(items(ir).join(' // ') === '0:1 첫째 항목 / 0:2 둘째 항목 / 1:2.1 둘째의 아래 / 1:2.2 둘째의 아래 2 / 0:3 셋째 항목 // 0:4 넷째로 이어지는 항목 / 0:- 글머리 하나 / 0:- 글머리 둘', '워드 ODT 여러 수준 번호가 끊겼다 이어짐', items(ir).join(' // '));
-    check(has(ir, 'a/b+√(x^2+1)') && ir.blocks.find(b => b.breakBefore === 'page')?.runs[0].text === '쪽 나눔 뒤의 글' && !ir.blocks[0].breakBefore && !/새면안되는|비밀/.test(JSON.stringify(ir)), '워드 ODT 수식 글자·쪽 나눔·주석과 지운 글 제외', JSON.stringify(ir.blocks));
+    check(JSON.stringify(ir.blocks).includes('{{a} over {b}} + sqrt {x ^{2} + 1}') && ir.blocks.find(b => b.breakBefore === 'page')?.runs[0].text === '쪽 나눔 뒤의 글' && !ir.blocks[0].breakBefore && !/새면안되는|비밀/.test(JSON.stringify(ir)), '워드 ODT 수식·쪽 나눔·주석과 지운 글 제외', JSON.stringify(ir.blocks));
 
     // ── ODT: 받지 않는 파일 ──
     const refuse = async data => { try { await parse('a.odt', data); return '변환됨'; } catch (error) { return error.message; } };
@@ -463,6 +463,18 @@ async function main() {
     check(ir.title === '첫 제목' && has(ir, '둘째 제목'), 'IPYNB 둘째 대제목이 사라지지 않음', JSON.stringify(ir));
     check(has(ir, 'ZeroDivisionError') && !has(ir, '\\u001b'), 'IPYNB 오류 출력(색 코드 제거)', JSON.stringify(ir.blocks));
 
+    // ── 수식(MathML) ──
+    const mathPage = fs.readFileSync(path.join(ROOT, 'tests/fixtures/mathml.html'));
+    ir = await parse('mathml.html', mathPage);
+    const mathRuns = () => ir.blocks.flatMap(b => [...(b.runs || []), ...(b.items || []).flatMap(i => i.runs || []), ...(b.rows || []).flat().flatMap(c => c.runs || [])]).filter(run => run.equation).map(run => run.equation);
+    const wanted = ['x = {{- b +- sqrt {b ^{2} - 4 a c}} over {2 a}}', 'sum _{i = 1} ^{n} x _{i} = int _{0} ^{inf} e ^{- t} d t', 'f ( x ) = cases {1 & x geq 0 # 0 & "그 밖"}', 'A = left ( matrix {a & b # c & d} right )',
+      'lim _{n rarrow inf} {{left ( 1 + {{1} over {n}} right )} ^{n}} = e , bar {x} , vec {v} , root {3} of {8} , {left ( {{n} atop {k}} right )} , sin theta , left | {{a} over {b}} right |',
+      'eqalign {a & = b + c # & = 3.14}', '{{1} over {2}}', 'pi r ^{2}', 'y = x ^{2}', 'z != 0'];
+    check(JSON.stringify(mathRuns()) === JSON.stringify(wanted), 'MathML을 한글 수식으로(문단·목록·표 칸·KaTeX·위키백과)', JSON.stringify(mathRuns()));
+    check(!/y=x2|displaystyle/.test(JSON.stringify(ir.blocks)) && !codes(ir).includes('HTML_IMAGE_SKIPPED') && !ir.assetWarnings?.length, 'MathML 화면용 사본은 빠짐', JSON.stringify(ir.notices));
+    check(ir.blocks.find(b => b.type === 'heading').text === '제목 E^2 식' && has(ir, '_1C_6') && ir.notices.find(n => n.code === 'EQUATION_KEPT_AS_TEXT')?.count === 1, 'MathML 제목과 바꾸지 못한 수식은 글자로, 한 번만 알림', JSON.stringify(ir.notices));
+    check(ir.blocks.findIndex(b => b.text === undefined && b.runs?.[0].text.startsWith('앞 글')) >= 0 && ir.blocks.some(b => b.align === 'center' && b.runs?.length === 1 && /^sum/.test(b.runs[0].equation || '')), 'MathML 따로 놓인 수식은 앞뒤 글과 나눠 가운데', JSON.stringify(ir.blocks.slice(0, 5)));
+
     // ── EPUB ──
     const book = (spine, chapters, extra = {}, items = []) => epub.zipEpub({
       'OEBPS/content.opf': epub.opf({ items: [...spine.map(id => [id, `${id}.xhtml`]), ...items], spine }),
@@ -475,6 +487,9 @@ async function main() {
     check(JSON.stringify(ir.blocks).match(/"footnote"/g)?.length === 3 && !has(ir, '주석') && !has(ir, '돌아가기') && !has(ir, '차례"'), 'EPUB 각주·미주는 각주로, 빈 주석 쪽과 목차 쪽은 빠짐');
     check(has(ir, '燈臺') && has(ir, '(등대)') && has(ir, '곁글') && has(ir, '표 1. 계절별 방문객'), 'EPUB 루비·곁글·표 제목이 남음');
     check(ir.blocks.filter(b => b.breakBefore === 'page').length === 4 && ir.blocks.at(-1).runs[0].text.startsWith('차례 밖'), 'EPUB 장마다 새 쪽, 차례 밖 글은 끝에');
+
+    ir = await parse('a.epub', await book(['a'], { a: '<p>식 <m:math xmlns:m="http://www.w3.org/1998/Math/MathML"><m:mfrac><m:mi>a</m:mi><m:mn>2</m:mn></m:mfrac></m:math> 끝</p>' }));
+    check(ir.blocks[0].runs?.[1]?.equation === '{{a} over {2}}' && !ir.notices?.length, 'EPUB 수식을 한글 수식으로', JSON.stringify(ir));
 
     const pixel = { 'OEBPS/a.png': epub.makePng(4, 4, [1, 2, 3]) };
     ir = await parse('a.epub', await book(['a', 'gone', 'b'], {

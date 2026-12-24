@@ -389,3 +389,210 @@ export function ommlToRun(node) {
     }
     return { text: ommlToText(node).trim() };
 }
+
+/* ── MathML(전자책·웹 문서·ODT) ──────────────────────────────────────
+ * OMML과 같은 길을 쓴다: MathML → LaTeX → 한글 수식. 모르는 구조가 있으면 통째로 글자로 남긴다.
+ * ─────────────────────────────────────────────────────────────────── */
+const MATH_INVISIBLE = /[\u2061-\u2064\u200b-\u200d\ufeff]/g;
+const MATH_ACCENTS = { '^': 'hat', ˆ: 'hat', '\u0302': 'hat', '~': 'tilde', '˜': 'tilde', '\u0303': 'tilde', '¯': 'overline', '‾': 'overline', '\u0304': 'overline', '\u0305': 'overline', '―': 'overline', '−': 'overline', _: 'overline',
+    '→': 'vec', '\u20d7': 'vec', '˙': 'dot', '\u0307': 'dot', '¨': 'ddot', '\u0308': 'ddot' };
+const MATH_UNDERLINES = new Set(['_', '\u0332', '¯', '―', '‾', '−']);
+const MATH_CLOSERS = { '(': ')', '[': ']', '{': '}', '⟨': '⟩', '〈': '〉', '⌊': '⌋', '⌈': '⌉', '|': '|', '‖': '‖', '∥': '∥' };
+const MATH_TALL = new Set(['mfrac', 'mtable', 'msqrt', 'mroot', 'munder', 'mover', 'munderover', 'msup', 'msub', 'msubsup']);
+const MATH_BIG = new Set(['sum', 'prod', 'int', 'iint', 'iiint', 'oint']);
+
+const mathKids = node => Array.from(node.childNodes || []).filter(child => child.nodeType === 1 && !['annotation', 'annotation-xml', 'mphantom', 'maligngroup', 'malignmark'].includes(child.localName));
+const mathToken = node => (node.textContent || '').replace(MATH_INVISIBLE, '').replace(/[\u{1D400}-\u{1D7FF}]/gu, ch => ch.normalize('NFKC')).replace(/\s+/g, ' ').trim();
+/** 묶기만 하는 요소를 벗긴다. */
+function mathCore(node) {
+    let at = node;
+    while (at && ['mrow', 'mstyle', 'mpadded', 'semantics'].includes(at.localName) && mathKids(at).length === 1) [at] = mathKids(at);
+    return at;
+}
+const mathText = value => {
+    if (/["\\{}]/.test(value)) throw new Unsupported(value);
+    return `\\text{${value}}`;
+};
+
+/** 함수 이름과 합·적분 기호. 첨자가 옆이 아니라 위아래에 붙도록 중괄호로 싸지 않는다. */
+function mathOperator(node) {
+    const core = mathCore(node);
+    if (!core || !['mi', 'mo', 'mtext'].includes(core.localName)) return '';
+    const text = mathToken(core);
+    if (FUNCTIONS.includes(text)) return `\\${text}`;
+    return MATH_BIG.has(OMML_CHARS[text]) ? `\\${OMML_CHARS[text]}` : '';
+}
+
+function mathRow(nodes) {
+    const text = nodes.map(node => (node.localName === 'mo' ? mathToken(node) : null));
+    const out = [];
+    for (let i = 0; i < nodes.length; i++) {
+        const open = text[i];
+        const closer = Object.hasOwn(MATH_CLOSERS, open ?? '') ? MATH_CLOSERS[open] : null;
+        if (closer && !(open === closer && nodes[i].getAttribute('form') === 'postfix')) {
+            let depth = 0, end = -1;
+            for (let j = i + 1; j < nodes.length && end < 0; j++) {
+                if (text[j] === closer) { if (depth) depth--; else end = j; }
+                else if (text[j] === open) depth++;
+            }
+            const inner = nodes.slice(i + 1, end < 0 ? nodes.length : end);
+            const table = inner.map(mathCore).find(node => node?.localName === 'mtable');
+            if (open === '{' && end < 0 && table) {
+                // 닫는 괄호가 없는 묶음(경우 나누기). 빈 mo로 끝을 적는 프로그램도 있다.
+                const rest = inner.slice(1).filter(node => mathToken(node));
+                if (mathCore(inner[0]) !== table || rest.length) throw new Unsupported('{');
+                out.push(mathTable(table, 'cases'));
+                break;
+            }
+            const tall = root => MATH_TALL.has(root.localName) || mathKids(root).some(tall);
+            if (end > 0 && inner.some(tall)) {
+                const lone = inner.length === 1 ? mathCore(inner[0]) : null;
+                if (open === '(' && lone?.localName === 'mfrac' && /^0(?![.\d]*[1-9])/.test(lone.getAttribute('linethickness') || '')) {
+                    const [top, bottom] = mathKids(lone);
+                    out.push(`\\binom{${mathLatex(top)}}{${mathLatex(bottom)}}`);
+                } else out.push(`\\left${OMML_FENCES[open] || '|'} ${mathRow(inner)} \\right${OMML_FENCES[closer] || '|'} `);
+                i = end;
+                continue;
+            }
+        }
+        out.push(mathLatex(nodes[i]));
+    }
+    return out.join(' ');
+}
+
+function mathTable(node, name = '') {
+    const rows = mathKids(node).map(row => {
+        if (row.localName !== 'mtr') throw new Unsupported(row.localName);
+        return mathKids(row).map(cell => {
+            if (cell.localName !== 'mtd' || Number(cell.getAttribute('rowspan') || 1) > 1 || Number(cell.getAttribute('columnspan') || 1) > 1) throw new Unsupported('합친 칸');
+            return mathRow(mathKids(cell));
+        });
+    });
+    // 오른쪽·왼쪽으로 번갈아 맞춘 표는 등호를 맞춘 여러 줄 수식이다.
+    const environment = name || (/^\s*right\s+left/.test(node.getAttribute('columnalign') || '') ? 'aligned' : 'matrix');
+    return `\\begin{${environment}}${rows.map(cells => cells.join(' & ')).join(' \\\\ ')}\\end{${environment}}`;
+}
+
+function mathLatex(node) {
+    if (!node) throw new Unsupported('빈 자리');
+    const parts = mathKids(node);
+    const arg = i => `{${mathLatex(parts[i])}}`;
+    const base = () => mathOperator(parts[0]) || arg(0);
+    // 적분 뒤의 {e}^{…}는 한글에서 지수가 떠 버린다. 한 글자는 싸지 않고, 긴 것은 첨자까지 한 덩어리로 싼다.
+    const scripted = marks => {
+        const operator = mathOperator(parts[0]);
+        if (operator) return operator + marks;
+        const body = mathLatex(parts[0]).trim();
+        return /^(?:[A-Za-z0-9]|\\[A-Za-z]+)$/.test(body) ? `${body}${marks}` : `{{${body}}${marks}}`;
+    };
+    const sized = count => { if (parts.length !== count) throw new Unsupported(node.localName); };
+    switch (node.localName) {
+        case 'math': case 'mrow': case 'mstyle': case 'mpadded': case 'mtd': case 'menclose':
+            if (node.localName === 'menclose') throw new Unsupported('menclose');
+            return mathRow(parts);
+        case 'semantics': return parts[0] ? mathLatex(parts[0]) : '';
+        case 'none': return '';
+        case 'mspace': return Number.parseFloat(node.getAttribute('width')) > 0 ? '\\ ' : '';
+        case 'mn': return ommlLatexText(mathToken(node), false);
+        case 'mtext': case 'ms': { const text = mathToken(node); return text ? mathText(text) : '\\ '; }
+        case 'mi': {
+            const text = mathToken(node);
+            if (FUNCTIONS.includes(text)) return `\\${text} `;
+            if (/^[A-Za-z]{2,}$/.test(text)) return `\\operatorname{${text}}`;
+            const latex = ommlLatexText(text, false);
+            const variant = node.getAttribute('mathvariant') || '';
+            if (/^[A-Za-z]$/.test(text) && variant === 'normal') return `\\mathrm{${latex}}`;
+            return /^bold/.test(variant) ? `\\mathbf{${latex}}` : latex;
+        }
+        case 'mo': {
+            const text = mathToken(node);
+            if (FUNCTIONS.includes(text)) return `\\${text} `;
+            if (/^[A-Za-z]{2,}$/.test(text)) return `\\operatorname{${text}}`;
+            return OMML_FENCES[text] && text !== '|' && text ? `${OMML_FENCES[text]} ` : ommlLatexText(text, false);
+        }
+        case 'mfrac':
+            sized(2);
+            if (/^0(?![.\d]*[1-9])/.test(node.getAttribute('linethickness') || '')) throw new Unsupported('mfrac');
+            return node.getAttribute('bevelled') === 'true' ? `${arg(0)}/${arg(1)}` : `\\frac${arg(0)}${arg(1)}`;
+        case 'msqrt': return `\\sqrt{${mathRow(parts)}}`;
+        case 'mroot': sized(2); return `\\sqrt[${mathLatex(parts[1])}]${arg(0)}`;
+        case 'msup': sized(2); return scripted(`^${arg(1)}`);
+        case 'msub': sized(2); return scripted(`_${arg(1)}`);
+        case 'msubsup': sized(3); return scripted(`_${arg(1)}^${arg(2)}`);
+        case 'munderover':
+            sized(3);
+            if (!mathOperator(parts[0])) throw new Unsupported('munderover');
+            return `${base()}_${arg(1)}^${arg(2)}`;
+        case 'munder':
+            sized(2);
+            if (mathOperator(parts[0])) return `${base()}_${arg(1)}`;
+            if (!MATH_UNDERLINES.has(mathToken(parts[1]))) throw new Unsupported('munder');
+            return `\\underline${arg(0)}`;
+        case 'mover': {
+            sized(2);
+            if (mathOperator(parts[0])) return `${base()}^${arg(1)}`;
+            const mark = mathToken(parts[1]);
+            if (!Object.hasOwn(MATH_ACCENTS, mark)) throw new Unsupported('mover');
+            return `\\${MATH_ACCENTS[mark]}${arg(0)}`;
+        }
+        case 'mfenced': {
+            const [open, close] = [node.getAttribute('open') ?? '(', node.getAttribute('close') ?? ')'].map(mark => OMML_FENCES[mark.trim()]);
+            if (open === undefined || close === undefined) throw new Unsupported('괄호');
+            const marks = [...(node.getAttribute('separators') ?? ',').replace(/\s/g, '')];
+            const body = parts.map((part, i) => (i && marks.length ? ommlLatexText(marks[Math.min(i, marks.length) - 1], false) : '') + mathLatex(part)).join(' ');
+            const only = parts.length === 1 ? mathCore(parts[0]) : null;
+            if (open === '\\{' && close === '.' && only?.localName === 'mtable') return mathTable(only, 'cases');
+            return `\\left${open} ${body} \\right${close} `;
+        }
+        case 'mtable': return mathTable(node);
+        default: throw new Unsupported(node.localName);
+    }
+}
+
+/** MathML → 한 줄 글자. 예: (a)/(b), x^2 */
+export function mathmlToText(node) {
+    if (node.nodeType !== 1) return node.nodeType === 3 || node.nodeType === 4 ? node.nodeValue.replace(MATH_INVISIBLE, '').trim() : '';
+    const parts = Array.from(node.childNodes).filter(child => child.nodeType === 1);
+    const part = i => (parts[i] ? mathmlToText(parts[i]) : '');
+    const group = i => (/^[\p{L}\p{N}.]*$/u.test(part(i)) ? part(i) : `(${part(i)})`);
+    switch (node.localName) {
+        case 'annotation': case 'annotation-xml': case 'mphantom': return '';
+        case 'semantics': return part(0);
+        case 'mfrac': return `${group(0)}/${group(1)}`;
+        case 'msqrt': return `√(${parts.map(mathmlToText).join('')})`;
+        case 'mroot': return `${group(1)}√(${part(0)})`;
+        case 'msup': case 'mover': return `${group(0)}^${group(1)}`;
+        case 'msub': case 'munder': return `${group(0)}_${group(1)}`;
+        case 'msubsup': case 'munderover': return `${group(0)}_${group(1)}^${group(2)}`;
+        case 'mfenced': return `${node.getAttribute('open') ?? '('}${parts.map(mathmlToText).join(', ')}${node.getAttribute('close') ?? ')'}`;
+        // 왼쪽 첨자는 글자 앞에 적는다. 예: _1^2C_6
+        case 'mmultiscripts': {
+            const at = parts.findIndex(child => child.localName === 'mprescripts');
+            const marks = list => list.map((child, i) => (mathmlToText(child) ? `${i % 2 ? '^' : '_'}${mathmlToText(child)}` : '')).join('');
+            return `${at < 0 ? '' : marks(parts.slice(at + 1))}${part(0)}${marks(parts.slice(1, at < 0 ? undefined : at))}`;
+        }
+        case 'mtable': return `[${parts.map(mathmlToText).join('; ')}]`;
+        case 'mtr': return parts.map(mathmlToText).join(', ');
+        // 분수 바로 뒤에 붙은 글자가 분모로 읽히지 않게 띄운다.
+        default: return Array.from(node.childNodes).map((child, i, all) => mathmlToText(child)
+            + (child.localName === 'mfrac' && /^[\p{L}\p{N}(√]/u.test(all[i + 1] ? mathmlToText(all[i + 1]) : '') ? ' ' : '')).join('');
+    }
+}
+
+/**
+ * MathML 수식 하나(math) → 공통 run 조각. 구조를 옮기지 못하면 함께 적힌 LaTeX 원문을 써 본다.
+ * @returns {{text:string, equation?:string}} equation이 없으면 옮기지 못해 글자로 남긴 것이다.
+ */
+export function mathmlToRun(node) {
+    const tex = Array.from(node.getElementsByTagName('*')).find(el => el.localName === 'annotation' && /^(application\/x-tex|TeX|LaTeX)$/i.test(el.getAttribute('encoding') || ''));
+    for (const read of [() => mathLatex(node), () => tex?.textContent]) {
+        try {
+            const latex = (read() || '').replace(/\s+/g, ' ').trim();
+            const result = latex ? latexToHwpScript(latex) : {};
+            if (result.script) return { text: latex, equation: result.script };
+        } catch (error) {
+            if (!(error instanceof Unsupported)) throw error;
+        }
+    }
+    return { text: mathmlToText(node).trim() || (tex?.textContent || '').trim() };
+}
