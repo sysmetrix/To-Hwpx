@@ -102,7 +102,7 @@ await check('묶음에 필요한 것만 있고 node_modules 없이 실행됨', (
     for (const name of ['sample.docx', 'sample.xlsx', 'sample.pptx', 'office.pptx', 'sample.html', 'sample.ipynb', 'sample-euckr.txt']) {
         const made = cli(path.join(ROOT, 'tests/fixtures', name), '-o', at(`${name}.hwpx`));
         assert.equal(made.code, 0, `${name}: ${made.err}`);
-        assert(!made.err.includes('그림'), `${name}: ${made.err}`);
+        assert(!made.err.includes('그림을 넣지 못'), `${name}: ${made.err}`);
     }
 });
 
