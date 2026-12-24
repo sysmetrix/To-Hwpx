@@ -995,6 +995,7 @@ function createRenderContext(baseHeightHwp, lineSpacingPercent = 160) {
         baseHeightHwp,
         headingOverrides: new WeakMap(),
         paraShapes: new Map(),
+        outlineParas: new Map(),
     };
 }
 
@@ -1014,6 +1015,10 @@ function imageParaShape(block, options) {
 /** 원본 문단 모양이 있으면 그 paraPr id, 없으면 기본 id */
 function sourceParaId(block, context, fallback, level = 0) {
     return (block?.paraShape && context.paraShapes.get(paraShapeKey(block.paraShape, level))?.paraId) || fallback;
+}
+/** 제목이 가리킬 '개요 N' 스타일. 원본 모양을 쓰는 제목은 paraPr id가 새로 붙으므로 따로 적어 둔 수준을 본다. */
+function outlineStyleId(paraId, context) {
+    return OUTLINE_LEVELS[paraId] || context.outlineParas.get(String(paraId)) || 0;
 }
 function nextParaId(context) { return context.paraId++; }
 function nextFootnoteId(context) { return context.footnoteId++; }
@@ -1066,7 +1071,7 @@ function textRuns(text, charId, context) {
 
 function buildPara(text, charId = '0', paraId = '0', context) {
     const pid  = nextParaId(context);
-    return `<hp:p id="${pid}" paraPrIDRef="${paraId}" styleIDRef="${OUTLINE_LEVELS[paraId] || 0}" pageBreak="0" columnBreak="0" merged="0">` +
+    return `<hp:p id="${pid}" paraPrIDRef="${paraId}" styleIDRef="${outlineStyleId(paraId, context)}" pageBreak="0" columnBreak="0" merged="0">` +
         `${textRuns(text, charId, context)}</hp:p>`;
 }
 
@@ -1238,7 +1243,7 @@ function buildParaRuns(runs, paraId = '0', customCharMap = new Map(), options = 
         }
     }
     if (!runsXml) return buildBlankPara('0', context);
-    return `<hp:p id="${pid}" paraPrIDRef="${paraId}" styleIDRef="${OUTLINE_LEVELS[paraId] || 0}" pageBreak="0" columnBreak="0" merged="0">${runsXml}</hp:p>`;
+    return `<hp:p id="${pid}" paraPrIDRef="${paraId}" styleIDRef="${outlineStyleId(paraId, context)}" pageBreak="0" columnBreak="0" merged="0">${runsXml}</hp:p>`;
 }
 
 /**
@@ -2414,7 +2419,9 @@ export async function buildHwpx(ir, fontName = '휴먼명조', fontSize = 12, ma
                 if (PARA_ALIGNS.includes(shape.align) && !renderContext.paraShapes.has(key)) {
                     // 한글이 그려 주던 번호는 글로 들어간다. 둘째 줄이 번호 뒤 첫 글자에 맞도록 내어쓴다.
                     const hang = shape.hang && shape.intentHwp >= 0 ? -govHangingIndentHwp(shape.hang, effectiveFontSize) : shape.intentHwp;
-                    renderContext.paraShapes.set(key, { paraId: String(nextQuoteParaId++), shape, level, intentHwp: hang });
+                    const paraId = String(nextQuoteParaId++);
+                    renderContext.paraShapes.set(key, { paraId, shape, level, intentHwp: hang });
+                    if (level >= 1 && level <= 6) renderContext.outlineParas.set(paraId, level);
                 }
             }
             if (block.type === 'table') for (const cell of [block.header || [], ...(block.rows || [])].flat()) scanParaShapes(cellBlocks(cell));

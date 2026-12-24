@@ -58,6 +58,8 @@ const FIXTURES = [
     'tests/fixtures/docx-fidelity.docx',
     'tests/fixtures/sample.docx',
     'qa/fixtures/sample.docx',
+    'tests/fixtures/office.odt',
+    'tests/fixtures/word.rtf',
     'qa/fixtures/docx_table_test.docx',
     'qa/fixtures/docx_image_test.docx',
     'tests/fixtures/fidelity/rich.html',

@@ -59,6 +59,8 @@ const PARA_ROLE = {
  * 놓치면 왕복 게이트가 텍스트 불일치로 잡는다.
  */
 const LIST_MARKER = /^(?:[·•◦▪●○■◆◇▶➢✔❖※]\s|[▣□]\s|\d+[.)]\s)/;
+/** 원본이 정한 번호("2.1", "가.", "(1)", "①"). 글 앞부분과 헷갈리므로 첫 run 전체가 번호일 때만 쓴다. */
+const NUMBER_RUN = /^(?:\d{1,2}(?:\.\d{1,2})*|\(?(?:\d{1,2}(?:\.\d{1,2})*|[가-힣]|[A-Za-z]|[ivxlcdm]+|[IVXLCDM]+)[.)]|[①-⑳Ⓐ-ⓩ])\s$/;
 
 const NS = {
     hp: 'http://www.hancom.co.kr/hwpml/2011/paragraph',
@@ -83,6 +85,31 @@ function readParaRoles(headerDoc) {
                 : { kind: 'para', ...(align ? { align } : {}) };
     }
     return roles;
+}
+
+/**
+ * 우리 파일의 문단 모양 → 의미. 정해 둔 id가 아닌 것은 원본의 들여쓰기·간격을 담은 모양이다.
+ * 제목 수준과 맞춤은 정의에 있고, 목록은 렌더러가 글머리를 따로 떼어 쓴 첫 run으로 안다.
+ */
+function readOwnParaRoles(headerDoc) {
+    const roles = readParaRoles(headerDoc);
+    for (const pr of headerDoc ? descendants(headerDoc, 'paraPr') : []) {
+        roles[pr.getAttribute('id')].left = Number(descendants(pr, 'left')[0]?.getAttribute('value')) || 0;
+    }
+    return { ...roles, ...PARA_ROLE };
+}
+
+/**
+ * 이어진 목록에서 왼쪽 자리로 수준을 센다. open에는 지금 항목을 감싸는 자리만 남긴다.
+ * 더 들어갔어도 번호가 바로 앞 항목에서 이어지면 같은 수준이다. 앱의 글머리는 모양이 곧 수준이다.
+ */
+function listLevelByLeft(open, left, marker) {
+    const number = /^\d+[.)]?\s$/.test(marker) ? parseInt(marker, 10) : 0;
+    while (open.length && open.at(-1).left >= left) open.pop();
+    if (number > 1 && open.at(-1)?.number === number - 1) open.at(-1).number = number;
+    else open.push({ left, number });
+    const bullet = ['· ', '◦ ', '▪ '].indexOf(marker);
+    return bullet >= 0 ? bullet : Math.min(open.length - 1, 2);
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -889,7 +916,7 @@ export async function hwpxToIr(input, options = {}) {
     const headerXml = await readZipText(zip, 'Contents/header.xml');
     const headerDoc = headerXml ? parseXml(headerXml) : null;
     const own = isOwnVersion(await readZipText(zip, 'version.xml'));
-    const roles = own ? PARA_ROLE : readParaRoles(headerDoc);
+    const roles = own ? readOwnParaRoles(headerDoc) : readParaRoles(headerDoc);
 
     const source = options.embedAssets ? Object.assign(createSourceReader(headerDoc), { own, filled: 0 }) : null;
     const charts = new Map();
@@ -917,6 +944,7 @@ export async function hwpxToIr(input, options = {}) {
     const stats = { paragraphs: 0, tables: 0, images: 0, links: 0, lineBreaks: 0 };
 
     const pendingBreaks = [];
+    const openItems = [];
     let textBoxes = 0, objects = 0;
     for (const p of paragraphs) {
         stats.paragraphs++;
@@ -926,7 +954,7 @@ export async function hwpxToIr(input, options = {}) {
         // 이 문단에서 나온 첫 블록이 정해진 뒤에 붙인다.
         if (breakBefore) pendingBreaks.push([blockStart, breakBefore]);
         const paraId = Number(p.getAttribute('paraPrIDRef') ?? 0);
-        const role = roles[paraId] || { kind: 'para' };
+        let role = roles[paraId] || { kind: 'para' };
 
         // 표는 문단 안의 ctrl로 들어간다.
         // 한글 문서는 한 문단에 글과 표·그림이 함께 있을 수 있어 글을 먼저 읽는다.
@@ -939,6 +967,13 @@ export async function hwpxToIr(input, options = {}) {
         const read = source ? readSourceRuns(p, charMap, boldFaceIds, source, true) : null;
         const runs = read ? read.runs : own ? readRuns(p, charMap, boldFaceIds) : joinSameRuns(readRuns(p, charMap, boldFaceIds));
         const text = runsToText(runs);
+        const markerRun = own && runs.length > 1 ? runs[0].text : '';
+        const numberRun = !LIST_MARKER.test(markerRun) && NUMBER_RUN.test(markerRun);
+        if (!source && role.kind === 'para' && role.left !== undefined && (numberRun || markerRun.length === LIST_MARKER.exec(markerRun)?.[0].length)) {
+            role = { kind: 'list', level: listLevelByLeft(openItems, role.left, markerRun), ordered: numberRun || /^\d/.test(markerRun) };
+        } else {
+            openItems.length = 0;
+        }
         const pushObjects = () => {
             if (source) {
                 const found = readObjects(p, null, charMap, boldFaceIds, own, stats, source);
@@ -998,9 +1033,9 @@ export async function hwpxToIr(input, options = {}) {
                     type: 'list-item',
                     level: role.level,
                     ...shape,
-                    text: own ? text.replace(LIST_MARKER, '') : text,
-                    runs: own ? stripMarkerFromRuns(runs) : runs,
-                    ...(own ? readMarkerMeta(text) : { ordered: role.ordered }),
+                    text: numberRun ? text.slice(markerRun.length) : own ? text.replace(LIST_MARKER, '') : text,
+                    runs: numberRun ? runs.slice(1) : own ? stripMarkerFromRuns(runs) : runs,
+                    ...(numberRun ? { ordered: true, marker: markerRun.trim() } : own ? { ...(role.ordered === false ? { ordered: false } : {}), ...readMarkerMeta(text) } : { ordered: role.ordered }),
                     ...(read?.marker ? (role.ordered ? { marker: read.marker } : { bullet: read.marker }) : {}),
                 });
                 break;
