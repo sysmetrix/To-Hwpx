@@ -21,25 +21,34 @@ self.addEventListener('message', event => {
             cellStyles: false,
             WTF: false,
         });
-        // 숨긴 시트를 문서로 만들면 의도하지 않은 내용이 나간다. 보이는 첫 시트를 쓴다.
+        // 숨긴 시트를 문서로 만들면 의도하지 않은 내용이 나간다. 보이는 시트만 순서대로 옮긴다.
         const visible = workbook.SheetNames.filter((_, index) => !workbook.Workbook?.Sheets?.[index]?.Hidden);
-        const sheetName = visible[0];
-        const sheet = sheetName && workbook.Sheets[sheetName];
-        if (!sheetName || !sheet) throw new Error('보이는 시트를 찾을 수 없습니다.');
-
-        const range = sheet['!ref'] ? XLSX.utils.decode_range(sheet['!ref']) : null;
-        const rows = range ? range.e.r - range.s.r + 1 : 0;
-        const columns = range ? range.e.c - range.s.c + 1 : 0;
-        if (rows > MAX_ROWS || columns > MAX_COLUMNS || rows * columns > MAX_CELLS) {
-            throw new Error(`시트가 처리 한도를 초과합니다(최대 ${MAX_ROWS}행, ${MAX_COLUMNS}열, ${MAX_CELLS}셀).`);
-        }
-
-        const csvText = XLSX.utils.sheet_to_csv(sheet, { blankrows: true, dateNF: 'yyyy-mm-dd' });
+        const sheets = [];
+        const skippedSheets = [];
         let emptyFormulas = 0;
-        for (const row of (sheet['!data'] || [])) {
-            for (const cell of (row || [])) if (cell?.f && (cell.t === 'z' || cell.v === undefined || cell.v === '')) emptyFormulas++;
+        let cells = 0;
+        for (const name of visible) {
+            const sheet = workbook.Sheets[name];
+            const range = sheet?.['!ref'] ? XLSX.utils.decode_range(sheet['!ref']) : null;
+            if (!sheet || sheet['!type'] === 'chart') { skippedSheets.push(name); continue; }
+            if (!range) continue;   // 빈 시트
+            const rowCount = range.e.r - range.s.r + 1;
+            const columnCount = range.e.c - range.s.c + 1;
+            cells += rowCount * columnCount;
+            if (rowCount > MAX_ROWS || columnCount > MAX_COLUMNS || cells > MAX_CELLS) {
+                throw new Error(`시트 '${name}'에서 처리 한도를 초과했습니다(시트마다 최대 ${MAX_ROWS}행·${MAX_COLUMNS}열, 모두 합쳐 ${MAX_CELLS}셀). 필요 없는 시트를 숨기면 건너뜁니다.`);
+            }
+            const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, defval: '', blankrows: true, dateNF: 'yyyy-mm-dd' });
+            const merges = (sheet['!merges'] || []).map(({ s, e }) => ({
+                row: s.r - range.s.r, col: s.c - range.s.c, rowSpan: e.r - s.r + 1, colSpan: e.c - s.c + 1,
+            }));
+            for (const row of (sheet['!data'] || [])) {
+                for (const cell of (row || [])) if (cell?.f && (cell.t === 'z' || cell.v === undefined || cell.v === '')) emptyFormulas++;
+            }
+            sheets.push({ name, rows, merges });
         }
-        self.postMessage({ ok: true, sheetName, csvText, emptyFormulas, skippedSheets: visible.slice(1) });
+        if (!visible.length) throw new Error('보이는 시트를 찾을 수 없습니다.');
+        self.postMessage({ ok: true, sheets, emptyFormulas, skippedSheets });
     } catch (error) {
         self.postMessage({ ok: false, error: error?.message || 'XLSX 파싱 실패' });
     }

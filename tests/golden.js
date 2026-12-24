@@ -116,9 +116,8 @@ const CASES = [
     name: 'xlsx',
     file: 'sample.xlsx',
     format: 'XLSX',
-    minTables: 1,
-    mustContain: ['Golden 첫 시트', 'XLSX 제목', '표 값 한글', 'English Cell', '계산 결과', '1234', 'long text wraps safely'],
-    mustNotContain: ['SECOND_SHEET_MUST_NOT_APPEAR'],
+    minTables: 2,
+    mustContain: ['Golden 첫 시트', 'XLSX 제목', '표 값 한글', 'English Cell', '계산 결과', '1234', 'long text wraps safely', '둘째 시트', '병합 제목', '재료비'],
   },
   {
     name: 'long-table',

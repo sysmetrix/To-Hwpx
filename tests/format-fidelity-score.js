@@ -288,14 +288,14 @@ function scoreXlsx(src, x) {
         '따옴표 "이중" 값', '긴 텍스트가 들어가는 셀입니다 한글과 English 혼합',
         '특수문자 & < > 검증', '마지막 행', '310000', '18000',
     ], x);
-    const secondSheetLeaked = x.texts.join('').includes('둘째 시트는 변환 대상 아님');
+    const secondSheet = x.texts.join('').includes('둘째 시트는 변환 대상 아님');   // 표본에 적힌 글. 지금은 옮겨야 한다.
     return [
         ['첫 시트 셀 값 완전성', 40, cov.ratio, cov.missing.length ? `누락: ${cov.missing.join(' | ')}` : '전체 일치'],
         ['행/열 수', 25, atLeast(x.rows, 7) * atLeast(x.cells, 28), `행 ${x.rows}/7, 셀 ${x.cells}/28`],
         ['머리행 지정', 20, ((x.headerCells >= 4 ? 1 : 0) + (x.repeatHeader >= 1 ? 1 : 0)) / 2,
             `header="1" 셀 ${x.headerCells}/4, repeatHeader ${x.repeatHeader}`],
-        ['첫 시트만 변환(계약)', 15, secondSheetLeaked ? 0 : 1,
-            secondSheetLeaked ? '둘째 시트가 섞여 들어옴' : '첫 시트만 변환됨'],
+        ['보이는 시트 모두 변환(계약)', 15, secondSheet ? 1 : 0,
+            secondSheet ? '둘째 시트까지 변환됨' : '둘째 시트가 빠짐'],
     ];
 }
 

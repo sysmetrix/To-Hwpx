@@ -20,10 +20,10 @@
 DOCX/XLSX/HWPX는 실제 오피스 문서 구조가 필요하므로 아래 수동 케이스를 함께 사용합니다.
 
 - DOCX: 제목, 본문, 표, 굵게/기울임, 이미지 1개가 있는 문서를 만들고 이미지가 HWPX에 포함되는지 확인
-- XLSX: 첫 번째 시트에 표, 숫자, 긴 한글 셀, 빈 셀을 포함
+- XLSX: 표, 숫자, 긴 한글 셀, 빈 셀, 병합 칸, 둘째 시트를 포함
 - HWPX: 이 앱에서 생성한 HWPX를 다시 업로드해 텍스트 재추출 가능 여부 확인
 - HWP: HWP5 바이너리 파일을 업로드해 변환 안내 메시지 확인
 - 손상 ZIP: 임의 텍스트 파일의 확장자를 `.docx`로 바꾸어 파싱 실패가 HWPX 생성으로 이어지지 않는지 확인
 
-`tests/fixtures/`의 자동 golden 입력에는 UTF-8/EUC-KR TXT, 첫 시트·수식 표시값 XLSX, 일반/IR JSON이 포함된다. `tests/make-xlsx-fixture.js`는 최소 OOXML XLSX를 재현 가능하게 생성한다.
+`tests/fixtures/`의 자동 golden 입력에는 UTF-8/EUC-KR TXT, 여러 시트·병합·수식 표시값 XLSX, 일반/IR JSON이 포함된다. `tests/make-xlsx-fixture.js`는 최소 OOXML XLSX를 재현 가능하게 생성한다.
 - 대용량: 텍스트 100MB 초과, 바이너리 50MB 초과 파일로 사전 차단 메시지 확인

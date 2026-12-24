@@ -1,6 +1,6 @@
 {
   "name": "to-hwpx",
-  "version": "4.22.12",
+  "version": "4.22.13",
   "private": true,
   "bin": {
     "tohwpx": "js/core/cli.js",

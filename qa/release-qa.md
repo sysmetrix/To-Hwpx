@@ -198,7 +198,7 @@ PDF 입력을 열었다. PDF는 레이아웃 형식이라 구조 복원이 **추
 최종 승인 샘플 세트:
 - Markdown: 제목, 표, 코드블록, 인라인 코드, `http/https/mailto` 링크, data URL 이미지, 실패 이미지(CORS/상대경로 fallback) 포함. 후보: `tests/fixtures/sample.md`, `qa/fixtures/md_hwpx_test.md`, `qa/fixtures/md_link_image_test.md`.
 - DOCX: 제목, 본문, 표, 이미지, 각주, 주석, 머리글/바닥글 포함. 후보: `tests/fixtures/sample.docx`, `qa/fixtures/sample.docx`, 실제 Word 수동 샘플 1개.
-- XLSX: 긴 표, 숫자, 빈 셀, 수식 표시값, 첫 시트 변환 확인. 후보: `tests/fixtures/sample.xlsx`, `qa/fixtures/long-table.csv`, 실제 Excel 수동 샘플 1개.
+- XLSX: 긴 표, 숫자, 빈 셀, 수식 표시값, 보이는 시트 모두 변환, 병합 칸 확인. 후보: `tests/fixtures/sample.xlsx`, `qa/fixtures/long-table.csv`, 실제 Excel 수동 샘플 1개.
 - PPTX: 제목, 본문, 표, 그림, 그룹 도형, 발표자 노트 포함. 후보: `tests/fixtures/sample.pptx`, 실제 PowerPoint 수동 샘플 1개.
 - HWP5: 본문 텍스트 추출 확인. 후보: 라이선스 확인 가능한 실제 HWP5 샘플 1개(저장소 미커밋).
 - A3 landscape: 용지 방향, 본문 폭, 표 경계 확인. 후보: `tests/fixtures/sample.md`를 A3/landscape로 변환한 산출물, 긴 표 fixture.
@@ -257,7 +257,7 @@ v4.12.1 출시 승인 판정:
 | JSON | `qa/fixtures/sample.json` | 제목, 목록, 객체 표 또는 텍스트 단순화 |
 | IPYNB | `qa/fixtures/sample.ipynb`, `tests/fixtures/sample.ipynb` | 마크다운/코드/텍스트 출력 추출, 코드 셀 이미지 출력(PNG/JPEG)을 HWPX 그림으로 변환 |
 | HWP/HWPX | 앱 생성 HWPX, HWP5 샘플 | HWPX 텍스트 재추출, HWP5는 변환 안내 메시지 |
-| XLSX 자동 fixture | `tests/fixtures/sample.xlsx` | 첫 시트·빈 셀·수식 표시값 보존, 두 번째 시트 제외 |
+| XLSX 자동 fixture | `tests/fixtures/sample.xlsx` | 보이는 시트 모두·빈 셀·수식 표시값·병합 칸 보존 |
 | TXT 인코딩 | `tests/fixtures/sample.txt`, `sample-euckr.txt` | UTF-8/EUC-KR 한글·문단·목록 보존 |
 
 ## 3. Edge Cases
@@ -1179,3 +1179,9 @@ UX 결정:
 - `npm run test:hwp-input` — 한글 2024가 저장한 표본 3개(표·병합·그림, 번호·개요, 구역·각주)를 웹앱에 넣어 확인.
 - 공개 관공서 HWP 10개를 변환해 한글로 열고 원본 PDF와 글자를 대조했다. 원본 PDF를 만든 문서의 본문 글자는 목차 점선과 수식 글꼴을 빼면 거의 모두 남았다. 쪽 수는 글꼴·자간 차이로 늘 수 있다(35쪽 → 47쪽 사례).
 - 사람이 볼 것: 평소 쓰는 HWP 양식에서 표 모양, 번호, 글상자에서 나온 글의 순서.
+
+## v4.22.13 엑셀 시트와 병합 칸
+
+- `tests/fixtures/sample.xlsx` 둘째 시트에 가로·세로 병합과 빈 행을 넣어 golden·input·MCP에서 확인.
+- 한글 2024 PDF에서 병합 표를 눈으로 확인했다.
+- 사람이 볼 것: 시트가 많은 실제 엑셀에서 필요 없는 시트가 함께 나오지 않는지.

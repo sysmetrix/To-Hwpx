@@ -25,7 +25,7 @@ async function buildXlsx(outPath) {
 </Relationships>`);
   zip.file('xl/workbook.xml', `<?xml version="1.0" encoding="UTF-8"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-  <sheets><sheet name="Golden 첫 시트" sheetId="1" r:id="rId1"/><sheet name="제외 시트" sheetId="2" r:id="rId2"/></sheets>
+  <sheets><sheet name="Golden 첫 시트" sheetId="1" r:id="rId1"/><sheet name="둘째 시트" sheetId="2" r:id="rId2"/></sheets>
 </workbook>`);
   zip.file('xl/_rels/workbook.xml.rels', `<?xml version="1.0" encoding="UTF-8"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
@@ -41,8 +41,11 @@ async function buildXlsx(outPath) {
 </sheetData></worksheet>`);
   zip.file('xl/worksheets/sheet2.xml', `<?xml version="1.0" encoding="UTF-8"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
-  <row r="1">${inlineCell('A1', 'SECOND_SHEET_MUST_NOT_APPEAR')}</row>
-</sheetData></worksheet>`);
+  <row r="1">${inlineCell('A1', '병합 제목')}</row>
+  <row r="2">${inlineCell('A2', '분류')}${inlineCell('B2', '항목')}${inlineCell('C2', '금액')}</row>
+  <row r="3">${inlineCell('A3', '사업비')}${inlineCell('B3', '강사료')}${inlineCell('C3', '500000')}</row>
+  <row r="5">${inlineCell('B5', '재료비')}${inlineCell('C5', '30000')}</row>
+</sheetData><mergeCells count="2"><mergeCell ref="A1:C1"/><mergeCell ref="A3:A5"/></mergeCells></worksheet>`);
   const buffer = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   fs.writeFileSync(outPath, buffer);

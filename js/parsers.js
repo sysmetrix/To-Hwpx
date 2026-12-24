@@ -1122,7 +1122,7 @@ function detectDelimitedTextSeparator(text) {
 
 // ─────────────────────────────────────────────────────────────────────────
 // [5] XLSX 파서
-//     방법: 자체 호스팅 SheetJS 0.20.3을 Web Worker에서 실행해 첫 시트 → CSV 변환
+//     방법: 자체 호스팅 SheetJS 0.20.3을 Web Worker에서 실행해 보이는 시트의 칸 글자와 병합 범위를 읽음
 //     악성·과대 입력이 UI를 멈추지 않도록 15초 시간 제한과 행/열/셀 한도를 둔다.
 // ─────────────────────────────────────────────────────────────────────────
 /** 시트 읽기 작업자. 브라우저는 Web Worker, Node는 core/node-input.js가 넣어 준 것을 쓴다. */
@@ -1155,12 +1155,60 @@ async function readSheetInWebWorker(arrayBuffer) {
     });
 }
 
+/**
+ * 시트 하나 → 블록. 빈 행과 오른쪽 끝의 빈 열을 빼고, 병합한 칸은 첫 칸만 남긴다.
+ * 빈 행을 빼면 그 행을 지나던 세로 병합도 한 줄 줄인다.
+ */
+function sheetToBlocks({ rows, merges }) {
+    // 병합으로 가려진 칸에 남은 값은 엑셀에서도 보이지 않는다.
+    for (const { row, col, rowSpan, colSpan } of merges) {
+        for (let r = row; r < Math.min(row + rowSpan, rows.length); r++) {
+            for (let c = col; c < Math.min(col + colSpan, rows[r].length); c++) if (r !== row || c !== col) rows[r][c] = '';
+        }
+    }
+    const text = (row, col) => sanitize(rows[row]?.[col] ?? '').trim();
+    const kept = rows.map((_, index) => index).filter(row => rows[row].some((_, col) => text(row, col)));
+    if (!kept.length) return [];
+    const spans = new Map();
+    const covered = new Set();
+    let columnCount = Math.max(...kept.map(row => rows[row].reduce((last, _, col) => (text(row, col) ? col + 1 : last), 0)));
+    for (const { row, col, rowSpan, colSpan } of merges) {
+        const inside = kept.filter(index => index >= row && index < row + rowSpan);
+        if (!inside.length || (inside.length === 1 && colSpan === 1)) continue;
+        // 병합 칸의 값은 첫 행에 있다. 첫 행이 비어서 빠졌다면 값도 없다.
+        spans.set(`${inside[0]}:${col}`, { rowSpan: inside.length, colSpan });
+        if (text(row, col)) columnCount = Math.max(columnCount, col + colSpan);
+        for (const index of inside) for (let c = col; c < col + colSpan; c++) covered.add(`${index}:${c}`);
+    }
+    const table = kept.map(row => {
+        const cells = [];
+        for (let col = 0; col < columnCount; col++) {
+            const span = spans.get(`${row}:${col}`);
+            if (covered.has(`${row}:${col}`) && !span) continue;
+            const value = sanitize(rows[row][col] ?? '');
+            const colSpan = span ? Math.min(span.colSpan, columnCount - col) : 1;
+            cells.push(span ? { text: value, ...(colSpan > 1 ? { colSpan } : {}), ...(span.rowSpan > 1 ? { rowSpan: span.rowSpan } : {}) } : value);
+        }
+        return cells;
+    });
+    // 한 줄뿐이면 표로 만들 것이 없다.
+    if (table.length === 1) return [{ type: 'list', items: table[0].map(cell => cell.text ?? cell) }];
+    return [{ type: 'table', header: table[0], rows: table.slice(1) }];
+}
+
 async function parseXlsx(arrayBuffer, docType = 'plain') {
     const result = await readSheet(arrayBuffer);
     if (!result.ok) throw new Error(result.error || 'XLSX 파싱 실패');
-    const ir = parseCsv(result.csvText, docType);
-    ir.title = sanitize(result.sheetName) || 'XLSX 문서';
-    addNotice(ir, 'XLSX_SHEETS_SKIPPED', `첫 번째 보이는 시트 '${sanitize(result.sheetName)}'만 옮겼습니다. 옮기지 않은 시트: ${(result.skippedSheets || []).slice(0, 5).map(sanitize).join(', ')}`, (result.skippedSheets || []).length);
+    const ir = emptyIR('XLSX 문서', docType);
+    const sheets = result.sheets.map(sheet => ({ name: sanitize(sheet.name), blocks: sheetToBlocks(sheet) })).filter(sheet => sheet.blocks.length);
+    // 첫 시트 이름은 문서 제목이 되고, 다음 시트부터는 이름을 제목 줄로 넣는다.
+    sheets.forEach((sheet, index) => {
+        if (index === 0) ir.title = sheet.name || ir.title;
+        else ir.blocks.push({ type: 'heading', level: 1, text: sheet.name });
+        ir.blocks.push(...sheet.blocks);
+    });
+    addNotice(ir, 'XLSX_SHEETS_MERGED', `보이는 시트를 모두 옮겼습니다: ${sheets.slice(0, 5).map(sheet => sheet.name).join(', ')}${sheets.length > 5 ? ' 등' : ''}. 필요 없는 시트는 엑셀에서 숨긴 뒤 다시 변환하세요.`, sheets.length > 1 ? sheets.length : 0);
+    addNotice(ir, 'XLSX_SHEETS_SKIPPED', `차트만 있는 시트는 옮기지 못했습니다: ${(result.skippedSheets || []).slice(0, 5).map(sanitize).join(', ')}`, (result.skippedSheets || []).length);
     addNotice(ir, 'XLSX_FORMULA_WITHOUT_VALUE', '계산값이 저장되지 않은 수식 칸이 비어 있습니다. 엑셀에서 열어 저장한 뒤 다시 변환해 주세요.', result.emptyFormulas || 0);
     return ir;
 }
