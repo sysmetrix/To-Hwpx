@@ -57,7 +57,7 @@ const PARA_ROLE = {
  * 순서 목록은 "N. "이다. 렌더러의 마커를 바꾸면 여기도 함께 바꿔야 하고,
  * 놓치면 왕복 게이트가 텍스트 불일치로 잡는다.
  */
-const LIST_MARKER = /^(?:[·•◦▪]\s|[▣□]\s|\d+[.)]\s)/;
+const LIST_MARKER = /^(?:[·•◦▪●○■◆◇▶➢✔❖※]\s|[▣□]\s|\d+[.)]\s)/;
 
 const NS = {
     hp: 'http://www.hancom.co.kr/hwpml/2011/paragraph',
@@ -82,6 +82,153 @@ function readParaRoles(headerDoc) {
                 : { kind: 'para', ...(align ? { align } : {}) };
     }
     return roles;
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// [원본 보존 읽기] options.embedAssets — HWP·HWPX를 다시 변환할 때만 쓴다.
+// 되읽기(read_hwpx)와 왕복 비교의 결과는 바꾸지 않는다.
+// ─────────────────────────────────────────────────────────────────────────
+
+/** 한글이 글머리표에 쓰는 Wingdings·Symbol 글자. 글꼴 없이도 보이는 글자로 바꾼다. */
+const SYMBOL_BULLETS = {
+    0xF06C: '●', 0xF06E: '■', 0xF06F: '□', 0xF075: '◆', 0xF076: '❖', 0xF0A7: '▪', 0xF0A8: '□',
+    0xF0B7: '•', 0xF0D8: '➢', 0xF0FC: '✔', 0xF09F: '•', 0xF0E8: '➔',
+};
+
+function romanNumeral(value) {
+    let n = value, out = '';
+    for (const [unit, mark] of [[1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'], [100, 'C'], [90, 'XC'],
+        [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']]) {
+        while (n >= unit) { out += mark; n -= unit; }
+    }
+    return out;
+}
+
+/** 한글 번호 형식(numFormat) → 화면에 보이는 글자 */
+function hangulNumberText(value, format) {
+    const pick = letters => letters[(value - 1) % letters.length];
+    const circled = (base, size) => (value <= size ? String.fromCodePoint(base + value - 1) : String(value));
+    switch (format) {
+        case 'CIRCLED_DIGIT': return circled(0x2460, 20);
+        case 'ROMAN_CAPITAL': return romanNumeral(value);
+        case 'ROMAN_SMALL': return romanNumeral(value).toLowerCase();
+        case 'LATIN_CAPITAL': return pick('ABCDEFGHIJKLMNOPQRSTUVWXYZ');
+        case 'LATIN_SMALL': return pick('abcdefghijklmnopqrstuvwxyz');
+        case 'CIRCLED_LATIN_CAPITAL': return circled(0x24B6, 26);
+        case 'CIRCLED_LATIN_SMALL': return circled(0x24D0, 26);
+        case 'HANGUL_SYLLABLE': {
+            // 하 다음은 거·너·더 순서로 이어진다.
+            const vowel = [0, 4, 8, 13, 18, 20][Math.floor((value - 1) / 14) % 6];
+            const initial = [0, 2, 3, 5, 6, 7, 9, 11, 12, 14, 15, 16, 17, 18][(value - 1) % 14];
+            return String.fromCodePoint(0xAC00 + (initial * 21 + vowel) * 28);
+        }
+        case 'CIRCLED_HANGUL_SYLLABLE': return circled(0x326E, 14);
+        case 'HANGUL_JAMO': return pick('ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ');
+        case 'CIRCLED_HANGUL_JAMO': return circled(0x3260, 14);
+        case 'HANGUL_PHONETIC': return pick('일이삼사오육칠팔구십');
+        case 'IDEOGRAPH': return pick('一二三四五六七八九十');
+        case 'CIRCLED_IDEOGRAPH': return circled(0x3280, 10);
+        default: return String(value);
+    }
+}
+
+/**
+ * 원본 보존 읽기에 필요한 정의를 header.xml에서 모은다.
+ * 번호는 문서에 나온 순서대로 세므로 이 객체는 문서 하나에 한 번만 쓴다.
+ */
+function createSourceReader(headerDoc) {
+    const byId = name => new Map((headerDoc ? descendants(headerDoc, name) : []).map(el => [el.getAttribute('id'), el]));
+    const fills = new Map();
+    const borders = new Map();
+    for (const [id, el] of byId('borderFill')) {
+        const color = descendants(el, 'winBrush')[0]?.getAttribute('faceColor')
+            || descendants(descendants(el, 'gradation')[0], 'color')[0]?.getAttribute('value') || '';
+        const hex = /^#([0-9A-F]{6})$/i.exec(color)?.[1].toUpperCase();
+        if (hex && hex !== 'FFFFFF') fills.set(id, hex);
+        borders.set(id, Object.fromEntries(['left', 'right', 'top', 'bottom'].map(side => {
+            const line = childElements(el, `${side}Border`)[0];
+            return [side, { type: line?.getAttribute('type') || 'NONE', width: line?.getAttribute('width') || '0.1 mm', color: line?.getAttribute('color') || '#000000' }];
+        })));
+    }
+    const numberings = new Map();
+    for (const [id, el] of byId('numbering')) {
+        numberings.set(id, new Map(childElements(el, 'paraHead').map(head => [Number(head.getAttribute('level')), {
+            start: Number(head.getAttribute('start')) || 1, format: head.getAttribute('numFormat'), pattern: head.textContent || '',
+        }])));
+    }
+    const bullets = new Map();
+    for (const [id, el] of byId('bullet')) {
+        const code = (el.getAttribute('char') || '').codePointAt(0) || 0;
+        bullets.set(id, SYMBOL_BULLETS[code] || (!code || (code >= 0xE000 && code <= 0xF8FF) ? '•' : String.fromCodePoint(code)));
+    }
+    const heads = new Map();
+    const aligns = new Map();
+    const shapes = new Map();
+    const spacings = new Map();
+    for (const [id, el] of byId('paraPr')) {
+        const heading = childElements(el, 'heading')[0];
+        heads.set(id, { type: heading?.getAttribute('type'), ref: heading?.getAttribute('idRef'), level: (Number(heading?.getAttribute('level')) || 0) + 1 });
+        const align = { CENTER: 'center', RIGHT: 'right' }[childElements(el, 'align')[0]?.getAttribute('horizontal')];
+        if (align) aligns.set(id, align);
+        const spacing = descendants(el, 'lineSpacing')[0];
+        if (spacing?.getAttribute('type') === 'PERCENT') spacings.set(id, Number(spacing.getAttribute('value')) || 0);
+        // 한글은 같은 값을 두 벌 적는다. 앞의 것(HwpUnitChar)이 실제 크기이고 뒤의 것은 두 배 값이다.
+        const margin = descendants(el, 'margin')[0];
+        const value = name => Number(childElements(margin, name)[0]?.getAttribute('value')) || 0;
+        shapes.set(id, {
+            align: childElements(el, 'align')[0]?.getAttribute('horizontal') || 'JUSTIFY',
+            leftHwp: value('left'), rightHwp: value('right'), intentHwp: value('intent'), prevHwp: value('prev'), nextHwp: value('next'),
+            spacingType: spacing?.getAttribute('type') || 'PERCENT', spacing: Number(spacing?.getAttribute('value')) || 0,
+        });
+    }
+    const counters = {};
+    const sizeUse = new Map();
+    const spacingUse = new Map();
+    const count = (map, key, amount) => { if (key) map.set(key, (map.get(key) || 0) + amount); };
+    const most = map => [...map].sort((a, b) => b[1] - a[1])[0]?.[0];
+    return {
+        images: [], outlineRef: null,
+        fill: id => fills.get(id) || null,
+        borders: id => borders.get(id) || null,
+        align: p => aligns.get(p.getAttribute('paraPrIDRef')) || null,
+        /** 문단 모양. 번호를 글로 바꾼 문단은 `hang`에 그 번호를 남겨 내어쓰기 폭을 잰다. */
+        shape(p, marker = '') {
+            const shape = shapes.get(p.getAttribute('paraPrIDRef'));
+            return shape ? { paraShape: marker ? { ...shape, hang: marker } : shape } : {};
+        },
+        /** 빈 줄. 높이는 글자 크기로 정해진다. */
+        blank(p, charMap) {
+            const size = charMap.get(childElements(p, 'run')[0]?.getAttribute('charPrIDRef'))?.sizePt;
+            return { type: 'blank', ...(size ? { sizePt: size } : {}), ...this.shape(p) };
+        },
+        /** 문단 앞에 한글이 자동으로 그리는 글자. 없으면 빈 문자열. */
+        marker(p) {
+            const head = heads.get(p.getAttribute('paraPrIDRef'));
+            if (head?.type === 'BULLET') return bullets.get(head.ref) || '•';
+            if (head?.type !== 'NUMBER' && head?.type !== 'OUTLINE') return '';
+            const ref = head.type === 'OUTLINE' && (!head.ref || head.ref === '0') ? this.outlineRef : head.ref;
+            const levels = numberings.get(ref);
+            const own = levels?.get(head.level);
+            if (!own) return '';
+            const counter = counters[ref] = counters[ref] || {};
+            counter[head.level] = (counter[head.level] ?? own.start - 1) + 1;
+            for (const level of Object.keys(counter)) if (Number(level) > head.level) delete counter[level];
+            return own.pattern.replace(/\^(\d+)/g, (_, digits) => {
+                const level = Number(digits);
+                return hangulNumberText(counter[level] ?? levels.get(level)?.start ?? 1, levels.get(level)?.format);
+            }).trim();
+        },
+        measure(p, runs, isBody) {
+            const length = runsToText(runs).trim().length;
+            // 표 안은 줄 간격을 좁혀 쓰는 문서가 많아 본문 문단에서만 센다.
+            if (length && isBody) count(spacingUse, spacings.get(p.getAttribute('paraPrIDRef')), length);
+            for (const run of runs) if (run.sizePt) count(sizeUse, run.sizePt, run.text.trim().length);
+        },
+        typography: () => ({
+            ...(most(sizeUse) ? { baseFontSizePt: most(sizeUse) } : {}),
+            ...(most(spacingUse) ? { lineSpacingPercent: most(spacingUse) } : {}),
+        }),
+    };
 }
 
 /** XML 파서 — 호스트마다 다르므로 주입받거나 전역에서 찾는다. */
@@ -138,7 +285,7 @@ function nearestAncestor(node, name) {
  * charPr 정의를 읽어 id → 서식으로 만든다.
  * 서식은 header.xml에만 있으므로 section만 보고는 굵게/색을 알 수 없다.
  */
-function readCharProperties(headerDoc, own = false) {
+function readCharProperties(headerDoc, own = false, source = null) {
     const map = new Map();
     if (!headerDoc) return map;
     for (const cp of descendants(headerDoc, 'charPr')) {
@@ -158,6 +305,10 @@ function readCharProperties(headerDoc, own = false) {
             strike: childElements(cp, 'strikeout').some(el => !['NONE', '3D'].includes(el.getAttribute('shape'))),
             color: color && color !== '#000000' ? color : null,
             heightHwp: Number(cp.getAttribute('height')) || null,
+            ...(source ? {
+                sizePt: (Number(cp.getAttribute('height')) || 0) / 100 || null,
+                highlight: /^#(?!FFFFFF)[0-9A-F]{6}$/i.test(cp.getAttribute('shadeColor') || '') ? cp.getAttribute('shadeColor').toUpperCase() : null,
+            } : {}),
             // 굵게를 별도 Bold 폰트 face로 표현하는 경로도 있다(getBoldFontName).
             fontFace: childElements(cp, 'fontRef')[0]?.getAttribute('hangul') ?? null,
         });
@@ -181,34 +332,25 @@ function readEquation(eqEl) {
 }
 
 /** 문단 안의 run들을 {text, bold, ...} 배열로 되돌린다. 하이퍼링크 구간도 복원한다. */
-function readRuns(paraEl, charMap, boldFaceIds) {
+function readRuns(paraEl, charMap, boldFaceIds, source = null) {
     const runs = [];
     let activeHref = null;
+    // 하이퍼링크 필드는 fieldBegin ... fieldEnd로 감싸인다. 나온 순서대로 켜고 끈다.
+    const readField = el => {
+        const name = localName(el);
+        if (name === 'fieldBegin' && (el.getAttribute('type') || '').toUpperCase() === 'HYPERLINK') activeHref = readHyperlinkTarget(el);
+        else if (name === 'fieldEnd') activeHref = null;
+    };
 
     for (const child of childElements(paraEl)) {
         const name = localName(child);
 
         if (name === 'ctrl') {
-            // 하이퍼링크 필드는 fieldBegin ... fieldEnd로 감싸인다.
-            for (const f of childElements(child)) {
-                const fn = localName(f);
-                if (fn === 'fieldBegin' && (f.getAttribute('type') || '').toUpperCase() === 'HYPERLINK') {
-                    activeHref = readHyperlinkTarget(f);
-                } else if (fn === 'fieldEnd') {
-                    activeHref = null;
-                }
-            }
+            childElements(child).forEach(readField);
             continue;
         }
 
         if (name !== 'run') continue;
-
-        // run 안에도 ctrl(fieldBegin/End)이 들어갈 수 있다.
-        for (const f of descendants(child, 'fieldBegin')) {
-            if ((f.getAttribute('type') || '').toUpperCase() === 'HYPERLINK') {
-                activeHref = readHyperlinkTarget(f);
-            }
-        }
 
         const charId = String(child.getAttribute('charPrIDRef') ?? '0');
         const fmt = charMap.get(charId) || {};
@@ -220,8 +362,11 @@ function readRuns(paraEl, charMap, boldFaceIds) {
             if (fmt.italic) run.italic = true;
             if (fmt.underline) run.underline = true;
             if (fmt.strike) run.strike = true;
-            if (fmt.color) run.color = fmt.color;
+            // 바탕색이 없는 곳의 흰 글자는 옮기면 보이지 않는다(바탕은 글상자·문단 배경에 있었다).
+            if (fmt.color && !(source && !source.filled && !fmt.highlight && fmt.color === '#FFFFFF')) run.color = fmt.color;
             if (fmt.code) run.code = true;
+            if (fmt.sizePt) run.sizePt = fmt.sizePt;
+            if (fmt.highlight) run.highlight = fmt.highlight;
             if (activeHref) run.href = activeHref;
             runs.push(run);
             text = '';
@@ -235,15 +380,21 @@ function readRuns(paraEl, charMap, boldFaceIds) {
                 if (run) runs.push(run);
             }
             else if (localName(part) === 'ctrl') {
-                for (const note of childElements(part, 'footNote')) {
-                    flushText();
-                    runs.push({ text: '', footnote: readNoteText(note) });
+                for (const el of childElements(part)) {
+                    const kind = localName(el);
+                    if (kind === 'footNote' || kind === 'endNote') {
+                        flushText();
+                        runs.push({ text: '', footnote: readNoteText(el) });
+                    } else if (kind === 'fieldBegin' || kind === 'fieldEnd') {
+                        flushText();
+                        readField(el);
+                    } else if (source && kind === 'autoNum' && el.getAttribute('numType') !== 'PAGE') {
+                        text += el.getAttribute('num') || '';      // 표·그림 캡션의 번호
+                    }
                 }
             }
         }
         flushText();
-
-        if (descendants(child, 'fieldEnd').length) activeHref = null;
     }
 
     return runs;
@@ -298,6 +449,7 @@ function readTextNode(tEl) {
             const ln = localName(n);
             if (ln === 'lineBreak') out += '\n';
             else if (ln === 'tab') out += '\t';
+            else if (ln === 'nbSpace' || ln === 'fwSpace') out += ' ';     // 묶음 빈칸·고정폭 빈칸
             else out += n.textContent ?? '';
         }
     }
@@ -369,8 +521,9 @@ const RUN_MARKS = ['bold', 'italic', 'underline', 'strike', 'code', 'color', 'hr
  * 코드 블록은 렌더러가 표로 표현한다(AGENTS.md 참조). 따라서 구조만으로는
  * 표와 구분되지 않는다. 셀 문단의 paraPr가 코드 전용 id(14)인지로 가른다.
  */
-function readTable(tblEl, charMap, boldFaceIds, own = true, stats = {}) {
+function readTable(tblEl, charMap, boldFaceIds, own = true, stats = {}, source = null) {
     const rows = [];
+    const inMargin = childElements(tblEl, 'inMargin')[0];
     let codeParaCount = 0;
     let totalParaCount = 0;
 
@@ -378,10 +531,11 @@ function readTable(tblEl, charMap, boldFaceIds, own = true, stats = {}) {
         // 중첩 표의 행이 외부 표로 새지 않게 가장 가까운 tbl 조상을 확인한다.
         if (nearestAncestor(tr, 'tbl') !== tblEl) continue;
         const cells = [];
+        const boxes = [];
         let rowIsHeader = false;
+        const tcs = descendants(tr, 'tc').filter(tc => nearestAncestor(tc, 'tr') === tr);
 
-        for (const tc of descendants(tr, 'tc')) {
-            if (nearestAncestor(tc, 'tr') !== tr) continue;
+        for (const tc of tcs) {
             if (tc.getAttribute('header') === '1') rowIsHeader = true;
 
             const span = childElements(tc, 'cellSpan')[0];
@@ -390,14 +544,26 @@ function readTable(tblEl, charMap, boldFaceIds, own = true, stats = {}) {
 
             const paras = [];
             const cellRuns = [];
+            const cellBlocks = [];
+            const fill = source?.fill(tc.getAttribute('borderFillIDRef'));
+            if (fill) source.filled++;
             for (const sub of childElements(tc, 'subList')) {
                 for (const p of childElements(sub, 'p')) {
                     totalParaCount++;
                     if (own && Number(p.getAttribute('paraPrIDRef')) === 14) codeParaCount++;
-                    const runs = readRuns(p, charMap, boldFaceIds);
+                    const runs = source ? readSourceRuns(p, charMap, boldFaceIds, source) : readRuns(p, charMap, boldFaceIds);
                     if (cellRuns.length) cellRuns.push({ text: '\n' });
                     cellRuns.push(...runs);
                     paras.push(runsToText(runs));
+                    if (source) {
+                        const objects = readObjects(p, tblEl, charMap, boldFaceIds, own, stats, source);
+                        const align = source.align(p);
+                        if (runsToText(runs).trim() || runs.some(run => run.footnote)) cellBlocks.push({ type: 'para', text: runsToText(runs), runs, ...(align ? { align } : {}), ...source.shape(p) });
+                        else if (!objects.length) cellBlocks.push(source.blank(p, charMap));
+                        cellBlocks.push(...objects);
+                        paras.push(...objects.flatMap(blockTexts));
+                        continue;
+                    }
                     // 표 안의 표와 그림은 IR 칸에 담을 자리가 없다. 글은 풀어 쓰고 개수를 알린다.
                     for (const inner of descendants(p, 'tbl').filter(t => nearestAncestor(t, 'tbl') === tblEl)) {
                         const nested = readTable(inner, charMap, boldFaceIds, own, stats);
@@ -414,9 +580,25 @@ function readTable(tblEl, charMap, boldFaceIds, own = true, stats = {}) {
             if (runsToText(plain).trim() === cell.text && plain.some(run => RUN_MARKS.some(mark => run[mark]))) cell.runs = plain;
             if (colSpan > 1) cell.colSpan = colSpan;
             if (rowSpan > 1) cell.rowSpan = rowSpan;
+            if (source) {
+                if (fill) { cell.bg = fill; source.filled--; }
+                cell.blocks = cellBlocks;
+                const borders = source.borders(tc.getAttribute('borderFillIDRef'));
+                if (borders) cell.borders = borders;
+                const vertAlign = childElements(tc, 'subList')[0]?.getAttribute('vertAlign');
+                if (vertAlign && vertAlign !== 'CENTER') cell.vertAlign = vertAlign.toLowerCase();
+                if (tc.getAttribute('hasMargin') === '1') cell.marginsHwp = readMargins(childElements(tc, 'cellMargin')[0]);
+                const size = childElements(tc, 'cellSz')[0];
+                boxes.push({
+                    col: Number(childElements(tc, 'cellAddr')[0]?.getAttribute('colAddr')) || 0, colSpan, rowSpan,
+                    width: Number(size?.getAttribute('width')) || 0, height: Number(size?.getAttribute('height')) || 0,
+                });
+            }
             cells.push(cell);
         }
-        if (cells.length) rows.push({ cells, header: rowIsHeader });
+        if (cells.length) rows.push({ cells, boxes, header: rowIsHeader });
+        // 모든 칸이 위 행에서 내려온 병합이면 남길 칸이 없다. 행을 빼는 만큼 병합도 줄여야 격자가 맞는다.
+        else rows.forEach((row, index) => row.cells.forEach(cell => { if (index + (cell.rowSpan || 1) > rows.length) cell.rowSpan--; }));
     }
 
     // 셀 문단이 전부 코드 문단이면 코드 블록이다(단일 셀 표로 렌더된다).
@@ -425,12 +607,110 @@ function readTable(tblEl, charMap, boldFaceIds, own = true, stats = {}) {
         return { type: 'code', text };
     }
 
+    const layout = source ? readTableLayout(tblEl, rows, readMargins(inMargin)) : {};
     const headerRow = rows.length && rows[0].header ? rows.shift() : null;
     return {
         type: 'table',
+        ...layout,
         ...(headerRow ? { header: headerRow.cells } : {}),
         rows: rows.map(r => r.cells),
     };
+}
+
+function readMargins(el) {
+    return el ? Object.fromEntries(['left', 'right', 'top', 'bottom'].map(side => [side, Number(el.getAttribute(side)) || 0])) : undefined;
+}
+
+/** 표의 폭·열 너비·행 높이·제목 줄 반복. 열 너비는 병합하지 않은 칸에서 먼저 읽고 나머지를 나눠 채운다. */
+function readTableLayout(tblEl, rows, cellMarginsHwp) {
+    const boxes = rows.flatMap(row => row.boxes);
+    const nCols = Math.max(Number(tblEl.getAttribute('colCnt')) || 0, ...boxes.map(box => box.col + box.colSpan));
+    const widths = new Array(nCols).fill(0);
+    for (const box of [...boxes].sort((a, b) => a.colSpan - b.colSpan)) {
+        const slots = widths.map((_, col) => col).slice(box.col, box.col + box.colSpan);
+        const empty = slots.filter(col => !widths[col]);
+        const rest = box.width - slots.reduce((sum, col) => sum + widths[col], 0);
+        if (rest > 0) for (const col of empty) widths[col] = Math.round(rest / empty.length);
+    }
+    const repeatHeader = tblEl.getAttribute('repeatHeader') === '1';
+    return {
+        ...(widths.every(width => width > 0) ? { columnWidthsHwp: widths, widthHwp: widths.reduce((sum, width) => sum + width, 0) } : {}),
+        rowMeta: rows.map((row, index) => ({
+            heightHwp: Math.max(0, ...row.boxes.filter(box => box.rowSpan === 1).map(box => box.height)),
+            ...(index === 0 && repeatHeader ? { repeatHeader: true } : {}),
+        })),
+        ...(cellMarginsHwp ? { cellMarginsHwp } : {}),
+    };
+}
+
+/** 원본 보존 읽기의 문단 글. 한글이 그려 주던 번호·글머리표는 `marker`에 따로 담는다. */
+function readSourceRuns(p, charMap, boldFaceIds, source, markerApart = false) {
+    const runs = joinSameRuns(readRuns(p, charMap, boldFaceIds, source));
+    source.measure(p, runs, markerApart);
+    const marker = source.own ? '' : source.marker(p);
+    if (markerApart) return { runs, marker };
+    return marker && runsToText(runs).trim() ? [{ ...runs[0], text: `${marker} `, footnote: undefined, equation: undefined }, ...runs] : runs;
+}
+
+/** 블록에 든 글을 줄 단위로 편다. 칸의 `text`는 미리보기와 비교에 쓴다. */
+function blockTexts(block) {
+    if (block.type !== 'table') return block.text ? [block.text] : [];
+    return [block.header || [], ...block.rows].filter(row => row.length).map(row => row.map(cell => cell.text).join('\t'));
+}
+
+/** 문단에 붙은 표·그림·글상자를 문서 순서대로 블록으로 만든다. scope는 바깥 표(없으면 null). */
+function readObjects(p, scope, charMap, boldFaceIds, own, stats, source) {
+    const out = [];
+    const kinds = ['tbl', 'pic', 'drawText', 'textart'];
+    const found = [];
+    (function walk(node) {
+        for (const child of childElements(node)) {
+            const name = localName(child);
+            if (kinds.includes(name)) found.push(child);
+            // 표·글상자 안의 것은 그 안을 읽을 때, 머리말·각주 안의 것은 그쪽에서 다룬다.
+            else if (!['header', 'footer', 'footNote', 'endNote', 'caption'].includes(name)) walk(child);
+        }
+    })(p);
+    const paraAlign = source.align(p) || 'left';
+    for (const el of found) {
+        const name = localName(el);
+        if (name === 'textart') {
+            // 글맵시는 모양을 버리고 글만 옮긴다.
+            const text = (el.getAttribute('text') || '').trim();
+            stats.textBoxes = (stats.textBoxes || 0) + 1;
+            if (text) out.push({ type: 'para', text, runs: [{ text }], align: paraAlign, ...source.shape(p) });
+            continue;
+        }
+        if (name === 'drawText') {
+            stats.textBoxes = (stats.textBoxes || 0) + 1;
+            for (const inner of childElements(childElements(el, 'subList')[0], 'p')) {
+                const runs = readSourceRuns(inner, charMap, boldFaceIds, source);
+                const align = source.align(inner);
+                if (runsToText(runs).trim()) out.push({ type: 'para', text: runsToText(runs), runs, ...(align ? { align } : {}), ...source.shape(inner) });
+                out.push(...readObjects(inner, scope, charMap, boldFaceIds, own, stats, source));
+            }
+            continue;
+        }
+        const pos = childElements(el, 'pos')[0];
+        const align = pos?.getAttribute('treatAsChar') === '1' ? paraAlign
+            : { LEFT: 'left', CENTER: 'center', RIGHT: 'right' }[pos?.getAttribute('horzAlign')] || 'left';
+        const block = name === 'tbl' ? readTable(el, charMap, boldFaceIds, own, stats, source) : readImage(el);
+        const caption = childElements(el, 'caption')[0];
+        const captions = [];
+        for (const line of childElements(childElements(caption, 'subList')[0], 'p')) {
+            const runs = readSourceRuns(line, charMap, boldFaceIds, source);
+            const lineAlign = source.align(line);
+            if (runsToText(runs).trim()) captions.push({ type: 'para', text: runsToText(runs), runs, ...(lineAlign ? { align: lineAlign } : {}), ...source.shape(line) });
+        }
+        if (caption?.getAttribute('side') === 'TOP') out.push(...captions);
+        if (block) {
+            if (block.type !== 'code') block.align = align;
+            if (block.type === 'image') { source.images.push(block); stats.images = (stats.images || 0) + 1; }
+            out.push(block);
+        }
+        if (caption?.getAttribute('side') !== 'TOP') out.push(...captions);
+    }
+    return out;
 }
 
 function readImage(picEl) {
@@ -455,7 +735,9 @@ function readImage(picEl) {
  * HWPX 바이트를 공통 IR로 되돌린다.
  *
  * @param {Blob|ArrayBuffer|Uint8Array} input
- * @param {{parseXml?:(xml:string)=>any}} [options]
+ * @param {{parseXml?:(xml:string)=>any, embedAssets?:boolean}} [options]
+ *   embedAssets=true면 다시 변환할 때 쓸 IR을 만든다. 그림 데이터, 칸 바탕색·열 너비, 표 안의 표·그림,
+ *   글자 크기, 자동 번호 글자까지 담는다.
  * @returns {Promise<{ir:object, stats:object, notices:{code:string,count:number,message:string}[]}>}
  */
 export async function hwpxToIr(input, options = {}) {
@@ -476,7 +758,8 @@ export async function hwpxToIr(input, options = {}) {
     const own = isOwnVersion(await readZipText(zip, 'version.xml'));
     const roles = own ? PARA_ROLE : readParaRoles(headerDoc);
 
-    const charMap = readCharProperties(headerDoc, own);
+    const source = options.embedAssets ? Object.assign(createSourceReader(headerDoc), { own, filled: 0 }) : null;
+    const charMap = readCharProperties(headerDoc, own, source);
 
     // 굵게를 별도 Bold 폰트 face로 표현하는 경로 — face id 1이 그 자리다.
     const boldFaceIds = new Set(own ? ['1'] : []);
@@ -489,7 +772,7 @@ export async function hwpxToIr(input, options = {}) {
         || previewText.trim().split(/\r?\n/)[0];
 
     const paragraphs = sectionDocs.flatMap(doc => childElements(descendants(doc, 'sec')[0] || doc.documentElement, 'p'));
-    const layout = readSectionLayout(sectionDocs, paragraphs);
+    const layout = readSectionLayout(sectionDocs, paragraphs, !!source);
     const blocks = [];
     const stats = { paragraphs: 0, tables: 0, images: 0, links: 0, lineBreaks: 0 };
 
@@ -511,9 +794,19 @@ export async function hwpxToIr(input, options = {}) {
         const tbls = descendants(p, 'tbl').filter(outside);
         const pics = descendants(p, 'pic').filter(outside);
         const boxes = descendants(p, 'drawText').filter(outside);
-        const runs = own ? readRuns(p, charMap, boldFaceIds) : joinSameRuns(readRuns(p, charMap, boldFaceIds));
+        const outline = source && descendants(p, 'secPr')[0]?.getAttribute('outlineShapeIDRef');
+        if (outline) source.outlineRef = outline;
+        const read = source ? readSourceRuns(p, charMap, boldFaceIds, source, true) : null;
+        const runs = read ? read.runs : own ? readRuns(p, charMap, boldFaceIds) : joinSameRuns(readRuns(p, charMap, boldFaceIds));
         const text = runsToText(runs);
         const pushObjects = () => {
+            if (source) {
+                const found = readObjects(p, null, charMap, boldFaceIds, own, stats, source);
+                stats.tables += found.filter(block => block.type === 'table').length;
+                blocks.push(...found);
+                objects += ['ole', 'chart', 'video'].reduce((sum, name) => sum + descendants(p, name).length, 0);
+                return;
+            }
             for (const t of tbls) {
                 blocks.push(readTable(t, charMap, boldFaceIds, own, stats));
                 stats.tables++;
@@ -531,19 +824,29 @@ export async function hwpxToIr(input, options = {}) {
             }
             objects += ['ole', 'chart', 'video', 'textart'].reduce((sum, name) => sum + descendants(p, name).length, 0);
         };
-        const hasObjects = tbls.length || pics.length || boxes.length;
+        const hasObjects = tbls.length || pics.length || boxes.length
+            || (source && ['textart', 'ole', 'chart', 'video'].some(name => descendants(p, name).length));
         if (hasObjects && !text.trim()) { pushObjects(); continue; }
         stats.links += runs.filter(r => r.href).length;
         stats.lineBreaks += (text.match(/\n/g) || []).length;
 
+        const shape = source ? source.shape(p, read.marker) : {};
         if (!text.trim() && !runs.some(r => r.footnote)) {
-            blocks.push({ type: 'blank' });
+            blocks.push(source ? source.blank(p, charMap) : { type: 'blank' });
+            continue;
+        }
+
+        if (read?.marker && role.kind !== 'list') {
+            const prefix = `${read.marker} `;
+            blocks.push({ type: role.kind === 'heading' ? 'heading' : 'para', ...(role.kind === 'heading' ? { level: role.level, keepRunFormat: true } : {}), ...shape,
+                text: prefix + text, runs: [{ ...runs[0], text: prefix, footnote: undefined, equation: undefined }, ...runs] });
+            if (hasObjects) pushObjects();
             continue;
         }
 
         switch (role.kind) {
             case 'heading':
-                blocks.push({ type: 'heading', level: role.level, text, runs });
+                blocks.push({ type: 'heading', level: role.level, text, runs, ...shape, ...(source ? { keepRunFormat: true } : {}) });
                 break;
             case 'list': {
                 // 마커는 렌더러가 **별도 run**으로 앞에 붙인다. text에서만 떼면
@@ -552,9 +855,11 @@ export async function hwpxToIr(input, options = {}) {
                 blocks.push({
                     type: 'list-item',
                     level: role.level,
+                    ...shape,
                     text: own ? text.replace(LIST_MARKER, '') : text,
                     runs: own ? stripMarkerFromRuns(runs) : runs,
                     ...(own ? readMarkerMeta(text) : { ordered: role.ordered }),
+                    ...(read?.marker ? (role.ordered ? { marker: read.marker } : { bullet: read.marker }) : {}),
                 });
                 break;
             }
@@ -565,10 +870,10 @@ export async function hwpxToIr(input, options = {}) {
                 blocks.push({ type: 'quote', text, runs });
                 break;
             case 'blank':
-                blocks.push({ type: 'blank' });
+                blocks.push(source ? source.blank(p, charMap) : { type: 'blank' });
                 break;
             default:
-                blocks.push({ type: 'para', text, runs, ...(role.align ? { align: role.align } : {}) });
+                blocks.push({ type: 'para', text, runs, ...(role.align ? { align: role.align } : {}), ...shape });
         }
         if (hasObjects) pushObjects();
     }
@@ -586,21 +891,56 @@ export async function hwpxToIr(input, options = {}) {
     const furniture = {};
     for (const area of ['header', 'footer']) {
         const el = descendants(sectionDocs[0], area)[0] || (layout.size ? null : sectionDocs.flatMap(doc => descendants(doc, area))[0]);
-        const text = el ? readNoteText(el) : '';
+        const text = el ? readNoteText(el) || (source ? readDeepText(el) : '') : '';
         if (text) furniture[area] = text;
     }
 
+    const typography = source?.typography();
+    if (source) {
+        await attachImageData(zip, packageDoc, source.images);
+        dropSize(blocks, typography.baseFontSizePt);
+    }
+
     return {
-        ir: { title, doc_type: 'plain', ...furniture, ...layout.first, blocks },
+        ir: {
+            title, doc_type: 'plain', ...furniture, ...layout.first, blocks,
+            ...(source ? { typography } : {}),
+        },
         stats,
+        ownDocument: own,
         notices: [
-            [stats.nestedTables, 'NESTED_TABLE_FLATTENED', '표 안의 표는 글자로 풀어 읽었습니다.'],
-            [stats.cellImages, 'CELL_IMAGE_SKIPPED', '표 안의 그림은 읽지 않았습니다.'],
-            [textBoxes, 'TEXT_BOX_MOVED', '글상자의 글은 본문 문단으로 옮겨 읽었습니다. 순서가 원본과 다를 수 있습니다.'],
-            [objects, 'OBJECT_SKIPPED', '차트·동영상 같은 개체는 읽지 않았습니다.'],
-            [own ? 0 : 1, 'EXTERNAL_DOCUMENT', '한글에서 저장한 문서입니다. 자동 번호의 글자와 복잡한 개체는 빠질 수 있으니 원본과 대조하세요.'],
+            [source ? 0 : stats.nestedTables, 'NESTED_TABLE_FLATTENED', '표 안의 표는 글자로 풀어 읽었습니다.'],
+            [source ? 0 : stats.cellImages, 'CELL_IMAGE_SKIPPED', '표 안의 그림은 읽지 않았습니다.'],
+            [source ? stats.textBoxes : textBoxes, 'TEXT_BOX_MOVED', source ? '글상자·글맵시의 글은 본문 문단으로 옮겼습니다. 순서와 모양이 원본과 다를 수 있습니다.' : '글상자의 글은 본문 문단으로 옮겨 읽었습니다. 순서가 원본과 다를 수 있습니다.'],
+            [objects, 'OBJECT_SKIPPED', source ? '차트·동영상 같은 개체는 옮기지 못했습니다. 원본에서 복사해 넣어 주세요.' : '차트·동영상 같은 개체는 읽지 않았습니다.'],
+            [own || source ? 0 : 1, 'EXTERNAL_DOCUMENT', '한글에서 저장한 문서입니다. 자동 번호의 글자와 복잡한 개체는 빠질 수 있으니 원본과 대조하세요.'],
         ].filter(([count]) => count > 0).map(([count, code, message]) => ({ code, count, message })),
     };
+}
+
+/** 표로 만든 머리말·꼬리말의 글. 칸 사이는 빈칸으로 잇는다. */
+function readDeepText(el) {
+    return descendants(el, 'p').map(p => childElements(p, 'run').flatMap(run => childElements(run, 't')).map(readTextNode).join('').trim())
+        .filter(Boolean).join('  ');
+}
+
+/** 그림 블록에 원본 바이트를 붙인다. 형식 검사는 부르는 쪽에서 한다. */
+async function attachImageData(zip, packageDoc, images) {
+    const hrefs = new Map((packageDoc ? descendants(packageDoc, 'item') : []).map(el => [el.getAttribute('id'), el.getAttribute('href')]));
+    for (const block of images) {
+        const href = hrefs.get(block.binName);
+        const file = href && (zip.file(href) || zip.file(`Contents/${href}`));
+        block.data = file ? await file.async('uint8array') : null;
+    }
+}
+
+/** 본문 크기와 같은 글자 크기는 지운다. 남은 것만 렌더러가 따로 만든다. */
+function dropSize(blocks, base) {
+    for (const block of blocks) {
+        if (block.sizePt === base) delete block.sizePt;
+        for (const run of [...(block.runs || []), ...(block.items || []).flatMap(item => item.runs || [])]) if (run.sizePt === base) delete run.sizePt;
+        for (const cell of block.type === 'table' ? [block.header || [], ...block.rows].flat() : []) dropSize([{ runs: cell.runs }, ...(cell.blocks || [])], base);
+    }
 }
 
 /** 단 정의 → IR columns. 한 단이면 null. */
@@ -625,7 +965,7 @@ function readColumns(root, bodyWidth) {
  * 구역이 하나이고 한 단이면 비어 있어, 보통 문서의 IR은 달라지지 않는다.
  * @returns {Map<object, object> & {first?:object}} 문단 → 그 앞에 넣을 블록
  */
-function readSectionLayout(sectionDocs, paragraphs) {
+function readSectionLayout(sectionDocs, paragraphs, always = false) {
     const layout = new Map();
     const topLevel = new Set(paragraphs);
     const state = { header: '', footer: '', pageNumber: '' };   // 한글은 뒤 구역에서 바꾸기 전까지 이어 쓴다
@@ -656,8 +996,11 @@ function readSectionLayout(sectionDocs, paragraphs) {
             const columns = colPr ? readColumns(colPr, bodyWidth) : null;
             const pageStart = secPr ? Number(descendants(secPr, 'startNum')[0]?.getAttribute('page')) || 0 : 0;
             const extra = { ...(columns ? { columns } : {}), ...(pageStart ? { pageStart } : {}) };
-            if (secPr && index === 0) layout.first = { ...extra, ...(sectionDocs.length > 1 ? { pageSetup, ...(state.pageNumber ? { pageNumber: state.pageNumber } : {}) } : {}) };
-            else if (secPr) layout.set(p, { type: 'section', pageSetup, ...furniture, ...extra });
+            if (secPr && index === 0) layout.first = { ...extra, ...(sectionDocs.length > 1 || always ? { pageSetup, ...(state.pageNumber ? { pageNumber: state.pageNumber } : {}) } : {}) };
+            // 쪽 번호를 첫 문단이 아닌 곳에 넣은 문서도 많다. 한글은 그 쪽부터 매긴다.
+            else if (index === 0 && always && state.pageNumber && layout.first && !layout.first.pageNumber) layout.first.pageNumber = state.pageNumber;
+            if (secPr && index === 0) continue;
+            if (secPr) layout.set(p, { type: 'section', pageSetup, ...furniture, ...extra });
             else if (colPr) layout.set(p, { type: 'section', continuous: true, ...furniture, ...extra });
         }
     }
@@ -676,6 +1019,8 @@ export function coalesceBlocks(blocks) {
             const item = { text: b.text, level: b.level, runs: b.runs, ...(b.breakBefore ? { breakBefore: b.breakBefore } : {}) };
             if (b.task) { item.task = true; item.checked = !!b.checked; }
             if (b.marker != null) item.marker = b.marker;
+            if (b.bullet) item.bullet = b.bullet;
+            if (b.paraShape) item.paraShape = b.paraShape;
             item.ordered = !!b.ordered;
 
             // 맨 바깥 단계에서 순서 목록과 글머리 목록이 붙어 있으면 다른 목록이다.

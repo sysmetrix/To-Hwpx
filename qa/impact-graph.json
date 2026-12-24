@@ -108,7 +108,8 @@
       "id": "roundtrip",
       "paths": [
         "js/core/hwpx-to-ir.js",
-        "qa/roundtrip-gate.js"
+        "qa/roundtrip-gate.js",
+        "tests/hwp-input-e2e.js"
       ]
     },
     {
@@ -298,6 +299,11 @@
       "from": "roadmap",
       "to": "quality-ui",
       "reason": "관리자 모드 고도화 계획 탭 렌더링"
+    },
+    {
+      "from": "roundtrip",
+      "to": "docx-parser",
+      "reason": "HWP·HWPX 입력이 되읽기 모듈로 구조를 얻음"
     }
   ],
   "rules": [

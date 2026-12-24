@@ -90,6 +90,8 @@ function normalizeLineSpacingPercent(value = 160) {
 
 function normalizeParagraphSpacingPreset(value = 'normal') {
     const preset = String(value || 'normal');
+    // 한글 원본: 문단 사이 간격을 빈 줄로 넣어 두었으므로 더하지 않는다.
+    if (preset === 'source') return { bodyPrev: 0, bodyNext: 0, headingPrev: 0, headingNext: 0, listNext: 0 };
     if (preset === 'compact') {
         return { bodyPrev: 0, bodyNext: 283, headingPrev: 567, headingNext: 283, listNext: 57 };
     }
@@ -409,7 +411,7 @@ const INLINE_CODE_STYLE = Object.freeze({ color: '#1F2937', highlight: '#EEF1F4'
  * [borderFill] 1=테두리없음, 2=실선(표셀), 3=실선+회색음영(표머리)
  *              4~9=표 좌/우 바깥 테두리 제거 변형
  */
-function buildHeaderXml(fontName, basePt, customBfMap = new Map(), imageBlocks = [], customCharMap = new Map(), lineSpacingPercent = 160, options = {}, customQuoteMap = new Map(), govParaMap = new Map()) {
+function buildHeaderXml(fontName, basePt, customBfMap = new Map(), imageBlocks = [], customCharMap = new Map(), lineSpacingPercent = 160, options = {}, customQuoteMap = new Map(), govParaMap = new Map(), paraShapes = new Map()) {
     const resolvedFontName = fontName || '휴먼명조';
     const fn = xmlEsc(resolvedFontName);
     const bp = Math.max(6, Math.min(36, parseInt(basePt, 10) || 12));
@@ -477,13 +479,13 @@ function buildHeaderXml(fontName, basePt, customBfMap = new Map(), imageBlocks =
     const listHanging = Math.round(basePt * 150);
     // 내어쓰기(음수 intent)일 때 left는 첫 줄 위치이고, 둘째 줄부터 |intent|만큼 안쪽에서 시작한다(한글 2024 실측).
     // 여백 값 요소(intent·left·right·prev·next)는 hc:다. hh:로 쓰면 한글이 오류 없이 무시한다.
-    const paraBase = (id, align, spacing, prev, next, indentLeft = 0, borderRef = '1', intent = 0) =>
+    const paraBase = (id, align, spacing, prev, next, indentLeft = 0, borderRef = '1', intent = 0, { level = OUTLINE_LEVELS[id], right = 0, spacingType = 'PERCENT' } = {}) =>
         `      <hh:paraPr id="${id}" tabPrIDRef="0" condense="0" fontLineHeight="0" snapToGrid="1" suppressLineNumbers="0" checked="0">
         <hh:align horizontal="${align}" vertical="BASELINE"/>
-        ${OUTLINE_LEVELS[id] ? `<hh:heading type="OUTLINE" idRef="0" level="${OUTLINE_LEVELS[id] - 1}"/>` : '<hh:heading type="NONE" idRef="0" level="0"/>'}
+        ${level ? `<hh:heading type="OUTLINE" idRef="0" level="${level - 1}"/>` : '<hh:heading type="NONE" idRef="0" level="0"/>'}
         <hh:breakSetting breakLatinWord="KEEP_WORD" breakNonLatinWord="KEEP_WORD" widowOrphan="0" keepWithNext="0" keepLines="0" pageBreakBefore="0" lineWrap="BREAK"/>
-        <hh:margin><hc:intent value="${intent}" unit="HWPUNIT"/><hc:left value="${indentLeft}" unit="HWPUNIT"/><hc:right value="0" unit="HWPUNIT"/><hc:prev value="${prev}" unit="HWPUNIT"/><hc:next value="${next}" unit="HWPUNIT"/></hh:margin>
-        <hh:lineSpacing type="PERCENT" value="${spacing}" unit="HWPUNIT"/>
+        <hh:margin><hc:intent value="${intent}" unit="HWPUNIT"/><hc:left value="${indentLeft}" unit="HWPUNIT"/><hc:right value="${right}" unit="HWPUNIT"/><hc:prev value="${prev}" unit="HWPUNIT"/><hc:next value="${next}" unit="HWPUNIT"/></hh:margin>
+        <hh:lineSpacing type="${spacingType}" value="${spacing}" unit="HWPUNIT"/>
         <hh:border borderFillIDRef="${borderRef}" offsetLeft="0" offsetRight="0" offsetTop="0" offsetBottom="0" connect="0" ignoreMargin="0"/>
       </hh:paraPr>`;
 
@@ -528,7 +530,7 @@ ${[...customCharMap.entries()].map(([key, cid]) => {
     <!-- 개요 번호 모양: 글자를 비워 두면 번호 없이 개요 수준만 가진다(원문 번호와 겹치지 않게). -->
     <hh:numberings itemCnt="1"><hh:numbering id="1" start="0">${Array.from({ length: 7 }, (_, i) =>
         `<hh:paraHead start="1" level="${i + 1}" align="LEFT" useInstWidth="0" autoIndent="0" widthAdjust="0" textOffsetType="PERCENT" textOffset="0" numFormat="DIGIT" charPrIDRef="4294967295" checkable="0"/>`).join('')}</hh:numbering></hh:numberings>
-    <hh:paraProperties itemCnt="${20 + customQuoteMap.size + govParaMap.size}">
+    <hh:paraProperties itemCnt="${20 + customQuoteMap.size + govParaMap.size + paraShapes.size}">
       <!-- id  정렬    행간  전    후   들여  테두리참조 -->
 ${paraBase(0, 'JUSTIFY', bodyLineSpacing, paragraphSpacing.bodyPrev, paragraphSpacing.bodyNext,    0)}
 ${paraBase(1, 'LEFT',    h1LineSpacing, paragraphSpacing.headingPrev, paragraphSpacing.headingNext,    0)}
@@ -565,6 +567,10 @@ ${[...customQuoteMap.entries()].map(([bg, { paraId, bfId }]) =>
 ${[...govParaMap.entries()].map(([key, { paraId, leftHwp, hangingHwp }]) =>
     `      <!-- id=${paraId} 공문서 항목 ${key} — 규정 2타 들여쓰기 + 내용 첫 글자 정렬 -->\n`
     + paraBase(paraId, 'JUSTIFY', bodyLineSpacing, 0, 0, leftHwp, '1', -hangingHwp)
+).join('\n')}
+${[...paraShapes.values()].map(({ paraId, shape, level, intentHwp }) =>
+    paraBase(paraId, shape.align, shape.spacing || bodyLineSpacing, shape.prevHwp, shape.nextHwp, shape.leftHwp, '1', intentHwp,
+        { level, right: shape.rightHwp, spacingType: shape.spacing ? shape.spacingType : 'PERCENT' })
 ).join('\n')}
     </hh:paraProperties>
     <hh:borderFills itemCnt="${19 + customBfMap.size + customQuoteMap.size}">
@@ -747,6 +753,7 @@ ${(() => {
     // 콜아웃 배경이 표 셀 배경 색으로 잘못 나옴). id 오름차순으로 정렬해 출력해 방지한다.
     const entries = [];
     for (const [key, bfId] of customBfMap.entries()) {
+        if (key.startsWith('{')) { entries.push({ id: Number(bfId), xml: sourceBorderFillXml(bfId, JSON.parse(key)) }); continue; }
         const [color, variant = 'full'] = String(key).split(':');
         const noLeft = variant === 'left' || variant === 'both';
         const noRight = variant === 'right' || variant === 'both';
@@ -810,7 +817,20 @@ function createRenderContext(baseHeightHwp) {
         hyperlinkId: 1700000000,
         baseHeightHwp,
         headingOverrides: new WeakMap(),
+        paraShapes: new Map(),
     };
+}
+
+const PARA_ALIGNS = ['JUSTIFY', 'LEFT', 'RIGHT', 'CENTER', 'DISTRIBUTE', 'DISTRIBUTE_SPACE'];
+
+/** 원본 문단 모양(IR `paraShape`)의 구분 키. 제목은 개요 수준이 다르면 다른 모양이다. */
+function paraShapeKey(shape, level = 0) {
+    return JSON.stringify([shape.align, shape.leftHwp, shape.rightHwp, shape.intentHwp, shape.prevHwp, shape.nextHwp, shape.spacingType, shape.spacing, shape.hang || '', level]);
+}
+
+/** 원본 문단 모양이 있으면 그 paraPr id, 없으면 기본 id */
+function sourceParaId(block, context, fallback, level = 0) {
+    return (block?.paraShape && context.paraShapes.get(paraShapeKey(block.paraShape, level))?.paraId) || fallback;
 }
 function nextParaId(context) { return context.paraId++; }
 function nextFootnoteId(context) { return context.footnoteId++; }
@@ -1014,10 +1034,15 @@ function buildParaRuns(runs, paraId = '0', customCharMap = new Map(), options = 
  * 빈 단락 (빈 줄 간격 표현용) — paraPr id=9(여백 없음) 사용
  * 본문 paraPr(id=0)의 next=850 여백이 중복 적용되지 않도록 별도 스타일 사용
  */
-function buildBlankPara(charId = '0', context) {
+function buildBlankPara(charId = '0', context, paraId = '9') {
     const pid = nextParaId(context);
-    return `<hp:p id="${pid}" paraPrIDRef="9" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
+    return `<hp:p id="${pid}" paraPrIDRef="${paraId}" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
         `<hp:run charPrIDRef="${charId}"><hp:t> </hp:t></hp:run></hp:p>`;
+}
+
+/** 빈 줄도 글자 크기만큼 자리를 차지한다. 원본의 크기를 쓴다. */
+function blankCharId(block, customCharMap, context) {
+    return String((block.sizePt && customCharMap.get(extCharKey({ sizePt: block.sizePt }, context))) ?? '0');
 }
 
 function buildCodePara(text, paraId = '14', charId = '6', context) {
@@ -1284,6 +1309,29 @@ function cellMargins(cell, tableMargins = null) {
     };
 }
 
+const BORDER_TYPES = ['NONE', 'SOLID', 'DASH', 'DOT', 'DASH_DOT', 'DASH_DOT_DOT', 'LONG_DASH', 'CIRCLE', 'DOUBLE_SLIM', 'SLIM_THICK', 'THICK_SLIM', 'SLIM_THICK_SLIM'];
+const BORDER_WIDTHS = ['0.1', '0.12', '0.15', '0.2', '0.25', '0.3', '0.4', '0.5', '0.6', '0.7', '1.0', '1.5', '2.0', '3.0', '4.0', '5.0'];
+
+/** 원본 칸의 네 변 테두리(IR `cell.borders`). 규격에 없는 값은 가는 실선으로 바꾼다. 없으면 null. */
+function cellBorderKey(cell) {
+    if (typeof cell !== 'object' || !cell?.borders) return null;
+    const side = name => {
+        const line = cell.borders[name] || {};
+        const width = parseFloat(line.width);
+        return [BORDER_TYPES.includes(line.type) ? line.type : 'SOLID', BORDER_WIDTHS.find(value => Number(value) === width) || '0.12',
+            /^#[0-9A-F]{6}$/i.test(line.color || '') ? line.color.toUpperCase() : '#000000'];
+    };
+    return JSON.stringify({ left: side('left'), right: side('right'), top: side('top'), bottom: side('bottom'), bg: cellBg(cell) });
+}
+
+function sourceBorderFillXml(id, { bg, ...sides }) {
+    const border = name => `<hh:${name}Border type="${sides[name][0]}" width="${sides[name][1]} mm" color="${sides[name][2]}"/>`;
+    return `      <hh:borderFill id="${id}" threeD="0" shadow="0" centerLine="NONE" breakCellSeparateLine="0">` +
+        '<hh:slash type="NONE" Crooked="0" isCounter="0"/><hh:backSlash type="NONE" Crooked="0" isCounter="0"/>' +
+        `${['left', 'right', 'top', 'bottom'].map(border).join('')}<hh:diagonal type="SOLID" width="0.1 mm" color="#000000"/>` +
+        `${/^[0-9A-F]{6}$/i.test(bg || '') ? `<hc:fillBrush><hc:winBrush faceColor="#${bg}" hatchColor="#000000" alpha="0"/></hc:fillBrush>` : ''}</hh:borderFill>`;
+}
+
 function tableSideVariant(nCols, logicalC, colSpan) {
     if (nCols === 1) return 'both';
     if (logicalC === 0) return 'left';
@@ -1395,9 +1443,9 @@ function buildCellBlockContent(blocks, fallback, context) {
         for (const block of (sourceBlocks || [])) {
             const type = block?.type;
             const blockParaId = quote ? '19'
-                : block?.align === 'center' ? '7'
+                : sourceParaId(block, renderContext, block?.align === 'center' ? '7'
                     : block?.align === 'right' ? '11'
-                        : paraId;
+                        : paraId, type === 'heading' ? block.level : 0);
             if (type === 'para') {
                 if (Array.isArray(block.runs) && block.runs.length) {
                     parts.push(buildParaRuns(block.runs.map(run => ({
@@ -1417,13 +1465,13 @@ function buildCellBlockContent(blocks, fallback, context) {
                     ? buildParaRuns(override.runs, blockParaId, customCharMap, options)
                     : buildPara(block.text || '', override?.charId || charId, blockParaId, renderContext));
             } else if (type === 'blank') {
-                parts.push(buildBlankPara('0', renderContext));
+                parts.push(buildBlankPara(blankCharId(block, customCharMap, renderContext), renderContext, sourceParaId(block, renderContext, '9')));
             } else if (type === 'list') {
                 let autoNum = 0;
                 for (const rawItem of (block.items || [])) {
                     const item = typeof rawItem === 'object' ? rawItem : { text: rawItem };
                     const marker = item.task ? (item.checked ? '▣ ' : '□ ')
-                        : (item.ordered ?? block.ordered) ? orderedMarker(item.marker ?? (++autoNum)) : '· ';
+                        : (item.ordered ?? block.ordered) ? orderedMarker(item.marker ?? (++autoNum)) : `${item.bullet || '·'} `;
                     if (item.runs?.length) {
                         parts.push(buildParaRuns([{ text: marker }, ...item.runs], blockParaId, customCharMap, options));
                     } else {
@@ -1501,8 +1549,9 @@ function buildTable(header, rows, contentWidthHwp = 48000, customBfMap = new Map
             if (customCharMap.has(key)) cId = String(customCharMap.get(key));
         }
         const paraId = isHd ? '7' : (isNumericCell(val) ? '11' : '10');
-        let bfId;
-        if (effectiveBg) {
+        // 표 스타일을 따로 고르지 않았으면 원본의 선을 그대로 쓴다.
+        let bfId = tableStyle === 'standard' ? customBfMap.get(cellBorderKey(cell)) : undefined;
+        if (!bfId && effectiveBg) {
             const variant = tableSideVariant(nCols, c, cs);
             bfId = customBfMap.get(bgBorderKey(effectiveBg, variant))
                 || customBfMap.get(bgBorderKey(effectiveBg, 'full'));
@@ -1667,12 +1716,15 @@ function buildColPr(columns) {
 
 function buildSectionBootstrap(secPrXml, contentWidthHwp, context, pageFurnitureXml = '', columns = null) {
     const pid = nextParaId(context);
+    // 구역 설정을 담는 빈 문단. 한글 원본을 옮길 때는 1pt로 줄여 본문이 한 줄 밀리지 않게 한다.
+    const char = context.thinSectionStart ? '12' : '0';
+    const [size, base, gap] = context.thinSectionStart ? [100, 85, 60] : [1000, 850, 600];
     return `<hp:p id="${pid}" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
-        `<hp:run charPrIDRef="0">${secPrXml}` +
+        `<hp:run charPrIDRef="${char}">${secPrXml}` +
         `${buildColPr(columns)}${pageFurnitureXml}` +
-        `</hp:run><hp:run charPrIDRef="0"><hp:t></hp:t></hp:run>` +
-        `<hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="1000" textheight="1000" ` +
-        `baseline="850" spacing="600" horzpos="0" horzsize="${columns?.width || contentWidthHwp}" flags="393216"/></hp:linesegarray></hp:p>`;
+        `</hp:run><hp:run charPrIDRef="${char}"><hp:t></hp:t></hp:run>` +
+        `<hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="${size}" textheight="${size}" ` +
+        `baseline="${base}" spacing="${gap}" horzpos="0" horzsize="${columns?.width || contentWidthHwp}" flags="393216"/></hp:linesegarray></hp:p>`;
 }
 
 /**
@@ -1772,7 +1824,7 @@ async function buildSection(ir, marginsHwp, paperKey, landscape = false, customB
         const dateStr = `${today.getFullYear()}년 ${today.getMonth() + 1}월 ${today.getDate()}일`;
         parts.push(buildPara(dateStr, '0', '13', context));   // 작성일: 표 밖 바로 아래, 우측 정렬(paraPr 13)
         parts.push(buildBlankPara('0', context));
-    } else if (titleText && (options.renderDocumentTitle !== false || !titleAlreadyInBody)) {
+    } else if (titleText && options.renderDocumentTitle !== 'metadata' && (options.renderDocumentTitle !== false || !titleAlreadyInBody)) {
         parts.push(buildPara(titleText, '1', '12', context));   // 제목: H1 + 가운데 정렬(paraPr 12)
         parts.push(buildBlankPara('0', context));  // 제목 아래 빈 줄
     }
@@ -1806,7 +1858,7 @@ async function buildSection(ir, marginsHwp, paperKey, landscape = false, customB
                     let marker;
                     if (item.task) marker = item.checked ? '▣ ' : '□ ';
                     else if (ordered) marker = orderedMarker(item.marker != null ? item.marker : (++autoNum));
-                    else marker = bullets[level];
+                    else marker = item.bullet ? `${item.bullet} ` : bullets[level];
                     if (item.runs && item.runs.length) {
                         parts.push(buildParaRuns([{ text: marker }, ...item.runs], quotePid, customCharMap, options));
                     } else if (item.text) {
@@ -1853,7 +1905,8 @@ async function buildSection(ir, marginsHwp, paperKey, landscape = false, customB
         const partStart = parts.length;
 
         if (bt === 'heading') {
-            const { charId, paraId } = headingIds(block.level);
+            const { charId, paraId: headingParaId } = headingIds(block.level);
+            const paraId = sourceParaId(block, context, headingParaId, block.level);
             const override = headingOverride(block, context);
             // 색 있는 제목은 사전 스캔이 만든 동적 charPr(제목 크기+색) 사용
             parts.push(override?.runs
@@ -1865,7 +1918,7 @@ async function buildSection(ir, marginsHwp, paperKey, landscape = false, customB
             // 정렬 지정보다 우선한다 — 항목 문단은 좌측 기본선 기준이다.
             const govParaId = govDocParaId(block);
             const alignParaId = govParaId
-                || (block.align === 'center' ? '12' : block.align === 'right' ? '13' : '0');
+                || sourceParaId(block, context, block.align === 'center' ? '12' : block.align === 'right' ? '13' : '0');
             if (block.runs && block.runs.length > 0) {
                 // 인라인 서식(bold/italic/code) 보존 경로
                 const hasText = block.runs.some(r => r.text && (r.text.trim() || /[\n\t]/.test(r.text)));
@@ -1878,7 +1931,7 @@ async function buildSection(ir, marginsHwp, paperKey, landscape = false, customB
 
         } else if (bt === 'blank') {
             // 명시적 빈 줄 블록
-            parts.push(buildBlankPara('0', context));
+            parts.push(buildBlankPara(blankCharId(block, customCharMap, context), context, sourceParaId(block, context, '9')));
 
         } else if (bt === 'hr') {
             // 숨김은 시각 요소 대신 빈 줄로 대체해 본문 흐름만 유지한다.
@@ -1892,7 +1945,7 @@ async function buildSection(ir, marginsHwp, paperKey, landscape = false, customB
             (block.items || []).forEach((rawItem) => {
                 const item = typeof rawItem === 'object' ? rawItem : { text: rawItem };
                 const level = Math.max(0, Math.min(item.level || 0, 2));
-                const listParaId = level === 0 ? '5' : level === 1 ? '17' : '18';
+                const listParaId = sourceParaId(item, context, level === 0 ? '5' : level === 1 ? '17' : '18');
                 const ordered = item.ordered != null ? item.ordered : blockOrdered;
                 const bullets = ['· ', '◦ ', '▪ '];
                 let marker;
@@ -1900,10 +1953,10 @@ async function buildSection(ir, marginsHwp, paperKey, landscape = false, customB
                 // 한글 글꼴에 있는 기하 도형으로 체크(▣)/미체크(□)를 구분 표기
                 if (item.task) marker = item.checked ? '▣ ' : '□ ';
                 else if (ordered) marker = orderedMarker(item.marker != null ? item.marker : (++autoNum));
-                else marker = bullets[level];
+                else marker = item.bullet ? `${item.bullet} ` : bullets[level];
                 const itemStart = parts.length;
                 if (item.runs && item.runs.length) {
-                    parts.push(buildParaRuns([{ text: marker }, ...item.runs], listParaId, customCharMap, options));
+                    parts.push(buildParaRuns([{ text: marker, ...(item.paraShape ? { sizePt: item.runs[0].sizePt } : {}) }, ...item.runs], listParaId, customCharMap, options));
                 } else if (item.text) {
                     parts.push(buildPara(marker + item.text, '0', listParaId, context));
                 }
@@ -1989,6 +2042,7 @@ export async function buildHwpx(ir, fontName = '휴먼명조', fontSize = 12, ma
         ? sourceLineSpacing
         : lineSpacingPercent;
     const renderContext = createRenderContext(Math.round((Number(effectiveFontSize) || 12) * 100));
+    renderContext.thinSectionStart = buildOptions.paragraphSpacing === 'source';
     renderContext.basePt = Number(effectiveFontSize) || 12;
     buildOptions.renderContext = renderContext;
 
@@ -2013,6 +2067,8 @@ export async function buildHwpx(ir, fontName = '휴먼명조', fontSize = 12, ma
                 for (const row of allRows) {
                     for (const cell of (row || [])) {
                         const bg = cellBg(cell);
+                        const borderKey = cellBorderKey(cell);
+                        if (borderKey && !customBfMap.has(borderKey)) customBfMap.set(borderKey, String(nextBfId++));
                         if (bg) {
                             nextBfId = addBgBorderFillVariants(customBfMap, bg, nextBfId);
                         }
@@ -2065,6 +2121,27 @@ export async function buildHwpx(ir, fontName = '휴먼명조', fontSize = 12, ma
     };
     scanGovParas(ir.blocks || []);
 
+    // 한글 원본의 문단 모양 수집 → 들여쓰기·간격·정렬을 그대로 옮길 paraPr 생성용
+    const scanParaShapes = (blocks) => {
+        for (const block of blocks || []) {
+            if (!block) continue;
+            if (block.paraShape) {
+                const shape = block.paraShape;
+                const level = block.type === 'heading' ? block.level : 0;
+                const key = paraShapeKey(shape, level);
+                if (PARA_ALIGNS.includes(shape.align) && !renderContext.paraShapes.has(key)) {
+                    // 한글이 그려 주던 번호는 글로 들어간다. 둘째 줄이 번호 뒤 첫 글자에 맞도록 내어쓴다.
+                    const hang = shape.hang && shape.intentHwp >= 0 ? -govHangingIndentHwp(shape.hang, effectiveFontSize) : shape.intentHwp;
+                    renderContext.paraShapes.set(key, { paraId: String(nextQuoteParaId++), shape, level, intentHwp: hang });
+                }
+            }
+            if (block.type === 'table') for (const cell of [block.header || [], ...(block.rows || [])].flat()) scanParaShapes(cellBlocks(cell));
+            scanParaShapes(block.items);
+            scanParaShapes(block.blocks);
+        }
+    };
+    if (buildOptions.preserveSourceTypography) scanParaShapes(ir.blocks || []);
+
     // 인라인 확장 서식(밑줄/취소선/글자색) 수집 → 동적 charPr 생성용
     // (header가 section보다 먼저 빌드되므로 customBfMap과 동일하게 사전 스캔)
     const customCharMap = new Map();
@@ -2095,6 +2172,8 @@ export async function buildHwpx(ir, fontName = '휴먼명조', fontSize = 12, ma
                         if (run.text) addExtChar({ ...run, bold: isHeader || run.bold, color: run.color || fallbackColor });
                     }
                 }
+            } else if (block.type === 'blank') {
+                if (block.sizePt) addExtChar({ sizePt: block.sizePt });
             } else if (block.type === 'quote') {
                 scanCellCharProps(block.blocks || [], isHeader, fallbackColor);
             } else if (block.type === 'table') {
@@ -2110,7 +2189,11 @@ export async function buildHwpx(ir, fontName = '휴먼명조', fontSize = 12, ma
                 // 제목 안에 인라인 배지(배경색 run)가 있으면 run별 서식을 보존해야 한다.
                 // 배지 없이 한 가지 색이면 기존처럼 문단 전체를 charPr 하나로 낸다.
                 const badgeRuns = (block.runs || []).filter(r => r.text);
-                if (badgeRuns.some(r => r.highlight)) {
+                if (block.keepRunFormat && buildOptions.preserveSourceTypography) {
+                    // 원본 제목의 글자 크기·굵기를 그대로 쓴다. 한글의 개요 문단은 본문과 같은 크기인 경우가 많다.
+                    renderContext.headingOverrides.set(block, { runs: badgeRuns });
+                    for (const run of badgeRuns) addExtChar(run);
+                } else if (badgeRuns.some(r => r.highlight)) {
                     const height = headingHeightHwp(block.level || 1);
                     const runs = badgeRuns.map(r => ({
                         ...r, bold: true, color: r.color || block.color || null, height,
@@ -2138,8 +2221,11 @@ export async function buildHwpx(ir, fontName = '휴먼명조', fontSize = 12, ma
                 }));
             } else if (block.type === 'quote') {
                 scanCharProps(block.blocks || []);
+            } else if (block.type === 'blank') {
+                if (block.sizePt) addExtChar({ sizePt: block.sizePt });
             } else if (block.type === 'list') {
                 for (const item of (block.items || [])) {
+                    if (item.paraShape && item.runs?.[0]?.sizePt) addExtChar({ sizePt: item.runs[0].sizePt });
                     for (const run of (item.runs || [])) if (run.text) addExtChar(run);
                     scanCharProps(item.codeBlocks || []);
                 }
@@ -2171,7 +2257,7 @@ export async function buildHwpx(ir, fontName = '휴먼명조', fontSize = 12, ma
 
     const sectionXmls = await buildSection(ir, marginsHwp, paperSize, landscape, customBfMap, customCharMap, buildOptions, customQuoteMap, govParaMap);
     buildOptions.sectionCount = sectionXmls.length;
-    const headerXml   = buildHeaderXml(fontName, effectiveFontSize, customBfMap, imageBlocks, customCharMap, effectiveLineSpacing, buildOptions, customQuoteMap, govParaMap);
+    const headerXml   = buildHeaderXml(fontName, effectiveFontSize, customBfMap, imageBlocks, customCharMap, effectiveLineSpacing, buildOptions, customQuoteMap, govParaMap, renderContext.paraShapes);
 
     // 이미지가 있을 때 manifest를 동적으로 생성하여 BinData 파일 선언
     const manifestXml = imageBlocks.length || sectionXmls.length > 1

@@ -1,6 +1,20 @@
 {
-  "current": "4.22.11",
+  "current": "4.22.12",
   "versions": [
+    {
+      "version": "4.22.12",
+      "date": "2026-12-24",
+      "user": [
+        "한글 문서(HWP)를 넣으면 글만 나오던 것을 고쳤습니다. 이제 표(병합·테두리·바탕색), 그림, 자동 번호, 들여쓰기, 머리말, 각주, 쪽 번호까지 옮깁니다. HWPX를 넣어도 같습니다.",
+        "글꼴은 고른 글꼴 하나로 바뀌고 글상자는 글만 옮깁니다. 줄과 쪽이 나뉘는 자리는 원본과 다를 수 있습니다."
+      ],
+      "dev": [
+        "parseHwp5WithRhwp()가 엔진의 exportHwpx() 결과를 hwpxToIr(embedAssets)로 읽는다. 글자 수가 줄면 예전 방법으로 돌아가고 HWP_TEXT_ONLY로 알린다.",
+        "hwpx-to-ir.js: 그림 바이트, 칸 바탕색·테두리·열 너비, 표 안의 블록, 문단 모양, 자동 번호 글자, 미주를 읽는다. 링크가 앞 글자까지 번지던 오류와 묶음 빈칸이 사라지던 오류를 고쳤다(read_hwpx에도 적용).",
+        "hwpx.js: IR의 paraShape·cell.borders·item.bullet·keepRunFormat과 paragraphSpacing 'source'를 지원한다. 쓰지 않는 문서의 출력은 같다.",
+        "test:hwp-input을 추가했다. 공개된 관공서 HWP로 원본 PDF와 글자를 대조했다."
+      ]
+    },
     {
       "version": "4.22.11",
       "date": "2026-12-24",

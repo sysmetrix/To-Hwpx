@@ -1432,6 +1432,13 @@ async function validateCommercialUx(page) {
   assert(JSON.stringify(basicCardOrder) === JSON.stringify(['md', 'docx', 'pptx', 'html', 'csv', 'json', 'txt', 'hwp', 'ipynb', 'pdf']),
     'ux: 입력 포맷 카드 순서가 MD/DOCX/PPTX/HTML/CSV/XLSX/JSON/TXT/HWP/IPYNB/PDF 기준과 다름');
   await tabs.nth(1).click();
+  // HWP는 표·그림을 옮기지만 글꼴과 글상자는 그대로가 아니다. 카드가 둘 다 말해야 한다.
+  const hwpCard = page.locator('#panel-basic .format-card[data-ext="hwp"]');
+  await hwpCard.click();
+  const hwpInfo = await page.locator('#format-modal, .format-modal, [role="dialog"]:visible').first().textContent();
+  assert(/병합/.test(hwpInfo) && /글꼴은 고른 글꼴 하나로/.test(hwpInfo) && /글상자/.test(hwpInfo) && !/텍스트만 추출/.test(hwpInfo),
+    'ux: HWP 카드가 옮기는 것과 옮기지 않는 것을 함께 알리지 않음');
+  await page.keyboard.press('Escape');
   const pdfCard = page.locator('#panel-basic .format-card[data-ext="pdf"]');
   assert(await pdfCard.getAttribute('aria-disabled') !== 'true', 'ux: 지원 중인 PDF 카드가 비활성 상태임');
   await pdfCard.click();

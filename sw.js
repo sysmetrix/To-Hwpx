@@ -12,7 +12,7 @@
 'use strict';
 
 const CACHE_PREFIX = 'to-hwpx-v';
-const CACHE_VERSION = 'to-hwpx-v4.22.11';
+const CACHE_VERSION = 'to-hwpx-v4.22.12';
 
 // 설치 시 미리 캐시할 파일 목록 (앱 셸)
 // [주의] 절대경로(/)가 아닌 상대경로(./)를 사용해야 함.
@@ -29,6 +29,7 @@ const APP_SHELL = [
     './js/vendor/marked-18.0.11.min.js',
     './js/vendor/xlsx-0.20.3.full.min.js',
     './js/core/runtime.js',
+    './js/core/hwpx-to-ir.js',
     './js/docx-audit.js',
     './js/equation.js',
     './js/doc-check.js',
