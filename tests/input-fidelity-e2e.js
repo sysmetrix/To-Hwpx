@@ -209,6 +209,47 @@ async function main() {
     check(slideImages.length === 2 && slideImages[0].widthHwp === 14400 && slideImages[0].heightHwp === 7200, 'PPTX 그림 크기와 새 차트의 미리 보기 그림', JSON.stringify(slideImages.map(b => [b.widthHwp, b.heightHwp])));
     check(ir.notices?.find(n => n.code === 'PPTX_OBJECT_FLATTENED')?.count === 2 && ir.notices.find(n => n.code === 'PPTX_OBJECT_SKIPPED')?.count === 1, 'PPTX 바꾼 것과 빠진 것을 따로 알림', JSON.stringify(ir.notices));
 
+    // 글자 서식·링크·표 색
+    const styledDeck = fs.readFileSync(path.join(ROOT, 'tests/fixtures/text-style.pptx'));
+    ir = await parse('text-style.pptx', styledDeck);
+    const runText = runs => runs.map(({ text, ...rest }) => `${text}${Object.keys(rest).length ? JSON.stringify(rest) : ''}`).join('');
+    const slideItems = ir.blocks.find(b => b.type === 'list').items.map(item => runText(item.runs));
+    check(slideItems[0] === '굵게{"bold":true} 기울임{"italic":true} 밑줄{"underline":true} 취소선{"strike":true}', 'PPTX 굵게·기울임·밑줄·취소선', slideItems[0]);
+    check(slideItems[1] === '빨강{"color":"#C00000"} 테마색{"color":"#104862"} 노랑 흰색 본문색', 'PPTX 글자색은 흰 종이에서 읽히는 것만', slideItems[1]);
+    check(slideItems[2] === '누리집{"href":"https://example.com/a?b=1&c=2","title":"도움말"} 메일{"href":"mailto:help@example.com"} 슬라이드', 'PPTX 웹·메일 링크만 링크로', slideItems[2]);
+    check(slideItems[3] === '첫 줄\n둘째 줄' && ir.blocks[1].text === '글자 서식' && !ir.blocks[1].runs, 'PPTX 줄바꿈과 제목', JSON.stringify([slideItems[3], ir.blocks[1]]));
+    const slideParas = ir.blocks.filter(b => b.type === 'para');
+    check(runText(slideParas[0].runs) === '어두운 배경의 흰 글자와 굵은 노랑{"bold":true}' && JSON.stringify(slideParas.slice(1)) === '[{"type":"para","text":"서식 없는 글"},{"type":"para","text":"쪽 !2"}]',
+      'PPTX 어두운 배경의 흰 글자, 서식 없는 문단, 쪽 번호 필드', JSON.stringify(slideParas));
+    const [colorTable, plainTable] = ir.blocks.filter(b => b.type === 'table');
+    check(colorTable.header.every(cell => cell.bg === '156082' && cell.color === '#FFFFFF' && cell.rowSpan === 1) && colorTable.rows[0][0].bg === '1F3864' && colorTable.rows[0][0].color === '#FFFFFF'
+      && colorTable.rows[1][0].bg === 'C1E5F5' && !colorTable.rows[1][0].color && !colorTable.rows[0][1].bg, 'PPTX 칸 바탕색, 표 스타일의 머리행 색, 어두운 칸의 흰 글자', JSON.stringify(colorTable));
+    check(colorTable.rows[1][1].blocks.map(b => runText(b.runs || [b])).join('|') === '첫 문단{"type":"para"}|둘째 문단{"color":"#FF0000"}' && colorTable.rows[2][1].blocks[0].align === 'center'
+      && colorTable.rows[3][0].runs[0].href === 'https://example.com/table', 'PPTX 칸 안 문단·맞춤·링크', JSON.stringify(colorTable.rows));
+    check(colorTable.rows[2][0].colSpan === 2 && colorTable.rows[2][0].rowSpan === 2 && colorTable.rows.slice(0, 2).flat().every(cell => cell.rowSpan === 1), 'PPTX 가로·세로로 함께 합친 칸', JSON.stringify(colorTable.rows));
+    check(JSON.stringify(plainTable.header) === '[{"text":"항목","colSpan":1,"rowSpan":1},{"text":"값","colSpan":1,"rowSpan":1}]', 'PPTX 색이 없는 표는 글만', JSON.stringify(plainTable));
+    // 같은 파일을 고쳐 본다: 어두운 서식, 날짜 필드, 모르는 색 변형, 글자색을 쓰는 링크, 위험한 주소
+    const deckZip = await JSZip.loadAsync(styledDeck);
+    const editPart = async (name, pairs) => {
+      let xml = await deckZip.file(name).async('string');
+      for (const [from, to] of pairs) { if (!xml.includes(from)) throw new Error(`${name}: ${from}`); xml = xml.replace(from, to); }
+      deckZip.file(name, xml);
+    };
+    await editPart('ppt/slideMasters/slideMaster1.xml', [['bg1="lt1" tx1="dk1"', 'bg1="dk1" tx1="lt1"']]);
+    await editPart('ppt/slides/slide1.xml', [
+      ['<a:srgbClr val="C00000"/>', '<a:schemeClr val="tx1"/>'], ['<a:lumMod val="75000"/>', '<a:shade val="75000"/>'],
+      ['<a:srgbClr val="FFFF00"/>', '<a:schemeClr val="accent2"><a:lumMod val="50000"/></a:schemeClr>'],
+      ['<a:rPr lang="ko-KR" altLang="en-US"><a:hlinkClick r:id="rId2" tooltip="도움말"/>', '<a:rPr lang="ko-KR" altLang="en-US"><a:solidFill><a:srgbClr val="C00000"/></a:solidFill><a:hlinkClick r:id="rId2"/>'],
+      ['<a:hlinkClick r:id="rId4" action="ppaction://hlinksldjump"/>', '<a:solidFill><a:srgbClr val="C00000"/></a:solidFill><a:hlinkClick r:id="rId3"><a:extLst><a:ext uri="{A12FA001-AC4F-418D-AE19-62706E023703}"><ahyp:hlinkClr xmlns:ahyp="http://schemas.microsoft.com/office/drawing/2018/hyperlinkcolor" val="tx"/></a:ext></a:extLst></a:hlinkClick>'],
+      ['<a:t>오늘 </a:t></a:r><a:r>', '<a:t>오늘 </a:t></a:r><a:fld id="{6A73FAE7-15B4-45B2-9877-B41440549873}" type="datetime1"><a:rPr lang="ko-KR" b="1"/><a:pPr/><a:t>2026-12-25</a:t></a:fld><a:r>'],
+    ]);
+    await editPart('ppt/slides/_rels/slide1.xml.rels', [['mailto:help@example.com', 'javascript:alert(1)']]);
+    ir = await parse('dark.pptx', await deckZip.generateAsync({ type: 'nodebuffer' }));
+    const darkItems = ir.blocks.find(b => b.type === 'list').items.map(item => runText(item.runs));
+    check(darkItems[1] === '빨강 테마색 노랑{"color":"#80350E"} 흰색 본문색', 'PPTX 어두운 서식의 색 이름과 모르는 색 변형', darkItems[1]);
+    check(darkItems[2] === '누리집{"href":"https://example.com/a?b=1&c=2"} 메일 슬라이드{"color":"#C00000"}', 'PPTX 링크의 글자색과 위험한 주소', darkItems[2]);
+    check(darkItems[4].startsWith('오늘 2026-12-25{"bold":true}!'), 'PPTX 날짜 필드', darkItems[4]);
+
     // ── XLSX ──
     const xlsx = await buildXlsx();
     ir = await parse('a.xlsx', xlsx);

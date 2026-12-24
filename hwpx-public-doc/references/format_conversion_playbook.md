@@ -703,7 +703,7 @@ DrawOPS는 pdf.js가 내보내지 않으므로 숫자로 적을 수밖에 없다
 
 ## PPTX
 
-관련 코드: `parsePptx()`, `parsePptxSlideItems()`, `collectPptxSpTreeItems()`, `extractPptxTable()`, `extractPptxImage()`, `extractPptxNotesText()` in `js/parsers.js`
+관련 코드: `parsePptx()`, `parsePptxSlideItems()`, `collectPptxSpTreeItems()`, `pptxRuns()`, `pptxColor()`, `pptxCell()`, `extractPptxTable()`, `extractPptxImage()`, `extractPptxNotesText()` in `js/parsers.js`
 
 목표:
 
@@ -717,6 +717,12 @@ DrawOPS는 pdf.js가 내보내지 않으므로 숫자로 적을 수밖에 없다
 - 글머리 기호(`a:buChar`/`a:buAutoNum`, `a:buNone` 없음)가 있는 문단 → list, 없으면 para
 - (v4.22.23) 본문 상자의 글머리표는 대개 슬라이드에 없다. 도형 `a:lstStyle` → 레이아웃의 같은 상자 → 마스터의 같은 상자 → 마스터 `p:bodyStyle` 순서로 물려받는다(`inheritedPptxBullet()`). 부제목·제목·일반 글상자는 물려받지 않는다.
 - (v4.22.23) 차트와 스마트아트는 DOCX와 같은 `extractOfficeObject()`·`js/docx-objects.js`로 값 표와 목록이 된다. 폭포 같은 새 차트(`chartex`)는 `mc:AlternateContent`의 `Fallback`에 든 PNG를 쓴다. `Choice`에서 아무것도 얻지 못했을 때만 `Fallback`을 본다. 끼워 넣은 엑셀·워드 개체는 미리 보기가 대개 EMF라 빠지며 `PPTX_OBJECT_SKIPPED`로 알린다.
+- (v4.23.1) 글자 조각 `a:r`·`a:fld`·`a:br`은 `pptxRuns()`가 공통 `runs[]`로 옮긴다. `a:rPr`에 **직접 적힌** `b`·`i`·`u`·`strike`·`solidFill`·`hlinkClick`만 본다. 마스터와 레이아웃에서 물려받은 굵기·색은 디자인이라 적지 않는다. `a:br`은 `\n`이고 제목에서만 빈칸 하나로 잇는다. 서식이 없는 문단은 전과 같이 `text`만 둔다.
+- (v4.23.1) 글자색은 바탕과의 명도 대비(WCAG 계산식)가 `PPTX_MIN_CONTRAST`(2.2) 이상일 때만 쓴다. 어두운 슬라이드의 흰 글자를 흰 종이에 그대로 쓰면 보이지 않기 때문이다. WCAG의 3:1을 쓰면 파워포인트 표준 초록(2.87)·하늘(2.48)과 기본 테마 주황(2.77)까지 사라져 강조를 잃는다. 2.2면 노랑(1.07)·금색(1.64)·연두(1.85)·연회색(1.84)만 버린다. `tx1`과 같은 색과 검정은 본문 기본색이라 적지 않는다.
+- (v4.23.1) 테마 색 이름은 마스터의 `p:clrMap`(슬라이드·레이아웃의 `a:overrideClrMapping`이 먼저)을 거쳐 푼다. 어두운 서식은 여기서 `tx1`이 흰색이 된다. `lumMod`·`lumOff`·`alpha`(흰 종이와 섞음)만 계산하고, `tint`·`shade` 같은 다른 변형이 있으면 틀린 색 대신 색을 적지 않는다.
+- (v4.23.1) 링크는 슬라이드 rels의 `http:`·`https:`·`mailto:`만 옮긴다. 다른 슬라이드로 가는 링크는 글만 남는다. 파워포인트는 링크에 준 글자색을 무시하므로 `hlinkClr val="tx"`가 있을 때만 색을 옮긴다.
+- (v4.23.1) 표 칸은 `a:tcPr`의 직계 `a:solidFill`이 바탕색이다(`a:lnL` 등 테두리 안에도 같은 이름이 있다). 칸에 채우기가 없고 `firstRow="1"`이면 `ppt/tableStyles.xml`의 `firstRow` 색을 머리행에 쓴다. 파워포인트는 쓰인 스타일의 정의를 이 파일에 함께 저장한다. 어두운 칸은 `color`를 흰색으로 두고 글자색 대비도 칸 바탕색으로 잰다. 문단이 여럿이거나 가운데·오른쪽 맞춤이 있으면 `blocks`로 옮긴다.
+- 본문 문단의 맞춤(`algn`)은 옮기지 않는다. 발표 자료의 가운데 맞춤은 대부분 글상자 안의 배치라 줄글 문서에서는 뜻이 없다.
 - `p:graphicFrame`의 `a:tbl`(DrawingML 표) → 공통 IR table 블록. `a:tc`의 `gridSpan`/`hMerge`/`vMerge`로 가로/세로 병합을 재구성한다.
 - `p:pic`의 `a:blip@r:embed` → 슬라이드 rels(`ppt/slides/_rels/slideN.xml.rels`)로 실제 `ppt/media/...` 경로를 찾아 공통 IR image 블록으로 변환(PNG/JPG/GIF/BMP, WebP는 PNG로 변환). 크기는 `cx`가 있는 `a:ext`(EMU) ÷127(확장 목록의 `a:ext`에는 `uri`만 있음), 없으면 픽셀 크기로 보정.
 - 발표자 노트(v4.10.30~) — `extractPptxNotesText()`가 슬라이드 rels에서 `.../relationships/notesSlide` 관계를 찾아 `ppt/notesSlides/notesSlideN.xml`을 열고 `a:t` 텍스트를 모두 이어붙인다. 슬라이드 본문 뒤에 `[발표자 노트] ...` 문단으로 추가(슬라이드에 표시되는 내용과 구분되게 접두사 유지). 슬라이드 본문(`items`)이 하나도 없는 빈 슬라이드는 통째로 건너뛰므로 그런 슬라이드의 노트는 함께 누락된다 — 알려진 스코프 제한.
@@ -725,7 +731,7 @@ DrawOPS는 pdf.js가 내보내지 않으므로 숫자로 적을 수밖에 없다
 주의:
 
 - PPTX는 ZIP + OOXML이다(DOCX와 같은 계열이지만 `ppt/` 네임스페이스와 `p:`/`a:` 접두사를 쓴다).
-- **PPTX 표는 DOCX와 병합 표현이 다르다**: DOCX(`w:tbl`)는 가로 병합을 `gridSpan`으로 압축해 셀 자체가 줄어들지만, PPTX(`a:tbl`)는 병합된 칸도 각 열마다 `hMerge="1"`/`vMerge="1"` placeholder `a:tc`를 그대로 둔다. 그래서 `extractPptxTable()`은 논리열 인덱스를 raw cell 개수만큼 그대로 증가시키고, DOCX처럼 colSpan만큼 건너뛰지 않는다.
+- **PPTX 표는 DOCX와 병합 표현이 다르다**: DOCX(`w:tbl`)는 가로 병합을 `gridSpan`으로 압축해 셀 자체가 줄어들지만, PPTX(`a:tbl`)는 병합된 칸도 각 열마다 `hMerge="1"`/`vMerge="1"` placeholder `a:tc`를 그대로 둔다. 그래서 `extractPptxTable()`은 논리열 인덱스를 raw cell 개수만큼 그대로 증가시키고, DOCX처럼 colSpan만큼 건너뛰지 않는다. 가로·세로로 함께 합친 칸은 `hMerge`가 없는 첫 열에서만 `rowSpan`을 센다(v4.23.1). 모든 열에서 세면 병합 위쪽의 상관없는 칸이 늘어난다.
 - **그룹 도형을 빠뜨리기 쉽다**: `p:spTree`의 직계 자식만 보면 `p:grpSp` 안의 텍스트박스·표·그림이 조용히 사라진다(실제 발표자료에서 매우 흔한 구조). 새 도형 종류를 추가할 때도 `collectPptxSpTreeItems()`를 거치는지 확인한다.
 - 그룹 도형 내부를 제외한 일반 도형(텍스트 상자·표·그림 제외), 애니메이션, 슬라이드 디자인/레이아웃은 다루지 않는다. WMF/EMF 벡터 이미지는 alt 텍스트가 있으면 안내 문단으로 대체한다.
 - `extractPptxNotesText()`의 상대경로 정규화(`../notesSlides/notesSlideN.xml` → `ppt/notesSlides/notesSlideN.xml`)는 세그먼트 단위 `..`/`.` 처리를 직접 구현한다(Node 환경이 아니라 `path.resolve`를 못 쓰므로). 새 상대경로 해석이 필요한 곳이 생기면 이 패턴을 재사용한다.
@@ -733,12 +739,14 @@ DrawOPS는 pdf.js가 내보내지 않으므로 숫자로 적을 수밖에 없다
 - 이미지 binName은 `pptx-img${n}`을 쓴다(다른 포맷과 접두사가 겹치지 않게).
 - `js/app.js`의 `getConversionSummaryForExt()`도 `FORMAT_INFO.pptx`와 같은 말을 하는지 반드시 함께 확인한다. 표/그림 지원 추가 당시 이 함수 갱신을 누락해 포맷 카드에 "이미지가 제외된다"는 문구가 남았던 회귀가 있었다(v4.10.12에서 수정).
 - 본문 콘텐츠가 없는 빈 슬라이드라도 발표자 노트가 있으면 `슬라이드 N` 제목과 노트 문단을 출력한다. 본문과 노트가 모두 없을 때만 건너뛴다.
-- `tests/fixtures/office.pptx`는 PowerPoint 2024가 저장한 파일이다(v4.22.23). Keynote·Google Slides가 내보낸 PPTX로는 아직 검증하지 않았다.
+- 제목의 글자색·링크, 글꼴·글자 크기, 형광펜, 위·아래 첨자, 그러데이션 채우기, 표 스타일의 줄무늬·첫 열·합계 행 색, 칸 안 글머리표, 도형 전체에 건 링크는 옮기지 않는다. 표 칸에 직접 준 왼쪽 맞춤도 렌더러 기본(머리행 가운데, 숫자 오른쪽)을 따른다.
+- `tests/fixtures/office.pptx`와 `tests/fixtures/text-style.pptx`(글자 서식·링크·어두운 배경·표 색)는 PowerPoint 2024가 저장한 파일이다(v4.22.23, v4.23.1). Keynote·Google Slides가 내보낸 PPTX로는 아직 검증하지 않았다.
 
 검증:
 
 - `tests/fixtures/sample.pptx`(2슬라이드: 제목+본문+목록+가로/세로 병합 표+그림+그룹 도형+슬라이드1 발표자 노트, v4.10.30부터 notesSlide1 포함)
 - `npm run test:golden`
+- `npm run test:input`(글자 서식·링크·표 색, 어두운 서식, 날짜 필드)
 - 슬라이드 순서, 표 병합, 그림 삽입, 그룹 도형 내부 텍스트, 발표자 노트 문단은 한컴에서도 확인한다.
 
 ## HWP / HWPX
