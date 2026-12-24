@@ -18,7 +18,7 @@
  *                  맨 아래 PARSERS 맵에 "확장자" → { fn, ... } 항목 추가
  * ===================================================================*/
 
-import { auditAndNormalizeDocxXml } from './docx-audit.js';
+import { auditAndNormalizeDocxXml, collectMetrics } from './docx-audit.js';
 import { sniffImage, sniffMetafile, sniffRasterImage } from './image-info.js';
 import { chartToBlocks, diagramToBlocks, chartBlock, themeColors } from './docx-objects.js';
 import { latexToHwpScript, looksLikeInlineMath, mathmlToRun, mathmlToText, ommlToRun } from './equation.js';
@@ -2122,6 +2122,58 @@ function docxMathRun(math) {
     return { ...run, text: sanitize(run.text) };
 }
 
+const HIDDEN_TEXT_MESSAGE = '원본에서 숨긴 글자는 옮기지 않았습니다. 필요하면 원본에서 숨김을 풀고 다시 변환해 주세요.';
+
+/**
+ * 워드에서 숨긴 글(w:vanish)과 숨긴 행을 지운다. 화면에도 인쇄에도 나오지 않던 글이 결과에 드러나면 안 된다.
+ * 목차의 w:webHidden은 웹 보기에서만 숨기는 표시라 건드리지 않는다.
+ * @returns {{texts:number, changed:boolean}} 숨긴 글이 있던 문단 수, 무엇이든 지웠는지
+ */
+function dropDocxHiddenText(doc, styleFormatMap) {
+    const all = name => Array.from(doc.getElementsByTagNameNS(DOCX_NS, name));
+    const child = (el, name) => el && docxDirectChildren(el, name)[0];
+    const styleHidden = (el, name) => !!styleFormatMap[docxAttr(child(el, name), 'val', '')]?.hidden;
+    const hasText = el => Array.from(el.getElementsByTagNameNS(DOCX_NS, 't')).some(t => t.textContent.trim());
+    const paragraphOf = (node) => { while (node && node.localName !== 'p') node = node.parentNode; return node; };
+    const holders = new Set();
+    const touched = new Set();
+    for (const run of all('r')) {
+        const rPr = child(run, 'rPr');
+        const own = child(rPr, 'vanish');
+        const p = paragraphOf(run.parentNode);
+        const hidden = own ? docxFlag(own)
+            : child(rPr, 'rStyle') && styleFormatMap[docxAttr(child(rPr, 'rStyle'), 'val', '')]?.hidden !== undefined ? styleHidden(rPr, 'rStyle')
+            : styleHidden(child(p, 'pPr'), 'pStyle');
+        if (!hidden) continue;
+        if (hasText(run)) holders.add(p);
+        touched.add(p);
+        // 필드의 시작·끝 표시는 숨겨 두어도 뒤의 글이 어디까지 필드인지를 정한다.
+        for (const el of docxDirectChildren(run)) if (!['rPr', 'fldChar', 'instrText'].includes(el.localName)) el.remove();
+        if (docxDirectChildren(run).every(el => el.localName === 'rPr')) run.remove();
+    }
+    let changed = touched.size > 0;
+    // 문단 기호까지 숨긴 빈 문단은 줄도 차지하지 않는다. 구역 설정을 가진 문단과 칸의 하나뿐인 문단은 남긴다.
+    for (const p of touched) {
+        const pPr = child(p, 'pPr');
+        const mark = child(child(pPr, 'rPr'), 'vanish');
+        const left = docxDirectChildren(p).some(el => el.localName !== 'pPr' && (hasText(el)
+            || Array.from(el.getElementsByTagName('*')).some(node => ['drawing', 'pict', 'object', 'oMath', 'fldChar'].includes(node.localName))));
+        const siblings = p.parentNode && docxDirectChildren(p.parentNode, 'p').length;
+        if (!left && siblings > 1 && !child(pPr, 'sectPr') && (mark ? docxFlag(mark) : styleHidden(pPr, 'pStyle'))) p.remove();
+    }
+    for (const row of all('tr')) {
+        if (!docxFlag(child(child(row, 'trPr'), 'hidden'))) continue;
+        // 세로 병합이 시작되는 행을 지우면 아래 칸이 갈 곳을 잃는다. 글이 보이는 행은 워드도 보여 준다.
+        if (hasText(row) || row.getElementsByTagNameNS(DOCX_NS, 'vMerge').length) continue;
+        const table = row.parentNode;
+        if (docxUnwrappedChildren(table, 'tr').length > 1) row.remove();
+        else if (docxDirectChildren(table.parentNode, 'p').length) table.remove();
+        else continue;
+        changed = true;
+    }
+    return { texts: holders.size, changed };
+}
+
 /**
  * 글상자 안의 문단을 글상자가 달린 문단 바로 뒤로 꺼낸다. 그대로 두면 글이 통째로 사라진다.
  * 같은 내용의 구형 사본(mc:Fallback)은 먼저 지운다.
@@ -2441,6 +2493,8 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
                         if (docxDirectChildren(rPr, tag).length) fmt[key] = docxRunToggle(rPr, tag);
                     }
                     if (docxDirectChildren(rPr, 'dstrike').length && docxRunToggle(rPr, 'dstrike')) fmt.strike = true;
+                    const hidden = docxDirectChildren(rPr, 'vanish')[0];
+                    if (hidden) fmt.hidden = docxFlag(hidden);
                     const script = docxRunScript(rPr);
                     if (script !== null) fmt.script = script;
                     const sizePt = docxRunSizePt(rPr);
@@ -2471,6 +2525,15 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
         } catch (_) {}
     }
 
+    // 숨긴 글은 글을 읽기 전에 지운다. 본문·각주·주석·머리글이 저마다 글을 읽으므로 뒤에서 거르면 한 곳씩 샌다.
+    let hiddenTexts = 0;
+    const dropHidden = (doc) => {
+        const found = dropDocxHiddenText(doc, styleFormatMap);
+        hiddenTexts += found.texts;
+        return found.changed;
+    };
+    if (dropHidden(xmlDoc)) ir.audit.metrics = collectMetrics(xmlDoc);
+
     // word/numbering.xml 로드 → numId·abstractNumId → 레벨별 순서/글머리 정보
     const numberingInfo = await parseDocxNumbering(zip);
 
@@ -2482,6 +2545,7 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
         if (!noteFile) continue;
         try {
             const noteDoc = new DOMParser().parseFromString(await noteFile.async('string'), 'application/xml');
+            dropHidden(noteDoc);
             for (const note of noteDoc.getElementsByTagNameNS(DOCX_NS, tag)) {
                 const id = docxAttr(note, 'id', '');
                 // separator 등 특수 항목은 구분선이지 주석이 아니다.
@@ -2500,6 +2564,7 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
         try {
             const commentsXml = await commentsFile.async('string');
             const commentsDoc = new DOMParser().parseFromString(commentsXml, 'application/xml');
+            dropHidden(commentsDoc);
             for (const comment of commentsDoc.getElementsByTagNameNS(DOCX_NS, 'comment')) {
                 const cId = comment.getAttributeNS(DOCX_NS, 'id') || comment.getAttribute('w:id') || '';
                 const author = sanitize(comment.getAttributeNS(DOCX_NS, 'author') || comment.getAttribute('w:author') || '').trim();
@@ -2523,6 +2588,7 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
         if (!f) return null;
         try {
             const doc = new DOMParser().parseFromString(await f.async('string'), 'application/xml');
+            dropHidden(doc);
             hoistDocxTextBoxes(doc);
             const hasPage = /<w:instrText[^>]*>\s*PAGE\b|w:instr="\s*PAGE\b/.test(new XMLSerializer().serializeToString(doc));
             const page = hasPage ? takeDocxPageField(doc, styleAlignMap) : null;
@@ -2648,6 +2714,7 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
     if (removedBreaks) ir.audit.metrics.lineBreaks -= removedBreaks;
 
     addNotice(ir, 'IMAGE_NOT_EMBEDDED', IMAGE_LOST_MESSAGE, imageCounter.lost || 0);
+    addNotice(ir, 'HIDDEN_TEXT_SKIPPED', HIDDEN_TEXT_MESSAGE, hiddenTexts);
     noteFirstPageBoxes(ir);
     addNotice(ir, 'TEXT_BOX_FLATTENED', '글상자의 글을 본문 문단으로 옮겼습니다. 글상자의 위치와 테두리는 옮기지 않으니 글의 순서를 확인해 주세요.', textBoxes);
     addNotice(ir, 'EQUATION_KEPT_AS_TEXT', '한글 수식으로 바꾸지 못한 수식은 한 줄 글자로 남겼습니다. 원본과 견주어 확인해 주세요.', keptMath);
@@ -4713,7 +4780,7 @@ async function parseRtfLazy(buffer, docType = 'plain') {
     // 구조 감사는 원본 DOCX의 XML을 보는 것이다. 여기서 만든 XML의 값은 원본의 것이 아니다.
     ir.audit = { sourceFormat: 'rtf' };
     addNotice(ir, 'IMAGE_NOT_EMBEDDED', IMAGE_LOST_MESSAGE, seen.pictures);
-    addNotice(ir, 'HIDDEN_TEXT_SKIPPED', '원본에서 숨긴 글자는 옮기지 않았습니다. 필요하면 원본에서 숨김을 풀고 다시 변환해 주세요.', seen.hidden);
+    addNotice(ir, 'HIDDEN_TEXT_SKIPPED', HIDDEN_TEXT_MESSAGE, seen.hidden);
     return ir;
 }
 

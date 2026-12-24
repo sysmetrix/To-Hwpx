@@ -10,6 +10,30 @@
   },
   "phases": [
     {
+      "id": "phase-48",
+      "name": "Word의 숨긴 글",
+      "status": "done",
+      "versions": [
+        "4.23.14"
+      ],
+      "prs": [
+        218
+      ],
+      "goal": "원본에서 보이지 않던 글이 변환 결과에 드러나지 않게 한다.",
+      "items": [
+        {
+          "title": "본문·표·목록·각주·주석·머리글의 숨긴 글",
+          "status": "done",
+          "note": "자리마다 숨긴 글을 넣은 표본과 Word 2024가 저장한 파일에서 한 글자도 나오지 않음을 확인했다."
+        },
+        {
+          "title": "ODT·RTF의 숨긴 글",
+          "status": "already",
+          "note": "두 형식은 이미 빼고 알린다."
+        }
+      ]
+    },
+    {
       "id": "phase-47",
       "name": "RTF 입력",
       "status": "done",
