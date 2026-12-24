@@ -21,7 +21,8 @@
 import { auditAndNormalizeDocxXml, collectMetrics } from './docx-audit.js';
 import { sniffImage, sniffMetafile, sniffRasterImage } from './image-info.js';
 import { chartToBlocks, diagramToBlocks, chartBlock, themeColors } from './docx-objects.js';
-import { readTableStyles, settleBorders, tableLookup } from './table-borders.js';
+import { createWordShapes, docGridPitch, lastLineLead, makePictureGap, readWordProps, settleParaGaps } from './para-shape.js';
+import { readTableStyles, settleBorders, tableLookup, tableStyleOf } from './table-borders.js';
 import { latexToHwpScript, looksLikeInlineMath, mathmlToRun, mathmlToText, ommlToRun } from './equation.js';
 
 'use strict';
@@ -1920,6 +1921,7 @@ async function parseDocxNumbering(zip) {
                     : 1;
                 const textEl = lvl.getElementsByTagNameNS(DOCX_NS, 'lvlText')[0];
                 lvls[ilvl] = {
+                    props: readWordProps(docxDirectChildren(lvl, 'pPr')[0]),
                     ordered: !['bullet', 'none', 'chicago'].includes(fmt),
                     start, fmt,
                     pattern: textEl ? docxAttr(textEl, 'val', '') : `%${ilvl + 1}.`,
@@ -2017,6 +2019,7 @@ function groupDocxListItems(blocks) {
                 level: lvl,
                 ordered: b.ordered || false,
                 marker: b.marker ?? null,
+                ...(b.paraShape ? { paraShape: b.paraShape } : {}),
                 ...(b.breakBefore ? { breakBefore: b.breakBefore } : {}),
                 task: false, checked: false, codeBlocks: [],
             });
@@ -2178,9 +2181,10 @@ function dropDocxHiddenText(doc, styleFormatMap) {
 /**
  * 글상자 안의 문단을 글상자가 달린 문단 바로 뒤로 꺼낸다. 그대로 두면 글이 통째로 사라진다.
  * 같은 내용의 구형 사본(mc:Fallback)은 먼저 지운다.
+ * @param {Set} [hosts] 글상자가 달려 있던 문단을 담는다. 글이 없으면 빈 줄이 아니다.
  * @returns {number} 글이 들어 있던 글상자 수
  */
-function hoistDocxTextBoxes(doc) {
+function hoistDocxTextBoxes(doc, hosts = new Set()) {
     const byName = name => Array.from(doc.getElementsByTagName('*')).filter(el => el.localName === name);
     for (const alternate of byName('AlternateContent')) {
         const fallbacks = docxDirectChildren(alternate, 'Fallback');
@@ -2197,6 +2201,7 @@ function hoistDocxTextBoxes(doc) {
         // 구역의 마지막 문단에 달린 글상자는 그 구역 안에 남아야 한다.
         const next = docxSectPrOf(host) ? heads.get(host) || host : host.nextSibling;
         const children = docxDirectChildren(box);
+        hosts.add(host);
         for (const child of children) host.parentNode.insertBefore(child, next);
         if (children.length) heads.set(host, children[0]);
     }
@@ -2443,6 +2448,7 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
     // basedOn 체인을 따라가되 순환은 방문 집합으로 끊는다.
     const styleFormatMap = {};
     let tableStyles = null;
+    let paraStyles = null;
     const stylesFile = zip.file('word/styles.xml');
     if (stylesFile) {
         try {
@@ -2454,6 +2460,7 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
                 return Number.isFinite(value) && value > 0 ? value : null;
             };
             tableStyles = readTableStyles(stylesDoc);
+            paraStyles = stylesDoc;
             const rawStyleNodes = {};
             const docDefaults = stylesDoc.getElementsByTagNameNS(DOCX_NS, 'docDefaults')[0];
             let defaultHalfPoints = halfPointValue(docDefaults);
@@ -2606,7 +2613,8 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
     // w:body 직계 자식 순회 (단락: w:p, 표: w:tbl)
     const body = xmlDoc.getElementsByTagNameNS(DOCX_NS, 'body')[0];
     if (!body) return ir;
-    const textBoxes = hoistDocxTextBoxes(xmlDoc);
+    const emptiedHosts = new Set();
+    const textBoxes = hoistDocxTextBoxes(xmlDoc, emptiedHosts);
     const keptMath = Array.from(body.getElementsByTagName('*')).filter(el => el.localName === 'oMath' && !ommlToRun(el).equation).length;
     const lostObjects = Array.from(body.getElementsByTagName('*'))
         .filter(el => el.localName === 'graphicData' && /\/(?:chart|chartex|diagram)$/.test(docxAttr(el, 'uri', ''))).length;
@@ -2696,6 +2704,9 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
         zip,
         imageCounter,
         themeColors: await readThemeColors(zip, 'word/theme/theme1.xml'),
+        wordShapes: createWordShapes({ stylesDoc: paraStyles, themeDoc: await readXmlPart(zip, 'word/theme/theme1.xml') }),
+        baseSizePt: ir.typography?.baseFontSizePt || 10,
+        pitchHwp: docGridPitch(sectPrs[0]),
     };
     let bodyNodeCount = 0;
     for (const node of docxUnwrappedChildren(body)) {
@@ -2706,11 +2717,18 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
             const breaks = takeDocxBreaks(node);
             removedBreaks += breaks.removed;
             pendingBreak = breaks.before || pendingBreak;
-            pushBlocks(await extractDocxParagraphImages(node, docxContext));
+            const images = await extractDocxParagraphImages(node, docxContext);
+            pushBlocks(images);
             const block = extractDocxParagraph(node, stylesMap, footnotesMap, relsMap, numberingInfo, commentsMap, styleColorMap, styleFormatMap);
-            if (block) pushBlocks([wrapDocxCalloutBlock(block, node)]);
+            if (!block) shapeDocxImages(images, node, docxContext);
+            // 쪽 나눔·구역·그림만 담은 문단은 빈 줄이 아니다.
+            const isBlank = !block && !images.length && !breaks.removed && !docxSectPrOf(node) && !emptiedHosts.has(node);
+            if (block || isBlank) pushBlocks([shapeDocxParagraph(block || { type: 'blank' }, node, docxContext)].map(shaped => (block ? wrapDocxCalloutBlock(shaped, node) : shaped)));
             pendingBreak = breaks.after || pendingBreak;
-            if (docxSectPrOf(node)) nextSection();
+            if (docxSectPrOf(node)) {
+                nextSection();
+                docxContext.pitchHwp = docGridPitch(sectPrs[sectionIndex]);
+            }
         } else if (localName === 'tbl') {
             pushBlocks([await extractDocxTable(node, docxContext)]);
         }
@@ -2735,6 +2753,9 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
 
     // 연속된 _list_item 블록 → list 블록으로 묶기
     ir.blocks = groupDocxListItems(ir.blocks);
+    settleParaGaps(ir.blocks);
+    // 표로 끝나는 문서에 워드가 꼭 붙이는 빈 문단은 빈 쪽을 만들 수 있다.
+    while (ir.blocks.at(-1)?.type === 'blank' && !ir.blocks.at(-1).breakBefore) ir.blocks.pop();
 
     // Word '제목(Title)' 스타일 단락만 문서 제목으로 승격하고 본문에서 제거.
     // (섹션 제목인 '제목 1'/Heading 1 등은 본문에 그대로 둔다 — 잘못된 제목 방지)
@@ -2751,6 +2772,29 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
     stripInvisibleWhiteRuns(ir.blocks);
 
     return ir;
+}
+
+/** 그림만 있는 문단의 앞뒤 간격을 그림에 단다. */
+function shapeDocxImages(images, pNode, context, inCell = false) {
+    const { paraShape } = shapeDocxParagraph({ type: 'blank' }, pNode, context, inCell);
+    if (images.every(block => block.type === 'image')) images.forEach((block, i) => { block.paraGap = makePictureGap(paraShape, i === 0, i === images.length - 1); });
+}
+
+/** 문단에 원본의 들여쓰기·간격·줄 간격·탭을 단다. 배경 상자 안의 문단은 상자의 모양을 따른다. */
+function shapeDocxParagraph(block, pNode, context, inCell = false) {
+    if (!context.wordShapes || block.type === 'hr' || (block.type !== 'blank' && block.type !== '_list_item' && docxParagraphShd(pNode))) return block;
+    const pPr = docxDirectChildren(pNode, 'pPr')[0];
+    const style = context.styleFormatMap[docxAttr(pPr && docxDirectChildren(pPr, 'pStyle')[0], 'val', '')];
+    const mark = pPr && docxDirectChildren(pPr, 'rPr')[0];
+    const sizes = (block.runs || []).filter(run => (run.text || '').trim()).map(run => run.sizePt || context.baseSizePt);
+    const firstRun = !sizes.length && block.type !== 'blank' && pNode.getElementsByTagNameNS(DOCX_NS, 'r')[0];
+    const sizePt = sizes.length ? Math.max(...sizes) : (firstRun ? docxRunSizePt(firstRun) : mark && docxRunSizePt(mark)) || style?.sizePt || context.baseSizePt;
+    const isItem = block.type === '_list_item';
+    const paraShape = context.wordShapes.shape(pNode, {
+        text: docxBlockText(block), sizePt, pitchHwp: inCell ? 0 : context.pitchHwp, tableProps: context.tableProps, levelProps: block.levelProps,
+        hang: isItem ? (block.ordered ? `${block.marker}${typeof block.marker === 'number' ? '.' : ''}` : ['·', '◦', '▪'][block.level]) : '',
+    });
+    return { ...block, paraShape, ...(block.type === 'blank' && sizePt !== context.baseSizePt ? { sizePt } : {}) };
 }
 
 /** 켜고 끄는 요소. 있으면 켜짐이고 w:val이 0·false·off면 꺼짐이다. */
@@ -3121,7 +3165,7 @@ function extractDocxParagraph(pNode, stylesMap = {}, footnotesMap = {}, relsMap 
                 const text = sanitize(inlineRuns.filter(r => r.text).map(r => r.text).join('').trim());
                 if (!text && !inlineRuns.some(r => r.footnote)) return null;
                 const marker = nextDocxMarker(numberingInfo, numId, ilvl);
-                return { type: '_list_item', text, runs: inlineRuns, level: Math.min(ilvl, 2), ordered: ordered && marker != null, marker };
+                return { type: '_list_item', text, runs: inlineRuns, level: Math.min(ilvl, 2), ordered: ordered && marker != null, marker, levelProps: lvlDef?.props };
             }
         }
     }
@@ -3218,6 +3262,11 @@ function docxDirectChildren(el, localName) {
     return out;
 }
 
+async function readXmlPart(zip, part) {
+    try { return new DOMParser().parseFromString(await zip.file(part).async('string'), 'application/xml'); }
+    catch (_) { return null; }
+}
+
 function docxBlockText(block) {
     if (!block) return '';
     if (typeof block.text === 'string') return block.text;
@@ -3247,14 +3296,22 @@ async function extractDocxCellBlocks(tc, context = {}) {
                 context.styleFormatMap || {},
                 true
             );
-            if (paragraph) blocks.push(wrapDocxCalloutBlock(paragraph, child));
-            else if (!images.length) blocks.push({ type: 'blank' });
+            if (!paragraph) shapeDocxImages(images, child, context, true);
+            if (paragraph) blocks.push(wrapDocxCalloutBlock(shapeDocxParagraph(paragraph, child, context, true), child));
+            else if (!images.length) blocks.push(shapeDocxParagraph({ type: 'blank' }, child, context, true));
         } else if (child.localName === 'tbl') {
             const nested = await extractDocxTable(child, context);
             if (nested) blocks.push(nested);
         }
     }
-    return groupDocxListItems(blocks);
+    const grouped = groupDocxListItems(blocks);
+    settleParaGaps(grouped, { inCell: true });
+    // 표로 끝나는 칸에는 빈 문단이 꼭 하나 붙는다. 워드는 그 문단의 높이를 없앤다.
+    const last = grouped.at(-1);
+    if (last?.type === 'blank' && last.paraShape && grouped.at(-2)?.type === 'table') {
+        grouped[grouped.length - 1] = { type: 'blank', sizePt: 1, paraShape: { ...last.paraShape, prevHwp: 0, nextHwp: 0, spacingType: 'PERCENT', spacing: 100 } };
+    }
+    return grouped;
 }
 
 /**
@@ -3353,6 +3410,8 @@ async function extractDocxTable(tblNode, context = {}) {
     if (!rowEls.length) return null;
 
     const geometry = extractDocxTableGeometry(tblNode);
+    const tableStyle = tableStyleOf(tblNode, context.tableStyles);
+    if (tableStyle) context = { ...context, tableProps: tableStyle.paraProps };
 
     // 1단계: 물리 행/열 원시 데이터 수집
     const rawRows = [];
@@ -3453,6 +3512,8 @@ async function extractDocxTable(tblNode, context = {}) {
                     rowSpan: 1,
                     align: raw.align,
                 };
+                const lead = lastLineLead(raw.blocks);
+                if (lead) cell.lastLineLeadHwp = lead;
                 if (raw.bg) cell.bg = raw.bg;
                 if (raw.color) cell.color = raw.color;
                 if (raw.widthHwp) cell.widthHwp = raw.widthHwp;
@@ -3478,6 +3539,8 @@ async function extractDocxTable(tblNode, context = {}) {
         rows: outputRows.slice(1),
         rowMeta,
         ...geometry,
+        // 원본의 문단 간격을 쓸 때만 표 스타일의 칸 여백도 쓴다.
+        ...(tableStyle ? { styleCellMarginsHwp: { ...tableStyle.cellMargins, ...geometry.cellMarginsHwp } } : {}),
     };
 }
 

@@ -293,7 +293,7 @@ function buildImageRun(imgBlock, imgIndex, contentWidthHwp = 48000, options = {}
     // 이미지 블록 자체가 정렬을 가지면(예: DOCX 가운데 정렬) 전역 옵션보다 우선한다.
     // 원본 우선 정책에서도 원본 위치가 보존되도록 한다.
     const align = ['left', 'center', 'right'].includes(imgBlock.align) ? imgBlock.align : imageOptions.align;
-    const paraId = align === 'center' ? '12' : align === 'right' ? '13' : '0';
+    const paraId = sourceParaId(imgBlock.paraGap ? { paraShape: imageParaShape(imgBlock, options) } : null, options.renderContext, align === 'center' ? '12' : align === 'right' ? '13' : '0');
     const horzAlign = align === 'right' ? 'RIGHT' : align === 'center' ? 'CENTER' : 'LEFT';
     // 그림 바이너리 참조 id = content.hpf manifest의 opf:item id = binName(확장자 제외)
     const imgId   = String(imgBlock.binName || `image${imgIndex + 1}`).replace(/\.[^.]+$/, '');
@@ -995,6 +995,7 @@ function createRenderContext(baseHeightHwp, lineSpacingPercent = 160) {
         baseHeightHwp,
         headingOverrides: new WeakMap(),
         paraShapes: new Map(),
+        outlineParas: new Map(),
     };
 }
 
@@ -1005,9 +1006,19 @@ function paraShapeKey(shape, level = 0) {
     return JSON.stringify([shape.align, shape.leftHwp, shape.rightHwp, shape.intentHwp, shape.prevHwp, shape.nextHwp, shape.spacingType, shape.spacing, shape.hang || '', level, !!shape.breakWord, shape.condense || 0, shape.tabs || null]);
 }
 
+/** 그림만 있던 원본 문단의 앞뒤 간격(IR `paraGap`). 그림의 자리는 그림에 적힌 맞춤이나 사용자가 고른 맞춤을 따른다. */
+function imageParaShape(block, options) {
+    const align = ['left', 'center', 'right'].includes(block.align) ? block.align : normalizeImageOptions(options).align;
+    return { ...block.paraGap, align: align.toUpperCase(), leftHwp: 0, rightHwp: 0, intentHwp: 0, spacingType: 'PERCENT', spacing: 100 };
+}
+
 /** 원본 문단 모양이 있으면 그 paraPr id, 없으면 기본 id */
 function sourceParaId(block, context, fallback, level = 0) {
     return (block?.paraShape && context.paraShapes.get(paraShapeKey(block.paraShape, level))?.paraId) || fallback;
+}
+/** 제목이 가리킬 '개요 N' 스타일. 원본 모양을 쓰는 제목은 paraPr id가 새로 붙으므로 따로 적어 둔 수준을 본다. */
+function outlineStyleId(paraId, context) {
+    return OUTLINE_LEVELS[paraId] || context.outlineParas.get(String(paraId)) || 0;
 }
 function nextParaId(context) { return context.paraId++; }
 function nextFootnoteId(context) { return context.footnoteId++; }
@@ -1060,7 +1071,7 @@ function textRuns(text, charId, context) {
 
 function buildPara(text, charId = '0', paraId = '0', context) {
     const pid  = nextParaId(context);
-    return `<hp:p id="${pid}" paraPrIDRef="${paraId}" styleIDRef="${OUTLINE_LEVELS[paraId] || 0}" pageBreak="0" columnBreak="0" merged="0">` +
+    return `<hp:p id="${pid}" paraPrIDRef="${paraId}" styleIDRef="${outlineStyleId(paraId, context)}" pageBreak="0" columnBreak="0" merged="0">` +
         `${textRuns(text, charId, context)}</hp:p>`;
 }
 
@@ -1232,7 +1243,7 @@ function buildParaRuns(runs, paraId = '0', customCharMap = new Map(), options = 
         }
     }
     if (!runsXml) return buildBlankPara('0', context);
-    return `<hp:p id="${pid}" paraPrIDRef="${paraId}" styleIDRef="${OUTLINE_LEVELS[paraId] || 0}" pageBreak="0" columnBreak="0" merged="0">${runsXml}</hp:p>`;
+    return `<hp:p id="${pid}" paraPrIDRef="${paraId}" styleIDRef="${outlineStyleId(paraId, context)}" pageBreak="0" columnBreak="0" merged="0">${runsXml}</hp:p>`;
 }
 
 /**
@@ -1681,10 +1692,11 @@ function buildCellBlockContent(blocks, fallback, context) {
                     const item = typeof rawItem === 'object' ? rawItem : { text: rawItem };
                     const marker = item.task ? (item.checked ? '▣ ' : '□ ')
                         : (item.ordered ?? block.ordered) ? orderedMarker(item.marker ?? (++autoNum)) : `${item.bullet || '·'} `;
+                    const itemParaId = quote ? blockParaId : sourceParaId(item, renderContext, blockParaId);
                     if (item.runs?.length) {
-                        parts.push(buildParaRuns([{ text: marker }, ...item.runs], blockParaId, customCharMap, options));
+                        parts.push(buildParaRuns([{ text: marker }, ...item.runs], itemParaId, customCharMap, options));
                     } else {
-                        parts.push(buildPara(marker + (item.text || ''), cId, blockParaId, renderContext));
+                        parts.push(buildPara(marker + (item.text || ''), cId, itemParaId, renderContext));
                     }
                 }
             } else if (type === 'code') {
@@ -1778,7 +1790,14 @@ function buildTable(header, rows, contentWidthHwp = 48000, customBfMap = new Map
             else                      bfId = styledHeader ? '3' : '2';
         }
         const cellWidth = colWidths.slice(c, c + cs).reduce((a, b) => a + b, 0);
-        const margins = cellMargins(cell, tableBlock.cellMarginsHwp);
+        const margins = context.sourceSpacing && tableBlock.styleCellMarginsHwp
+            ? cellMargins({ marginsHwp: { ...tableBlock.styleCellMarginsHwp, ...cell?.marginsHwp } })
+            : cellMargins(cell, tableBlock.cellMarginsHwp);
+        if (context.sourceSpacing && cell?.lastLineLeadHwp) {
+            // 한글은 칸 끝에서 마지막 줄의 줄 간격과 문단 아래 간격을 버린다. 원본의 행 높이가 되도록 여백으로 돌려준다.
+            margins.top += cell.lastLineLeadHwp.top;
+            margins.bottom += cell.lastLineLeadHwp.bottom;
+        }
         const cellContentWidth = Math.max(1000, cellWidth - margins.left - margins.right);
         const cellPara = buildCellBlockContent(cellBlocks(cell), cell, {
             isHd: styledHeader,
@@ -2187,7 +2206,8 @@ async function buildSection(ir, marginsHwp, paperKey, landscape = false, customB
             }
 
         } else if (bt === 'blank') {
-            // 명시적 빈 줄 블록
+            // 원본의 빈 문단은 원본의 문단 간격과 짝이다. 간격을 새로 정할 때 함께 두면 두 번 벌어진다.
+            if (block.paraShape && !context.sourceSpacing) continue;
             parts.push(buildBlankPara(blankCharId(block, customCharMap, context), context, sourceParaId(block, context, '9')));
 
         } else if (bt === 'hr') {
@@ -2303,6 +2323,7 @@ export async function buildHwpx(ir, fontName = '휴먼명조', fontSize = 12, ma
         ? sourceLineSpacing
         : lineSpacingPercent;
     const renderContext = createRenderContext(Math.round((Number(effectiveFontSize) || 12) * 100), Number(effectiveLineSpacing) || 160);
+    renderContext.sourceSpacing = !!buildOptions.preserveSourceTypography && buildOptions.paragraphSpacing === 'source';
     renderContext.thinSectionStart = buildOptions.paragraphSpacing === 'source' || !!(buildOptions.preserveSourcePageSetup && ir.pageSetup);
     if (buildOptions.preserveSourceFonts && ir.typefaces?.length) {
         renderContext.typefaces = ir.typefaces;
@@ -2391,14 +2412,16 @@ export async function buildHwpx(ir, fontName = '휴먼명조', fontSize = 12, ma
     const scanParaShapes = (blocks) => {
         for (const block of blocks || []) {
             if (!block) continue;
-            if (block.paraShape) {
-                const shape = block.paraShape;
+            if (block.paraShape || block.paraGap) {
+                const shape = block.paraShape || imageParaShape(block, buildOptions);
                 const level = block.type === 'heading' ? block.level : 0;
                 const key = paraShapeKey(shape, level);
                 if (PARA_ALIGNS.includes(shape.align) && !renderContext.paraShapes.has(key)) {
                     // 한글이 그려 주던 번호는 글로 들어간다. 둘째 줄이 번호 뒤 첫 글자에 맞도록 내어쓴다.
                     const hang = shape.hang && shape.intentHwp >= 0 ? -govHangingIndentHwp(shape.hang, effectiveFontSize) : shape.intentHwp;
-                    renderContext.paraShapes.set(key, { paraId: String(nextQuoteParaId++), shape, level, intentHwp: hang });
+                    const paraId = String(nextQuoteParaId++);
+                    renderContext.paraShapes.set(key, { paraId, shape, level, intentHwp: hang });
+                    if (level >= 1 && level <= 6) renderContext.outlineParas.set(paraId, level);
                 }
             }
             if (block.type === 'table') for (const cell of [block.header || [], ...(block.rows || [])].flat()) scanParaShapes(cellBlocks(cell));
@@ -2406,7 +2429,7 @@ export async function buildHwpx(ir, fontName = '휴먼명조', fontSize = 12, ma
             scanParaShapes(block.blocks);
         }
     };
-    if (buildOptions.preserveSourceTypography) scanParaShapes(ir.blocks || []);
+    if (renderContext.sourceSpacing) scanParaShapes(ir.blocks || []);
     scanParaShapes(furnitureBlocks(ir));
 
     // 인라인 확장 서식(밑줄/취소선/글자색) 수집 → 동적 charPr 생성용

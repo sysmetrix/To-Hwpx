@@ -13,6 +13,7 @@
         "js/parsers.js",
         "js/odt.js",
         "js/rtf.js",
+        "js/para-shape.js",
         "js/table-borders.js"
       ]
     },
@@ -338,6 +339,7 @@
         "js/parsers.js",
         "js/odt.js",
         "js/rtf.js",
+        "js/para-shape.js",
         "js/table-borders.js",
         "js/hwpx.js"
       ],
@@ -495,6 +497,7 @@
         "js/parsers.js",
         "js/odt.js",
         "js/rtf.js",
+        "js/para-shape.js",
         "js/table-borders.js",
         "js/docx-audit.js",
         "js/xlsx-worker.js",

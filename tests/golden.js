@@ -1546,17 +1546,17 @@ async function validateCommercialUx(page) {
   await page.keyboard.press('Escape');
   await page.locator('#panel-basic .format-card[data-ext="docx"]').click();
   const docxInfo = await page.locator('#format-modal').textContent();
-  assert(/워드 수식/.test(docxInfo) && /숨긴 글은 옮기지 않고/.test(docxInfo) && /표 테두리의 모양·굵기·색/.test(docxInfo) && /머리글\/바닥글의 글·맞춤·그림/.test(docxInfo) && !/정렬·그림 제외/.test(docxInfo) && /그 쪽의 글상자로/.test(docxInfo) && /글상자는 글만 본문으로/.test(docxInfo) && /한글 차트와 값 표로/.test(docxInfo) && /스마트아트의 모양은 빠짐/.test(docxInfo),
+  assert(/워드 수식/.test(docxInfo) && /숨긴 글은 옮기지 않고/.test(docxInfo) && /표 테두리의 모양·굵기·색/.test(docxInfo) && /들여쓰기·내어쓰기, 앞뒤 간격, 줄 간격/.test(docxInfo) && /머리글\/바닥글의 글·맞춤·그림/.test(docxInfo) && !/정렬·그림 제외/.test(docxInfo) && /그 쪽의 글상자로/.test(docxInfo) && /글상자는 글만 본문으로/.test(docxInfo) && /한글 차트와 값 표로/.test(docxInfo) && /스마트아트의 모양은 빠짐/.test(docxInfo),
     'ux: DOCX 카드가 글상자·수식·차트를 어떻게 다루는지 알리지 않음');
   await page.keyboard.press('Escape');
   await page.locator('#panel-basic .format-card[data-ext="odt"]').click();
   const odtInfo = await page.locator('#format-modal').textContent();
-  assert(/개요 번호/.test(odtInfo) && /글상자와 도형은 글만/.test(odtInfo) && !/표 테두리/.test(odtInfo) && /바꾸지 못한 수식은 한 줄 글자로/.test(odtInfo) && /암호가 걸린 파일/.test(odtInfo) && !/RTF/.test(odtInfo),
+  assert(/개요 번호/.test(odtInfo) && /들여쓰기·간격·줄 간격/.test(odtInfo) && /글상자와 도형은 글만/.test(odtInfo) && !/표 테두리/.test(odtInfo) && /바꾸지 못한 수식은 한 줄 글자로/.test(odtInfo) && /암호가 걸린 파일/.test(odtInfo) && !/RTF/.test(odtInfo),
     'ux: ODT 카드가 옮기는 것과 빠지는 것을 함께 알리지 않음');
   await page.keyboard.press('Escape');
   await page.locator('#panel-basic .format-card[data-ext="rtf"]').click();
   const rtfInfo = await page.locator('#format-modal').textContent();
-  assert(/표 속의 표/.test(rtfInfo) && /글상자는 글만/.test(rtfInfo) && /숨긴 글/.test(rtfInfo) && !/예정/.test(rtfInfo), 'ux: RTF 카드가 옮기는 것과 빠지는 것을 함께 알리지 않음');
+  assert(/표 속의 표/.test(rtfInfo) && /들여쓰기·간격·줄 간격/.test(rtfInfo) && /글상자는 글만/.test(rtfInfo) && /숨긴 글/.test(rtfInfo) && !/예정/.test(rtfInfo), 'ux: RTF 카드가 옮기는 것과 빠지는 것을 함께 알리지 않음');
   await page.keyboard.press('Escape');
   const pdfCard = page.locator('#panel-basic .format-card[data-ext="pdf"]');
   assert(await pdfCard.getAttribute('aria-disabled') !== 'true', 'ux: 지원 중인 PDF 카드가 비활성 상태임');

@@ -10,6 +10,34 @@
   },
   "phases": [
     {
+      "id": "phase-50",
+      "name": "문단 들여쓰기와 간격",
+      "status": "done",
+      "versions": [
+        "4.23.16"
+      ],
+      "prs": [
+        220
+      ],
+      "goal": "Word·ODT·RTF 문단을 원본의 자리와 간격으로 놓아 쪽 수를 원본에 가깝게 한다.",
+      "items": [
+        {
+          "title": "들여쓰기·간격·줄 간격·탭",
+          "status": "done",
+          "note": "같은 문서를 DOCX·RTF·ODT로 저장해 Word 2024 PDF와 한글 2024 PDF의 줄 위치를 견주었다. 줄 사이 간격의 차이는 1pt 안쪽이었다."
+        },
+        {
+          "title": "표 칸의 높이와 여백",
+          "status": "done"
+        },
+        {
+          "title": "빈 문단 보존",
+          "status": "done",
+          "note": "앱의 간격을 고르면 뺀다."
+        }
+      ]
+    },
+    {
       "id": "phase-49",
       "name": "표 테두리와 표 스타일",
       "status": "done",
@@ -1598,6 +1626,11 @@
       "title": "워드 표의 테두리",
       "why": "표 스타일이 많은 실제 보고서에서 선과 색이 원본과 같은지는 사람이 견주어야 한다.",
       "where": "js/table-borders.js"
+    },
+    {
+      "title": "워드 문단 간격과 쪽 나눔",
+      "why": "글꼴 폭이 달라 줄이 바뀌는 곳은 원본과 다를 수 있어 실제 보고서로 견주어야 한다.",
+      "where": "js/para-shape.js"
     }
   ],
   "candidates": [

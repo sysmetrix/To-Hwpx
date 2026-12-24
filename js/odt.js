@@ -11,6 +11,7 @@ import {
     imageSizeHwp, isWebP, mergeSameRuns, noteFirstPageBoxes, normalizeHexColor, placeDocxArea, promoteHeading, sanitize, sniffImage, stripInvisibleWhiteRuns, uiYield, unpackMetafile, withoutPageMark,
 } from './parsers.js';
 import { mathmlToRun, mathmlToText } from './equation.js';
+import { lastLineLead, lineFactor, makeParaShape, makePictureGap, readOdfLevel, readOdfProps, readOdfTabs, settleParaGaps } from './para-shape.js';
 import { cssLine, settleBorders } from './table-borders.js';
 
 const ODF = 'urn:oasis:names:tc:opendocument:xmlns:';
@@ -121,6 +122,8 @@ function applyText(format, props) {
     both('bold', 'font-weight', value => value === 'bold' || Number(value) >= 600);
     both('italic', 'font-style', value => value === 'italic' || value === 'oblique');
     both('size', 'font-size', (value, before) => (/%$/.test(value) ? before * parseFloat(value) / 100 : (lengthHwp(value) || 0) / 100) || before);
+    const face = suffix => props[`style:font-name${suffix}`] ?? props[`${suffix ? 'style' : 'fo'}:font-family${suffix}`];
+    out.font = [face('') ?? format.font[0], face('-asian') ?? format.font[1]];
     const line = name => props[`style:${name}-style`] ?? props[`style:${name}-type`];
     if (line('text-underline') !== undefined) out.underline = line('text-underline') !== 'none';
     if (line('text-line-through') !== undefined) out.strike = line('text-line-through') !== 'none';
@@ -135,7 +138,18 @@ function applyText(format, props) {
     return out;
 }
 
-const PLAIN = { bold: [false, false], italic: [false, false], size: [12, 12], underline: false, strike: false, color: null, highlight: null, script: null, hidden: false };
+/** 줄 간격과 여백은 적는 방법이 둘이다. 뒤에 온 방법이 앞의 것을 지운다. */
+function paragraphProps(list) {
+    return list.reduce((all, own) => {
+        const kept = { ...all };
+        if (own['style:line-height-at-least']) delete kept['fo:line-height'];
+        if (own['fo:line-height']) delete kept['style:line-height-at-least'];
+        if (own['fo:margin']) for (const side of ['left', 'right', 'top', 'bottom']) delete kept[`fo:margin-${side}`];
+        return { ...kept, ...own };
+    }, {});
+}
+
+const PLAIN = { bold: [false, false], italic: [false, false], size: [12, 12], font: ['', ''], underline: false, strike: false, color: null, highlight: null, script: null, hidden: false };
 
 /** 흰색과 투명은 바탕색이 없는 것으로 본다. */
 function visibleColor(raw) {
@@ -182,7 +196,11 @@ function createStyles(stylesDoc, contentDoc) {
             const nodes = chain('paragraph', name);
             const own = key => nodes.map(node => node.getAttributeNS(NS.style, key)).filter(value => value !== null).at(-1);
             return {
-                props: props('paragraph', 'paragraph', name),
+                props: paragraphProps([defaults.get('paragraph'), ...nodes].map(node => propertiesOf(node, 'paragraph'))),
+                name: nodes.at(-1)?.parentNode?.localName === 'automatic-styles' ? attr(nodes.at(-1), 'style:parent-style-name') || name : name,
+                stops: nodes.flatMap(node => kids(node, 'paragraph-properties')).flatMap(node => kids(node, 'tab-stops')).at(-1),
+                // 문단에 직접 적은 여백은 번호 수준의 자리보다 앞선다.
+                ownIndent: nodes.length > 0 && nodes.at(-1).parentNode?.localName === 'automatic-styles' && /^margin(?:-left)?$/.test(Object.keys(propertiesOf(nodes.at(-1), 'paragraph')).find(key => /^fo:margin(?:-left)?$/.test(key))?.slice(3) || ''),
                 format: [defaults.get('paragraph'), ...nodes].reduce((format, node) => applyText(format, propertiesOf(node, 'text')), PLAIN),
                 listStyle: nodes.some(node => Array.from(node.attributes).some(item => item.localName === 'list-style-name')) ? own('list-style-name') || '' : null,
                 master: own('master-page-name') || '',
@@ -334,6 +352,7 @@ class Reader {
         // 공백·숫자·문장 부호는 앞 글자의 서식을 따른다.
         const at = CJK.test(text) ? 1 : /\p{L}/u.test(text) ? 0 : this.script;
         this.script = at;
+        if (text.trim() && this.faces && !this.faces[at]) this.faces[at] = format.font[at];
         runs.push({
             text, bold: format.bold[at], italic: format.italic[at], underline: format.underline, strike: format.strike,
             color: format.color === '#000000' ? null : format.color, highlight: format.highlight, sizePt: Math.round(format.size[at] * 10) / 10,
@@ -492,7 +511,10 @@ class Reader {
         const out = { runs: [], before: [], after: [], state: { space: true } };
         this.paragraphAlign = this.boxAlign || align;
         this.script = CJK.test(el.textContent) ? 1 : 0;
+        const outerFaces = this.faces;
+        const faces = this.faces = ['', ''];    // 처음 나온 [영문, 한글] 글꼴
         this.inline(el, style.format, '', out);
+        this.faces = outerFaces;
         // 제목에는 수식 개체를 넣지 않는다.
         const isHeading = el.localName === 'h' || style.isTitle;
         const runs = mergeSameRuns(out.runs.map(({ plain, ...run }) => (isHeading && run.equation ? { text: plain } : run)));
@@ -527,9 +549,30 @@ class Reader {
             const bg = visibleColor(style.props['fo:background-color']);
             main.push(bg && !this.onPageNumber ? { type: 'quote', bg: bg.slice(1), blocks: [block] } : block);
         }
+        // 배경 상자 안의 문단은 상자의 모양을 따르고, 머리글은 자리를 따로 잡는다.
+        for (const block of main) if (!this.onPageNumber && !['quote', 'hr'].includes(block.type)) block.paraShape = this.shapeOf(block, style, item, runs, el, faces);
+        if (!main.length && !this.onPageNumber && pictures.length && pictures.every(block => block.type === 'image')) {
+            const shape = this.shapeOf({ type: 'blank' }, style, null, runs, el, faces);
+            pictures.forEach((block, i) => { block.paraGap = makePictureGap(shape, i === 0, i === pictures.length - 1); });
+        }
         const blocks = [...pictures, ...main, ...out.after];
         if (this.body) this.body.weigh(style, text.length);
         return { blocks, style };
+    }
+
+    shapeOf(block, style, item, runs, el, faces) {
+        const text = el.textContent;
+        const sizePt = Math.max(0, ...runs.filter(run => (run.text || '').trim()).map(run => run.sizePt || 0)) || style.format.size[CJK.test(text) ? 1 : 0];
+        if (block.type === 'blank') block.sizePt = sizePt;
+        const props = readOdfProps(style.props, lengthHwp);
+        const place = item && !style.ownIndent && readOdfLevel(this.styles.listLevels(item.listStyle || '')[item.level], lengthHwp);
+        if (place) Object.assign(props, place);
+        Object.assign(props, readOdfTabs(style.stops, lengthHwp, props.left));
+        const isItem = block.type === '_list_item';
+        return makeParaShape(props, {
+            sizePt, factor: lineFactor(text, { latin: faces[0] || style.format.font[0], korean: faces[1] || style.format.font[1] }), styleName: style.name,
+            hang: isItem ? (block.ordered ? `${block.marker}${typeof block.marker === 'number' ? '.' : ''}` : block.bullet || ['·', '◦', '▪'][Math.min(block.level, 2)]) : '',
+        });
     }
 
     /** 제목 앞에 보이는 번호. LibreOffice는 목록이 아니라 개요 번호로 매긴다. */
@@ -574,7 +617,7 @@ class Reader {
                 const marker = numbered ? nextMarker(this.styles.listLevels(styleName), level, counts, start === null ? null : Number(start)) : null;
                 numbered = false;
                 this.inList = true;
-                out.push(...this.place(child, () => this.paragraph(child, marker && { ...marker, level }).blocks));
+                out.push(...this.place(child, () => this.paragraph(child, marker && { ...marker, level, listStyle: styleName }).blocks));
                 this.inList = false;
             }
         }
@@ -667,6 +710,8 @@ class Reader {
             widthHwp: widthHwp || (known('width') ? columnWidthsHwp.reduce((sum, width) => sum + width, 0) : null),
             align: ['center', 'right'].includes(look['table:align']) ? look['table:align'] : 'left',
             cellMarginsHwp: {},
+            // ODF는 적지 않은 칸 여백이 0이다.
+            styleCellMarginsHwp: { left: 0, right: 0, top: 0, bottom: 0 },
         };
     }
 
@@ -677,6 +722,8 @@ class Reader {
         this.inList = false;
         const blocks = el.localName === 'covered-table-cell' ? [] : this.blocks(el, true);
         [this.body, this.inList] = saved;
+        settleParaGaps(blocks, { inCell: true, adds: this.shared.addsGaps });
+        const lead = lastLineLead(blocks);
         const bg = visibleColor(props['fo:background-color']) || rowBg;
         if (!bg) stripInvisibleWhiteRuns(blocks);
         const marginsHwp = {};
@@ -690,6 +737,7 @@ class Reader {
             ...(bg ? { bg: bg.slice(1) } : {}),
             ...(vertAlign ? { vertAlign } : {}),
             ...(Object.keys(marginsHwp).length ? { marginsHwp } : {}),
+            ...(lead ? { lastLineLeadHwp: lead } : {}),
         };
     }
 
@@ -717,7 +765,7 @@ class Reader {
             const style = attr(el, 'text:style-name') || '';
             const start = attr(el, 'text:start-value');
             const marker = nextMarker(this.styles.listLevels(style), level, this.countsOf(attr(el, 'text:list-id') || style), start === null ? null : Number(start));
-            return kids(el).filter(child => ['p', 'h'].includes(child.localName)).flatMap(child => this.place(child, () => this.paragraph(child, marker && { ...marker, level }).blocks));
+            return kids(el).filter(child => ['p', 'h'].includes(child.localName)).flatMap(child => this.place(child, () => this.paragraph(child, marker && { ...marker, level, listStyle: style }).blocks));
         }
         if (name === 'section') {
             if (attr(el, 'text:display') === 'none') { this.seen.hidden++; return []; }
@@ -900,7 +948,8 @@ class Body {
     }
 
     push(blocks) {
-        const list = blocks.filter(block => block.type !== 'blank');
+        // 쪽 나눔을 달려고 둔 빈 문단은 빈 줄이 아니다.
+        const list = this.pending ? blocks.filter(block => block.type !== 'blank') : blocks;
         if (list.length && this.pending) { list[0].breakBefore = this.pending; this.pending = null; }
         this.ir.blocks.push(...list);
         return [];
@@ -980,6 +1029,8 @@ export async function parseOdt(arrayBuffer, docType = 'plain') {
     const reader = new Reader(styles.content, await loadParts(contentDoc, pack));
     const pageParts = stylesDoc ? await loadParts(stylesDoc, pack) : { pictures: new Map(), math: new Map() };
     const body = reader.body = new Body(ir, styles, reader.seen, pageParts, reader.shared);
+    // LibreOffice는 이 설정이 켜진 문서에서만 문단 사이의 아래·위 간격을 더한다.
+    reader.shared.addsGaps = /config:name="AddParaTableSpacing"[^>]*>\s*true/.test(await pack.read('settings.xml'));
     let count = 0;
     for (const node of kids(text)) {
         if (++count % 40 === 0) await uiYield();
@@ -989,6 +1040,8 @@ export async function parseOdt(arrayBuffer, docType = 'plain') {
     body.finish();
 
     ir.blocks = groupListItems(ir.blocks);
+    settleParaGaps(ir.blocks, { adds: reader.shared.addsGaps });
+    while (ir.blocks.at(-1)?.type === 'blank' && !ir.blocks.at(-1).breakBefore) ir.blocks.pop();
     settleTypography(ir, body.sizes.lines, styles.content.paragraph('Standard').format.size[1]);
     // 제목 스타일의 첫 문단은 문서 제목이다(DOCX와 같은 규칙).
     const title = ir.blocks.findIndex(block => block.docTitle);

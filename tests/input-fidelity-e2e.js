@@ -22,7 +22,7 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
   '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.wasm': 'application/wasm' };
 const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" xmlns:v="urn:schemas-microsoft-com:vml"';
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
-const { makeBorderDocx, makeHiddenDocx } = require('./docx-samples.js');
+const { makeBorderDocx, makeHiddenDocx, makeSpacingDocx } = require('./docx-samples.js');
 const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 const PNG_WIDE = Buffer.from(PNG);
@@ -250,6 +250,22 @@ async function main() {
     check(edges(seamTable.header[0]) === '0.2 0.2 1.0#000 0.2' && edges(seamTable.rows[0][0]).startsWith('1.0'), 'DOCX 맞닿은 칸은 굵은 선', edges(seamTable.header[0]));
     check(edges(seamTable.rows[0][1]) === '- 0.2 0.2 0.2' && edges(seamTable.rows[0][2]) === '0.2 0.2 DOUBLE_SLIM0.5#00B 0.2' && seamTable.rows[0][2].rowSpan === 2, 'DOCX 이웃 칸의 선과 세로로 합친 칸의 아래 선', JSON.stringify(seamTable.rows.map(row => row.map(edges))));
     check(bareTable.header.map(edges).join('|') === '- - - DOT0.4|DASH0.4 DOT0.4 - -|- - - -', 'DOCX 테두리 없는 표', bareTable.header.map(edges).join('|'));
+
+    // 문단 모양: 왼쪽(첫 줄 자리)·첫 줄·위·아래 간격, 줄 간격
+    const shapes = value => value.blocks.flatMap(b => b.items || [b]).filter(b => b.paraShape).map(b => b.paraShape);
+    const brief = s => `${s.leftHwp}/${s.intentHwp}/${s.prevHwp}/${s.nextHwp} ${s.spacingType[0]}${s.spacing}`;
+    ir = await parse('spacing.docx', await makeSpacingDocx());
+    const [head, plain, first, hanging, both, empty, exact, double, least, item1, item2, item3, item4, toc, after] = shapes(ir);
+    check(brief(head) === '0/0/1400/400 P187' && brief(plain) === '0/0/0/800 P187' && plain.breakWord && !first.breakWord, 'DOCX 스타일에서 물려받은 간격과 줄 간격', JSON.stringify([head, plain]));
+    check(brief(first) === '0/2000/0/800 P187' && brief(hanging) === '2000/-3000/0/800 P187' && hanging.rightHwp === 3000, 'DOCX 들여쓰기와 내어쓰기', JSON.stringify([first, hanging]));
+    check(brief(both) === '0/0/1600/0 P187' && both.align === 'JUSTIFY', 'DOCX 문단 사이는 큰 쪽 간격만', JSON.stringify(both));
+    check(brief(exact).endsWith('F2500') && brief(double).endsWith('P346') && brief(least).endsWith('A3000'), 'DOCX 고정·배수·최소 줄 간격', JSON.stringify([exact, double, least]));
+    check([item1, item2, item3, item4].map(brief).join() === '2000/0/0/0 P187,2000/0/0/0 P187,4000/0/0/0 P187,2000/0/0/800 P187' && [item1, item3].map(s => s.hang).join() === '1.,가.', 'DOCX 번호 수준의 자리와 같은 스타일 사이의 간격', JSON.stringify([item1, item2, item3, item4]));
+    check(JSON.stringify(toc.tabs) === '{"items":[{"posHwp":45000,"type":"RIGHT","leader":"DOT"}]}', 'DOCX 탭과 채움 선', JSON.stringify(toc.tabs));
+    const spaced = ir.blocks.find(b => b.type === 'table');
+    check(ir.blocks.filter(b => b.type === 'blank').length === 1 && empty.nextHwp === 800 && after.nextHwp === 800 && ir.blocks.at(-1).type === 'para', 'DOCX 빈 문단은 남기고 맨 끝의 빈 문단은 뺌', JSON.stringify(ir.blocks.map(b => b.type)));
+    check(brief(spaced.header[0].blocks[0].paraShape) === '0/0/0/0 P173' && spaced.rows[0][0].blocks[1].paraShape.prevHwp === 600 && JSON.stringify(spaced.styleCellMarginsHwp) === '{"top":0,"left":540,"bottom":0,"right":540}' && spaced.header[0].lastLineLeadHwp.top + spaced.header[0].lastLineLeadHwp.bottom === 730,
+      'DOCX 표 스타일의 문단 간격과 칸 여백', JSON.stringify(spaced));
 
     ir = await parse('o.docx', await buildObjectDocx());
     const charts = ir.blocks.filter(b => b.type === 'table');
@@ -501,6 +517,13 @@ async function main() {
     }
 
     // ── ODT: 받지 않는 파일 ──
+    ir = await parse('space.rtf', rtf('{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0\\fcharset0 Arial;}}{\\stylesheet{\\s0\\sl276\\slmult1 Normal;}}\\pard\\fs20\\li800\\fi-400\\sa200\\sl276\\slmult1 hang\\par\\pard\\sb300\\sl-400 fixed\\par\\pard\\par\\pard single\\par}'));
+    check(shapes(ir).map(brief).join() === '2000/-2000/0/1000 P132,0/0/500/0 F2000,0/0/0/0 P115,0/0/0/0 P115', 'RTF 들여쓰기·간격·줄 간격·빈 문단', shapes(ir).map(brief).join());
+    ir = await parse('space.odt', await packOdt({ content: contentXml('<text:p text:style-name="P1">가</text:p><text:p text:style-name="P2">나</text:p><text:p text:style-name="P2"/><text:p text:style-name="P1">다</text:p>',
+      '<style:style style:name="P1" style:family="paragraph"><style:paragraph-properties fo:margin-left="20pt" fo:text-indent="-10pt" fo:margin-bottom="10pt" fo:line-height="150%"/><style:text-properties fo:font-size="10pt" style:font-size-asian="10pt"/></style:style>'
+      + '<style:style style:name="P2" style:family="paragraph" style:parent-style-name="P1"><style:paragraph-properties fo:margin-left="0pt" fo:text-indent="0pt" fo:margin-top="15pt" fo:margin-bottom="0pt" style:line-height-at-least="30pt"/></style:style>') }));
+    check(shapes(ir).map(brief).join() === '1000/-1000/0/1000 P195,0/0/500/0 A3000,0/0/1500/0 A3000,1000/-1000/0/1000 P195', 'ODT 들여쓰기·간격·줄 간격·빈 문단', shapes(ir).map(brief).join());
+
     const refuse = async data => { try { await parse('a.odt', data); return '변환됨'; } catch (error) { return error.message; } };
     const emptyOdt = contentXml(paragraph('글'));
     const refusals = {
