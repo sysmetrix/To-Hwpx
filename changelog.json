@@ -1,6 +1,18 @@
 {
-  "current": "4.23.6",
+  "current": "4.23.7",
   "versions": [
+    {
+      "version": "4.23.7",
+      "date": "2026-12-25",
+      "user": [
+        "위 첨자와 아래 첨자를 옮깁니다. m²나 CO₂처럼 서식으로 적은 첨자가 본문·제목·목록·표에서 그대로 보입니다(워드·엑셀·파워포인트·한글·HTML·Markdown·IPYNB)."
+      ],
+      "dev": [
+        "공통 run에 script('super'·'sub')를 추가했다. 없으면 결과가 전과 바이트까지 같다.",
+        "글자 모양에 hh:supscript·hh:subscript를 한글 저장본과 같은 자리에 적는다.",
+        "첨자가 있는 문서 제목은 ir.titleRuns로 옮긴다."
+      ]
+    },
     {
       "version": "4.23.6",
       "date": "2026-12-25",

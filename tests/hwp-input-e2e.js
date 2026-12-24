@@ -122,6 +122,14 @@ const count = (text, pattern) => (text.match(pattern) || []).length;
             assert(bytes.every((data, i) => data.equals(samples[i])) && !result.ir.notices?.some(notice => notice.code === 'IMAGE_NOT_EMBEDDED'), `${label} 입력의 EMF·WMF 바이트가 원본과 같음`);
         }
 
+        const scripted = await convert('첨자.md', fs.readFileSync(path.join(ROOT, 'tests/fixtures/script.md')));
+        const scriptHwp = Buffer.from(new rhwp.HwpDocument(new Uint8Array(scripted.bytes)).exportHwp());
+        const scriptsOf = value => { let out = ''; JSON.stringify(value, (key, item) => { if (item?.script) out += `${item.script === 'super' ? '^' : '_'}${item.text}`; return item; }); return out; };
+        for (const [label, result] of [['HWPX', await convert('첨자.hwpx', scripted.bytes)], ['HWP', await convert('첨자.hwp', scriptHwp)]]) {
+            const found = scriptsOf(result.ir.blocks.map(({ type, runs, items, header, rows, blocks }) => (type === 'table' ? [header, rows].flat(3).filter(Boolean).map(({ runs: cell }) => cell) : { runs, items, blocks })));
+            assert(found === '^2_2^2_2^3^위^n^🚀^2^2^2_4^2_2', `${label}를 거쳐도 위·아래 첨자 보존`, found);
+        }
+
         // 한글 차트: 오피스 차트로 만든 문서를 다시 넣어도 차트가 남고, 값 표를 두 번 만들지 않는다.
         const slides = await convert('차트.pptx', fs.readFileSync(path.join(ROOT, 'tests/fixtures/office.pptx')));
         const charted = await convert('차트.hwpx', slides.bytes);

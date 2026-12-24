@@ -216,6 +216,13 @@ const CASES = [
     minTables: 2,
     mustContain: ['테마색', '어두운 배경의 흰 글자와 ', '둘째 문단', '합친 칸'],
   },
+  ...['docx', 'xlsx', 'pptx', 'html', 'md'].map(ext => ({
+    name: `script-${ext}`,
+    file: `script.${ext}`,
+    format: ext.toUpperCase(),
+    minTables: 1,
+    mustContain: ['CO'],
+  })),
   {
     name: 'pptx',
     file: 'sample.pptx',
@@ -489,6 +496,10 @@ async function validateHwpxPackage(page, zip, testCase) {
     const chartXml = await zip.file('Chart/chart1.xml')?.async('string');
     assert(/<hp:case hp:required-namespace="[^"]*ooxmlchart"><hp:chart [^>]*chartIDRef="Chart\/chart1\.xml"/.test(sectionXml) && contentHpf.includes('href="Chart/chart1.xml"')
       && chartXml && !/externalData|schemeClr val="accent|\sr:id=/.test(chartXml), `${testCase.name}: 한글 차트가 연결되지 않았거나 바깥 참조·테마 색 이름이 남음`);
+  }
+  if (testCase.name.startsWith('script-')) {
+    const idsOf = tag => [...headerXml.matchAll(/<hh:charPr id="(\d+)"[\s\S]*?<\/hh:charPr>/g)].filter(([xml]) => xml.includes(`<hh:${tag}/>`)).map(([, id]) => id);
+    assert(['supscript', 'subscript'].every(tag => idsOf(tag).some(id => sectionXml.includes(`charPrIDRef="${id}"><hp:t>2`))), `${testCase.name}: 위·아래 첨자가 빠짐`);
   }
   if (testCase.name === 'pptx-text-style') {
     const charColor = text => {
@@ -1471,7 +1482,7 @@ async function validateCommercialUx(page) {
   await page.keyboard.press('Escape');
   await page.locator('#panel-basic .format-card[data-ext="csv"]').click();
   const sheetInfo = await page.locator('#format-modal').textContent();
-  assert(/칸 바탕색과 열 너비 비율도 유지/.test(sheetInfo) && /한글에서 편집할 수 있는 차트/.test(sheetInfo) && /글자 색·굵게·기울임·밑줄·취소선·가로 맞춤/.test(sheetInfo) && /글꼴·글자 크기·테두리·조건부 서식·도형은 옮기지 않음/.test(sheetInfo) && /구형 XLS의 글자 서식·링크·차트·그림은 옮기지 않음/.test(sheetInfo),
+  assert(/칸 바탕색과 열 너비 비율도 유지/.test(sheetInfo) && /한글에서 편집할 수 있는 차트/.test(sheetInfo) && /글자 색·굵게·기울임·밑줄·취소선·위아래 첨자·가로 맞춤/.test(sheetInfo) && /글꼴·글자 크기·테두리·조건부 서식·도형은 옮기지 않음/.test(sheetInfo) && /구형 XLS의 글자 서식·링크·차트·그림은 옮기지 않음/.test(sheetInfo),
     'ux: 엑셀 카드가 옮기는 서식과 빠지는 서식을 함께 알리지 않음');
   await page.keyboard.press('Escape');
   await page.locator('#panel-basic .format-card[data-ext="html"]').click();

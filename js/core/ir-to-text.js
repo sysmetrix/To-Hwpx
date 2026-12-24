@@ -57,6 +57,12 @@ function cellOf(c) {
 // [Markdown]
 // ─────────────────────────────────────────────────────────────────────────
 
+/** 위·아래 첨자. Markdown에는 문법이 없어 두 형식 모두 HTML 태그를 쓴다. */
+function scriptTag(run, inner) {
+    const tag = { super: 'sup', sub: 'sub' }[run.script];
+    return tag ? `<${tag}>${inner}</${tag}>` : inner;
+}
+
 /** Markdown 인라인 특수문자 이스케이프. 과하게 하면 본문이 지저분해지므로 최소로. */
 function mdEscape(s) {
     return String(s || '').replace(/([\\`*_[\]])/g, '\\$1');
@@ -77,6 +83,7 @@ function runToMd(run) {
         if (run.bold) t = `**${t}**`;
         if (run.italic) t = `*${t}*`;
         if (run.strike) t = `~~${t}~~`;
+        t = scriptTag(run, t);
         t = `${before}${t}${after}`;
     }
     if (run.href) t = `[${t}](${run.href})`;
@@ -242,6 +249,7 @@ function runToHtml(run) {
     if (run.italic) t = `<em>${t}</em>`;
     if (run.underline) t = `<u>${t}</u>`;
     if (run.strike) t = `<s>${t}</s>`;
+    t = scriptTag(run, t);
     if (run.color) t = `<span style="color:${htmlEscape(run.color)}">${t}</span>`;
     const href = run.href ? safeHref(run.href) : null;
     if (href) t = `<a href="${htmlEscape(href)}" rel="noopener noreferrer">${t}</a>`;

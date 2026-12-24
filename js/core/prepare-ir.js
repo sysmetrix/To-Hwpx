@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { chartBlock } from '../docx-objects.js';
-import { resolveMarkdownAssets, sniffImage, imageSizeHwp } from '../parsers.js';
+import { promoteHeading, resolveMarkdownAssets, sniffImage, imageSizeHwp } from '../parsers.js';
 
 export const LIMITS = Object.freeze({ textBytes: 20 * 1024 * 1024, fileBytes: 100 * 1024 * 1024, blocks: 50000 });
 
@@ -30,6 +30,7 @@ export function checkIr(ir) {
         if (!Array.isArray(value)) return fail(at, '배열이어야 합니다.');
         value.forEach((run, i) => {
             if (!run || typeof run !== 'object' || typeof (run.text ?? '') !== 'string') fail(`${at}[${i}]`, '{text: "글"} 모양이어야 합니다.');
+            else if (run.script != null && !['super', 'sub'].includes(run.script)) fail(`${at}[${i}].script`, '"super"(위 첨자)이나 "sub"(아래 첨자)여야 합니다.');
         });
     };
     const pages = (section, at) => {
@@ -145,13 +146,13 @@ export async function prepareIr(ir, { baseDir = '', title = '', fallbackTitle = 
     else if (!ir.title || GENERIC_TITLES.has(ir.title)) {
         const at = ir.blocks.findIndex(block => block.type === 'heading');
         const heading = at >= 0 ? (ir.blocks[at].text || (ir.blocks[at].runs || []).map(run => run.text).join('')).trim() : '';
-        if (ir.title && heading) { ir.title = heading; ir.blocks.splice(at, 1); }
+        if (ir.title && heading) { promoteHeading(ir, { text: heading, runs: ir.blocks.splice(at, 1)[0].runs }); }
         else if (ir.title) ir.title = fallbackTitle;
     }
 
     // 되읽은 IR을 다시 쓰면 제목이 title과 첫 블록에 함께 있다. 두 번 찍지 않는다.
     const first = ir.blocks.findIndex(block => block.type !== 'blank');
-    if (ir.title && ir.blocks[first]?.type === 'heading' && String(ir.blocks[first].text || '').trim() === ir.title.trim()) ir.blocks.splice(first, 1);
+    if (ir.title && ir.blocks[first]?.type === 'heading' && String(ir.blocks[first].text || '').trim() === ir.title.trim()) promoteHeading(ir, { text: ir.title, runs: ir.blocks.splice(first, 1)[0].runs });
 
     const lost = (ir.assetWarnings || []).length;
     if (lost) {

@@ -5,6 +5,7 @@
 ## 종합 회귀 입력 + 자동 게이트
 
 - `md_hwpx_test.md` — H1~H6·중첩목록·태스크리스트·표·코드블록·취소선·밑줄·HTML인라인·HR 종합 입력
+- `tests/fixtures/script.*` — 위·아래 첨자(본문·제목·목록·표 칸·링크)
 - `sample.docx` — 제목(영문/한글/outlineLvl) + 굵게/기울임/밑줄/취소선/글자색 DOCX 입력
 - `docx_table_test.docx` — 가로/세로 병합 + **중첩 표** + 일반 표 DOCX 입력 (표 격자 무결성 회귀 방지)
 - `docx_image_test.docx` — **본문 이미지(PNG)** 가 든 DOCX (그림 hp:pic·content.hpf 선언·BinData 회귀 방지 — 한글에서 열리는지 확인)

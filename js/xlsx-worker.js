@@ -34,11 +34,14 @@ function lookColor({ rgb, theme, tint, index } = {}, scheme) {
     return color === '000000' ? null : `#${color}`;
 }
 
+const SCRIPTS = { superscript: 'super', subscript: 'sub' };
+
 const lookOf = (font, scheme) => {
     const color = lookColor(font.color, scheme);
     return {
         ...(font.bold ? { bold: true } : {}), ...(font.italic ? { italic: true } : {}),
-        ...(font.underline ? { underline: true } : {}), ...(font.strike ? { strike: true } : {}), ...(color ? { color } : {}),
+        ...(font.underline ? { underline: true } : {}), ...(font.strike ? { strike: true } : {}),
+        ...(SCRIPTS[font.vertAlign] ? { script: SCRIPTS[font.vertAlign] } : {}), ...(color ? { color } : {}),
     };
 };
 
@@ -58,6 +61,7 @@ function richRuns(xml, scheme) {
         const value = name => new RegExp(`\\s${name}="([^"]*)"`).exec(color)?.[1];
         return { text, look: lookOf({
             bold: on('b'), italic: on('i'), underline: on('u'), strike: on('strike'),
+            vertAlign: /\sval="([^"]*)"/.exec(attrs('vertAlign') || '')?.[1],
             color: { rgb: value('rgb'), theme: value('theme'), tint: value('tint'), index: value('indexed') },
         }, scheme) };
     });
