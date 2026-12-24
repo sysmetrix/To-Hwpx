@@ -7,6 +7,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { withConverter, ROOT } = require('./lib/browser-convert.js');
+const { makeEmf, makeWmf, makePictureDocx } = require('../tests/metafile-samples.js');
 
 const DIRS = ['qa/fixtures', 'tests/fixtures', 'tests/fixtures/fidelity', 'samples'];
 const EXT = /\.(md|html|docx|pptx|xlsx|ipynb|csv|txt|json)$/;
@@ -31,6 +32,9 @@ const bytesToText = (_, value) => (value instanceof Uint8Array ? { u8: Buffer.fr
     const inputs = DIRS.flatMap(dir => fs.readdirSync(path.join(ROOT, dir)).filter(name => EXT.test(name)).map(name => `${dir}/${name}`))
         .map(rel => [rel, path.extname(rel).slice(1), fs.readFileSync(path.join(ROOT, rel))]);
     for (const [label, [ext, text]] of Object.entries(TRICKY)) inputs.push([label, ext, Buffer.from(text)]);
+    const gzip = require('node:zlib').gzipSync;
+    inputs.push(['docx EMF·WMF·압축본·개체 그림', 'docx', await makePictureDocx([{ name: 'a.emf', data: makeEmf() }, { name: 'b.wmf', data: makeWmf(false) }, { name: 'c.emz', data: gzip(makeEmf()) },
+        { name: 'd.wmz', data: gzip(makeWmf()) }, { name: 'e.emz', data: gzip(Buffer.alloc(17 * 1024 * 1024)) }, { name: 'f.wmf', data: makeWmf(), vml: 'width:2cm;height:10mm', alt: '개체' }])]);
 
     let failed = 0;
     const seen = {};

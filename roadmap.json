@@ -10,6 +10,25 @@
   },
   "phases": [
     {
+      "id": "phase-37",
+      "name": "EMF·WMF 그림",
+      "status": "done",
+      "versions": [
+        "4.23.3"
+      ],
+      "prs": [
+        207
+      ],
+      "goal": "오피스에서 흔한 벡터 그림을 빠뜨리지 않는다.",
+      "items": [
+        {
+          "title": "원본 그대로 옮기기",
+          "status": "done",
+          "note": "한글 2024가 직접 저장한 구조와 대조했고, EMF·EMF+·WMF가 PDF에서 보이는 것을 확인했다."
+        }
+      ]
+    },
+    {
       "id": "phase-36",
       "name": "HTML 그림",
       "status": "done",

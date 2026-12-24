@@ -6,6 +6,7 @@ const path = require('path');
 const JSZip = require('jszip');
 const { chromium } = require('playwright');
 const { listenOnSafePort } = require('./listen');
+const { makeEmf, makeWmf, makePictureDocx } = require('./metafile-samples');
 
 const ROOT = path.resolve(__dirname, '..');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.wasm': 'application/wasm' };
@@ -87,6 +88,22 @@ const count = (text, pattern) => (text.match(pattern) || []).length;
 
         const again = await convert('다시.hwpx', table.bytes);
         assert(count(again.section, /<hp:tbl /g) === 3 && count(again.section, /<hp:pic /g) === 2, 'HWPX를 넣어도 표·그림 보존');
+
+        // EMF·WMF: 워드 → HWPX → HWP → HWPX로 돌아도 같은 바이트가 남아야 한다.
+        const samples = [makeEmf(), makeWmf(), makeWmf(false)];
+        const vector = await convert('벡터.docx', await makePictureDocx(['a.emf', 'b.wmf', 'c.wmf'].map((name, i) => ({ name, data: samples[i], cx: 914400, cy: 457200 }))));
+        const rhwp = await import('../js/vendor/rhwp-core-0.8.4/rhwp.js');
+        rhwp.initSync({ module: fs.readFileSync(path.join(ROOT, 'js/vendor/rhwp-core-0.8.4/rhwp_bg.wasm')) });
+        const hwp5 = Buffer.from(new rhwp.HwpDocument(new Uint8Array(vector.bytes)).exportHwp());
+        for (const [label, result] of [['워드', vector], ['HWPX', await convert('벡터.hwpx', vector.bytes)], ['HWP', await convert('벡터.hwp', hwp5)]]) {
+            const zipped = await JSZip.loadAsync(result.bytes);
+            const names = result.files.filter(name => /^BinData\/./.test(name)).sort();
+            const hpf = await zipped.file('Contents/content.hpf').async('string');
+            assert(names.map(name => path.extname(name)).join() === '.emf,.wmf,.wmf' && count(result.section, /<hp:pic /g) === 3
+                && count(hpf, /media-type="image\/emf"/g) === 1 && count(hpf, /media-type="image\/wmf"/g) === 2, `${label} 입력의 EMF·WMF를 그림으로`, names.join());
+            const bytes = await Promise.all(names.map(name => zipped.file(name).async('nodebuffer')));
+            assert(bytes.every((data, i) => data.equals(samples[i])) && !result.ir.notices?.some(notice => notice.code === 'IMAGE_NOT_EMBEDDED'), `${label} 입력의 EMF·WMF 바이트가 원본과 같음`);
+        }
 
         // 한글 차트: 오피스 차트로 만든 문서를 다시 넣어도 차트가 남고, 값 표를 두 번 만들지 않는다.
         const slides = await convert('차트.pptx', fs.readFileSync(path.join(ROOT, 'tests/fixtures/office.pptx')));

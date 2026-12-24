@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { chartBlock } from '../docx-objects.js';
-import { resolveMarkdownAssets, sniffRasterImage, imageSizeHwp } from '../parsers.js';
+import { resolveMarkdownAssets, sniffImage, imageSizeHwp } from '../parsers.js';
 
 export const LIMITS = Object.freeze({ textBytes: 20 * 1024 * 1024, fileBytes: 100 * 1024 * 1024, blocks: 50000 });
 
@@ -89,8 +89,8 @@ function reviveImages(ir) {
         if (block.data instanceof Uint8Array && block.binName) return void used.add(block.binName);
         if (typeof block.data === 'string') block.data = new Uint8Array(Buffer.from(block.data.replace(/^data:[^,]*,/, ''), 'base64'));
         let meta;
-        try { meta = sniffRasterImage(block.data); }
-        catch { throw new Error(`${at}[${i}].data: PNG·JPG·GIF·BMP 그림이 아닙니다.`); }
+        try { meta = sniffImage(block.data); }
+        catch { throw new Error(`${at}[${i}].data: PNG·JPG·GIF·BMP·EMF·WMF 그림이 아닙니다.`); }
         block.mimeType = meta.mimeType;
         if (!(block.widthHwp > 0 && block.heightHwp > 0)) Object.assign(block, imageSizeHwp(meta));
         // 파일 이름은 ZIP 경로가 되므로 안전한 글자만 쓰고, 겹치면 새로 붙인다.

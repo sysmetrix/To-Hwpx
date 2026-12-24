@@ -673,7 +673,8 @@ DrawOPS는 pdf.js가 내보내지 않으므로 숫자로 적을 수밖에 없다
 - 기본 표, 가로/세로 병합, 셀 배경색(순검정 `000000` 포함 — v4.16.1부터. 이전엔 검정을 "배경 없음"으로 오판해 그 위 흰 글자가 안 보였음), 셀 글자색 일부
 - (v4.16.1) 셀 배경이 감지되지 않은 표 셀과 표 밖 문단에서 강조 표시(`w:highlight`) 없는 흰 글자(`#FFFFFF`)는 안전하게 기본색(검정)으로 대체함 — Word의 배경 없는 흰 글자는 화면에서 특수 테마·인쇄 조건에서만 보이거나 사실상 실수인 경우가 많고, HWPX는 흰 배경이 기본이라 그대로 옮기면 육안으로 안 보임. 표 셀 배경이 있거나 강조 표시가 있는 흰 글자는 그대로 보존한다. 표 스타일(`w:tblStylePr`) 기반 조건부 셀 음영은 아직 지원하지 않음 — 직접 `w:tcPr/w:shd`가 없는 셀은 여전히 배경 없음으로 처리된다.
 - 셀 안의 여러 문단, 목록, 중첩 표, 그림 순서
-- PNG/JPG/GIF/BMP 본문 이미지
+- PNG/JPG/GIF/BMP/EMF/WMF 본문 이미지
+- (v4.23.3) 옛 방식 그림과 끼워 넣은 개체의 미리 보기(`w:pict`·`w:object` 안의 `v:imagedata@r:id`). 크기는 `v:shape`의 `style`에서 읽는다. 글 사이에 낀 옛 수식 개체도 그림 문단이 되어 그 문단 옆에 놓인다.
 - 각주 텍스트
 - 주석(`word/comments.xml`, v4.10.28~) — `w:commentReference`를 만나면 `run.footnote`와 같은 필드에 `[주석] 작성자: 내용`으로 삽입해 기존 각주 렌더 경로를 그대로 재사용한다. `commentRangeStart/End`(하이라이트 범위)는 다루지 않고 앵커 위치만 사용한다.
 - 기본(`w:type="default"`) 머리글/바닥글과 쪽 번호 필드(첫 쪽·짝수 쪽 전용은 옮기지 않는다)
@@ -687,7 +688,7 @@ DrawOPS는 pdf.js가 내보내지 않으므로 숫자로 적을 수밖에 없다
 - DOCX는 ZIP + OOXML이다. `word/document.xml`, 관계 파일, `word/media`, styles, footnotes, comments, header/footer를 함께 본다.
 - 파싱 전 감사는 `undefined`/`null`/`NaN` 리터럴 속성, 소수 twip, 최종 `sectPr` 위치, 알려진 자식 순서를 계수한다. 텍스트 삭제나 임의 레이아웃 추론은 자동 복구하지 않는다.
 - 변경 추적의 삭제·이동 전 텍스트는 제외한다. 외부 관계는 안전한 URL 정책을 통과한 링크만 활성화한다.
-- WMF/EMF, 복잡한 drawing, style theme, 섹션별 레이아웃 전환은 손실 가능으로 안내한다. Word와 한컴의 줄·표 나눔 엔진이 다르므로 총 페이지 수는 동일성을 보증하지 않는다.
+- 복잡한 drawing, style theme, 섹션별 레이아웃 전환은 손실 가능으로 안내한다. Word와 한컴의 줄·표 나눔 엔진이 다르므로 총 페이지 수는 동일성을 보증하지 않는다.
 - 목록 번호는 문서마다 XML 차이가 커서 변경 시 반드시 fixture를 추가한다.
 - 이미지 추가/수정은 `content.hpf` item id, manifest, `BinData` 파일, `hc:img@binaryItemIDRef`가 모두 맞아야 한다.
 - 표 병합은 HWPX에서 조용히 깨질 수 있다. row/col span 무결성과 borderFill ID를 검사한다.
@@ -724,7 +725,7 @@ DrawOPS는 pdf.js가 내보내지 않으므로 숫자로 적을 수밖에 없다
 - 제목 placeholder(`p:ph type="title"`/`"ctrTitle"`) → heading
 - 글머리 기호(`a:buChar`/`a:buAutoNum`, `a:buNone` 없음)가 있는 문단 → list, 없으면 para
 - (v4.22.23) 본문 상자의 글머리표는 대개 슬라이드에 없다. 도형 `a:lstStyle` → 레이아웃의 같은 상자 → 마스터의 같은 상자 → 마스터 `p:bodyStyle` 순서로 물려받는다(`inheritedPptxBullet()`). 부제목·제목·일반 글상자는 물려받지 않는다.
-- (v4.22.23) 차트와 스마트아트는 DOCX와 같은 `extractOfficeObject()`·`js/docx-objects.js`로 값 표와 목록이 된다. 폭포 같은 새 차트(`chartex`)는 `mc:AlternateContent`의 `Fallback`에 든 PNG를 쓴다. `Choice`에서 아무것도 얻지 못했을 때만 `Fallback`을 본다. 끼워 넣은 엑셀·워드 개체는 미리 보기가 대개 EMF라 빠지며 `PPTX_OBJECT_SKIPPED`로 알린다.
+- (v4.22.23) 차트와 스마트아트는 DOCX와 같은 `extractOfficeObject()`·`js/docx-objects.js`로 값 표와 목록이 된다. 폭포 같은 새 차트(`chartex`)는 `mc:AlternateContent`의 `Fallback`에 든 PNG를 쓴다. `Choice`에서 아무것도 얻지 못했을 때만 `Fallback`을 본다. 끼워 넣은 엑셀·워드 개체는 미리 보기 그림(대개 EMF)을 옮긴다. 읽을 그림이 없으면 `PPTX_OBJECT_SKIPPED`로 알린다.
 - (v4.23.1) 글자 조각 `a:r`·`a:fld`·`a:br`은 `pptxRuns()`가 공통 `runs[]`로 옮긴다. `a:rPr`에 **직접 적힌** `b`·`i`·`u`·`strike`·`solidFill`·`hlinkClick`만 본다. 마스터와 레이아웃에서 물려받은 굵기·색은 디자인이라 적지 않는다. `a:br`은 `\n`이고 제목에서만 빈칸 하나로 잇는다. 서식이 없는 문단은 전과 같이 `text`만 둔다.
 - (v4.23.1) 글자색은 바탕과의 명도 대비(WCAG 계산식)가 `PPTX_MIN_CONTRAST`(2.2) 이상일 때만 쓴다. 어두운 슬라이드의 흰 글자를 흰 종이에 그대로 쓰면 보이지 않기 때문이다. WCAG의 3:1을 쓰면 파워포인트 표준 초록(2.87)·하늘(2.48)과 기본 테마 주황(2.77)까지 사라져 강조를 잃는다. 2.2면 노랑(1.07)·금색(1.64)·연두(1.85)·연회색(1.84)만 버린다. `tx1`과 같은 색과 검정은 본문 기본색이라 적지 않는다.
 - (v4.23.1) 테마 색 이름은 마스터의 `p:clrMap`(슬라이드·레이아웃의 `a:overrideClrMapping`이 먼저)을 거쳐 푼다. 어두운 서식은 여기서 `tx1`이 흰색이 된다. `lumMod`·`lumOff`·`alpha`(흰 종이와 섞음)만 계산하고, `tint`·`shade` 같은 다른 변형이 있으면 틀린 색 대신 색을 적지 않는다.
@@ -732,7 +733,7 @@ DrawOPS는 pdf.js가 내보내지 않으므로 숫자로 적을 수밖에 없다
 - (v4.23.1) 표 칸은 `a:tcPr`의 직계 `a:solidFill`이 바탕색이다(`a:lnL` 등 테두리 안에도 같은 이름이 있다). 칸에 채우기가 없고 `firstRow="1"`이면 `ppt/tableStyles.xml`의 `firstRow` 색을 머리행에 쓴다. 파워포인트는 쓰인 스타일의 정의를 이 파일에 함께 저장한다. 어두운 칸은 `color`를 흰색으로 두고 글자색 대비도 칸 바탕색으로 잰다. 문단이 여럿이거나 가운데·오른쪽 맞춤이 있으면 `blocks`로 옮긴다.
 - 본문 문단의 맞춤(`algn`)은 옮기지 않는다. 발표 자료의 가운데 맞춤은 대부분 글상자 안의 배치라 줄글 문서에서는 뜻이 없다.
 - `p:graphicFrame`의 `a:tbl`(DrawingML 표) → 공통 IR table 블록. `a:tc`의 `gridSpan`/`hMerge`/`vMerge`로 가로/세로 병합을 재구성한다.
-- `p:pic`의 `a:blip@r:embed` → 슬라이드 rels(`ppt/slides/_rels/slideN.xml.rels`)로 실제 `ppt/media/...` 경로를 찾아 공통 IR image 블록으로 변환(PNG/JPG/GIF/BMP, WebP는 PNG로 변환). 크기는 `cx`가 있는 `a:ext`(EMU) ÷127(확장 목록의 `a:ext`에는 `uri`만 있음), 없으면 픽셀 크기로 보정.
+- `p:pic`의 `a:blip@r:embed` → 슬라이드 rels(`ppt/slides/_rels/slideN.xml.rels`)로 실제 `ppt/media/...` 경로를 찾아 공통 IR image 블록으로 변환(PNG/JPG/GIF/BMP/EMF/WMF, WebP는 PNG로 변환). 크기는 `cx`가 있는 `a:ext`(EMU) ÷127(확장 목록의 `a:ext`에는 `uri`만 있음), 없으면 픽셀 크기로 보정.
 - 발표자 노트(v4.10.30~) — `extractPptxNotesText()`가 슬라이드 rels에서 `.../relationships/notesSlide` 관계를 찾아 `ppt/notesSlides/notesSlideN.xml`을 열고 `a:t` 텍스트를 모두 이어붙인다. 슬라이드 본문 뒤에 `[발표자 노트] ...` 문단으로 추가(슬라이드에 표시되는 내용과 구분되게 접두사 유지). 슬라이드 본문(`items`)이 하나도 없는 빈 슬라이드는 통째로 건너뛰므로 그런 슬라이드의 노트는 함께 누락된다 — 알려진 스코프 제한.
 - 슬라이드마다 "슬라이드 N" heading으로 구분
 
@@ -741,7 +742,7 @@ DrawOPS는 pdf.js가 내보내지 않으므로 숫자로 적을 수밖에 없다
 - PPTX는 ZIP + OOXML이다(DOCX와 같은 계열이지만 `ppt/` 네임스페이스와 `p:`/`a:` 접두사를 쓴다).
 - **PPTX 표는 DOCX와 병합 표현이 다르다**: DOCX(`w:tbl`)는 가로 병합을 `gridSpan`으로 압축해 셀 자체가 줄어들지만, PPTX(`a:tbl`)는 병합된 칸도 각 열마다 `hMerge="1"`/`vMerge="1"` placeholder `a:tc`를 그대로 둔다. 그래서 `extractPptxTable()`은 논리열 인덱스를 raw cell 개수만큼 그대로 증가시키고, DOCX처럼 colSpan만큼 건너뛰지 않는다. 가로·세로로 함께 합친 칸은 `hMerge`가 없는 첫 열에서만 `rowSpan`을 센다(v4.23.1). 모든 열에서 세면 병합 위쪽의 상관없는 칸이 늘어난다.
 - **그룹 도형을 빠뜨리기 쉽다**: `p:spTree`의 직계 자식만 보면 `p:grpSp` 안의 텍스트박스·표·그림이 조용히 사라진다(실제 발표자료에서 매우 흔한 구조). 새 도형 종류를 추가할 때도 `collectPptxSpTreeItems()`를 거치는지 확인한다.
-- 그룹 도형 내부를 제외한 일반 도형(텍스트 상자·표·그림 제외), 애니메이션, 슬라이드 디자인/레이아웃은 다루지 않는다. WMF/EMF 벡터 이미지는 alt 텍스트가 있으면 안내 문단으로 대체한다.
+- 그룹 도형 내부를 제외한 일반 도형(텍스트 상자·표·그림 제외), 애니메이션, 슬라이드 디자인/레이아웃은 다루지 않는다.
 - `extractPptxNotesText()`의 상대경로 정규화(`../notesSlides/notesSlideN.xml` → `ppt/notesSlides/notesSlideN.xml`)는 세그먼트 단위 `..`/`.` 처리를 직접 구현한다(Node 환경이 아니라 `path.resolve`를 못 쓰므로). 새 상대경로 해석이 필요한 곳이 생기면 이 패턴을 재사용한다.
 - `p:sldId`의 `r:id`, `p:pic`의 `a:blip@r:embed`는 모두 `DOCX_NS_R`(officeDocument relationships 네임스페이스)로 읽는다. `getAttributeNS(DOCX_NS_R, 'id'/'embed') || getAttribute('r:id'/'r:embed')` 패턴을 DOCX와 동일하게 유지한다.
 - 이미지 binName은 `pptx-img${n}`을 쓴다(다른 포맷과 접두사가 겹치지 않게).
@@ -785,7 +786,7 @@ DrawOPS는 pdf.js가 내보내지 않으므로 숫자로 적을 수밖에 없다
 - (v4.22.18) 목차 점선은 글자가 아니라 문단이 가리키는 탭 설정(`hh:tabPr`의 `leader`)이다. `<hp:tab leader>`만 적으면 한글이 열 때 다시 계산해 사라진다. `paraShape.tabs`로 읽어 `tabProperties`에 다시 정의한다.
 - (v4.22.18) 글자처럼 놓은 표의 왼쪽 자리는 바깥 여백 + 문단 왼쪽 여백 + 앞 빈칸 너비(반 글자 × 장평 + 자간)다. `block.offsetHwp`로 옮긴다. 앞에 글이 있으면 자리를 추측하지 않는다.
 - (v4.22.22) 표가 여러 쪽에 걸치면 한글은 쪽마다 표의 아래 바깥 여백만큼 자리를 비운다. 기본값 3mm를 쓰면 쪽마다 한 줄씩 밀려 머리글 줄만 있는 빈 쪽이 생긴다. HWP·HWPX 표는 `block.outMarginHwp`로 원본 값을 옮기고, 다른 입력은 3mm를 그대로 쓴다.
-- 옮기지 않는 것: 글상자·글맵시의 위치와 모양, 차트·동영상, 쪽 번호 감추기, WMF/EMF 그림.
+- 옮기지 않는 것: 글상자·글맵시의 위치와 모양, 차트·동영상, 쪽 번호 감추기.
 - 바탕색을 옮기지 못한 곳의 흰 글자는 색을 뺀다. 그대로 두면 보이지 않는다.
 - 검증: `npm run test:hwp-input`(한글 2024가 저장한 표본 3개, `tests/fixtures/hwp-*.hwp`). 읽기 규칙을 바꾸면 실제 공문서로 원본 PDF와 글자 수·쪽 수를 견준다.
 - 이미 HWPX인 파일은 변환보다 원본 사용을 권장한다.
@@ -994,7 +995,15 @@ IR의 `image.data`는 `Uint8Array`다. 게이트가 브라우저에서 IR을 꺼
 - `.docx`는 웹앱처럼 원본 용지·여백·글자 크기를 따른다. 용지나 크기를 직접 준 부분은 따르지 않는다.
 - 이전에는 글자 파일을 UTF-8로만 읽어 EUC-KR이 깨지고, CRLF 파일의 목록을 문단으로 읽었다. 이제 웹앱과 같은 디코더를 쓴다.
 
-DOCX·PPTX의 그림은 확장자가 아니라 실제 바이트로 판별한다. 한글이 읽지 못하는 그림(WMF·EMF·TIFF·손상)은 넣지 않고 설명 글과 `IMAGE_NOT_EMBEDDED` 알림을 남긴다.
+DOCX·PPTX의 그림은 확장자가 아니라 실제 바이트로 판별한다. 한글이 읽지 못하는 그림(TIFF·손상)은 넣지 않고 설명 글과 `IMAGE_NOT_EMBEDDED` 알림을 남긴다.
+
+(v4.23.3) EMF·WMF는 원본 바이트 그대로 옮긴다. 모든 입력이 `js/parsers.js`의 `sniffImage()`를 쓴다.
+
+- `sniffMetafile()`은 서명을 보고 기록을 끝까지 따라간다. 잘린 파일은 거절하고 예전처럼 설명 글과 알림을 남긴다. 그리거나 실행하지 않는다.
+- 크기는 문서에 적힌 값을 먼저 쓴다. 없으면 EMF는 frame(0.01mm)→bounds, WMF는 배치형 머리글→`META_SETWINDOWEXT`의 비율로 정한다.
+- `.emz`·`.wmz`는 `unpackMetafile()`이 `DecompressionStream`으로 푼다. 그림 하나 16MB, 문서 전체 50MB(Markdown은 그림 하나 8MB, 합계 20MB)를 넘으면 버린다. IR(JSON)로 직접 줄 때는 풀어서 준다.
+- 화면 미리보기는 EMF·WMF를 그리지 못해 자리와 이름만 보여 준다. HWP·PDF 내보내기 엔진(rhwp)은 둘 다 읽는다.
+- 검증: `tests/metafile-samples.js`가 만든 표본으로 `test:input`·`test:hwp-input`·`test:input-parity`가 본다. 화면은 한글 2024에서 확인했다(gotchas의 EMF·WMF 절).
 
 `js/core/prepare-ir.js`가 두 경로의 공통 준비를 맡는다(v4.22.5).
 
