@@ -1168,3 +1168,8 @@ UX 결정:
 
 - `npm run test:ocr` — 시험 안에서 만든 두 쪽짜리 스캔본과 팩스 압축 표본(`tests/fixtures/scan-fax.pdf`)을 운영과 같은 CSP로 변환한다.
 - 사람이 볼 것: 실제 스캔본에서 틀린 글자의 양, 도장이 겹친 글자, 휴대폰에서 걸리는 시간.
+
+## v4.22.11 npm·플러그인 게시 준비
+
+- `npm run test:agents` — npm 묶음을 빈 폴더에 설치해 명령·라이브러리·MCP 실행.
+- 게시 전에 사람이 볼 것: `npm publish --dry-run`의 파일 목록과 이름, 공개해도 되는지.

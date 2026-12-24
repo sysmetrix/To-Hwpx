@@ -10,6 +10,30 @@
   },
   "phases": [
     {
+      "id": "phase-19",
+      "name": "npm·플러그인 게시 준비",
+      "status": "done",
+      "versions": [
+        "4.22.11"
+      ],
+      "prs": [
+        189
+      ],
+      "goal": "저장소 주인이 명령 몇 줄로 게시할 수 있게 한다. 게시 자체는 포함하지 않는다.",
+      "items": [
+        {
+          "title": "npm 패키지 묶음",
+          "status": "done",
+          "note": "이름은 tohwpx. 조직을 만들 필요가 없고 2026-12-24에 비어 있음을 확인했다."
+        },
+        {
+          "title": "플러그인 목록 파일",
+          "status": "done",
+          "note": "격리된 설정에서 실제로 설치되는 것까지 확인했다."
+        }
+      ]
+    },
+    {
       "id": "phase-18",
       "name": "스캔 PDF 글자 인식",
       "status": "done",
@@ -832,10 +856,10 @@
   ],
   "candidates": [
     {
-      "title": "npm 공개 배포 (@tohwpx/core)",
+      "title": "npm·플러그인 게시",
       "value": "mid",
       "effort": "low",
-      "note": "왕복 검사가 DOCX까지 넓어져 기술 조건은 갖췄다. 공개하면 유지보수 의무가 생기므로 사용자가 정한다.",
+      "note": "묶음과 설치 검사는 준비됐다(v4.22.11, 순서는 README). 올린 버전은 되돌리기 어렵고 유지보수 의무가 생기므로 저장소 주인이 정하고 직접 올린다.",
       "blockedBy": null
     }
   ]

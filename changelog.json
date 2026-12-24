@@ -1,6 +1,18 @@
 {
-  "current": "4.22.10",
+  "current": "4.22.11",
   "versions": [
+    {
+      "version": "4.22.11",
+      "date": "2026-12-24",
+      "user": [
+        "화면에서 달라진 점은 없습니다. 명령줄 도구를 npm으로 나눠 줄 수 있게 준비했습니다."
+      ],
+      "dev": [
+        "build:plugin이 npm 패키지 tohwpx(dist/npm)와 플러그인 목록 파일(dist/.claude-plugin/marketplace.json)도 만든다. 의존 패키지와 설치 스크립트가 없다.",
+        "test:agents가 npm 묶음을 빈 폴더에 오프라인으로 설치해 명령·라이브러리·MCP를 실행한다.",
+        "게시는 하지 않았다. 순서는 README에 적었다."
+      ]
+    },
     {
       "version": "4.22.10",
       "date": "2026-12-24",
