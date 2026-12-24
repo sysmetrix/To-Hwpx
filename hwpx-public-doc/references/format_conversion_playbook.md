@@ -662,7 +662,7 @@ DrawOPS는 pdf.js가 내보내지 않으므로 숫자로 적을 수밖에 없다
 - 주석(`word/comments.xml`, v4.10.28~) — `w:commentReference`를 만나면 `run.footnote`와 같은 필드에 `[주석] 작성자: 내용`으로 삽입해 기존 각주 렌더 경로를 그대로 재사용한다. `commentRangeStart/End`(하이라이트 범위)는 다루지 않고 앵커 위치만 사용한다.
 - 기본(`w:type="default"`) 머리글/바닥글과 쪽 번호 필드(첫 쪽·짝수 쪽 전용은 옮기지 않는다)
 - (v4.22.14) 글상자(`w:txbxContent`)의 문단과 표는 글상자가 달린 문단 바로 뒤로 꺼낸다(`hoistDocxTextBoxes()`). 새 표로 감싸지 않는다. 표 수가 입력과 달라지기 때문이다. `mc:Fallback`은 같은 내용의 구형 사본이라 먼저 지운다. 머리글·바닥글도 같다. `TEXT_BOX_FLATTENED`로 알린다.
-- (v4.22.14) 차트와 스마트아트는 옮기지 못하고 `DOCX_OBJECT_SKIPPED`로 알린다.
+- (v4.22.21) 차트는 파일에 저장된 값(`c:strCache`·`c:numCache`)을 표로, 스마트아트는 `dgm:pt`의 글을 `dgm:cxn`의 상하 관계대로 목록으로 옮긴다(`js/docx-objects.js`). 숫자는 차트의 표시 형식(소수 자리·쉼표·%·날짜)을 따른다. 항목이 서로 다른 계열은 표를 나눈다. `DOCX_OBJECT_FLATTENED`로 알리고, 읽지 못한 것(`chartex` 등)과 500줄이 넘는 차트는 `DOCX_OBJECT_SKIPPED`로 알린다. 만든 표는 감사 계수에 더해 다른 표의 누락이 가려지지 않게 한다.
 - (v4.22.2) 미주는 각주로 옮긴다. 가나다·원문자·로마자 번호와 끊겼다 이어지는 번호, 콘텐츠 컨트롤(`w:sdt`) 안 본문, 한 문단의 여러 그림을 보존한다
 
 주의:
