@@ -1445,7 +1445,7 @@ async function validateCommercialUx(page) {
   await page.keyboard.press('Escape');
   await page.locator('#panel-basic .format-card[data-ext="docx"]').click();
   const docxInfo = await page.locator('#format-modal').textContent();
-  assert(/워드 수식/.test(docxInfo) && /글상자는 글만 본문으로/.test(docxInfo) && /차트·스마트아트는 빠짐/.test(docxInfo),
+  assert(/워드 수식/.test(docxInfo) && /글상자는 글만 본문으로/.test(docxInfo) && /차트는 값 표로/.test(docxInfo) && /차트·스마트아트의 모양은 빠짐/.test(docxInfo),
     'ux: DOCX 카드가 글상자·수식·차트를 어떻게 다루는지 알리지 않음');
   await page.keyboard.press('Escape');
   const pdfCard = page.locator('#panel-basic .format-card[data-ext="pdf"]');

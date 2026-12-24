@@ -19,6 +19,7 @@
  * ===================================================================*/
 
 import { auditAndNormalizeDocxXml } from './docx-audit.js';
+import { chartToBlocks, diagramToBlocks } from './docx-objects.js';
 import { latexToHwpScript, looksLikeInlineMath, ommlToRun } from './equation.js';
 
 'use strict';
@@ -52,7 +53,7 @@ function emptyIR(title = '제목 없음', docType = 'plain') {
  * 조용히 버리지 않는 것이 규칙이다 — 옮기지 못하면 개수와 함께 남긴다.
  */
 function addNotice(ir, code, message, count = 1) {
-    if (!count) return;
+    if (!(count > 0)) return;
     ir.notices = ir.notices || [];
     const same = ir.notices.find(notice => notice.code === code);
     if (same) same.count += count;
@@ -1868,6 +1869,21 @@ async function extractDocxImage(pNode, relsMap, zip, counter) {
     };
 }
 
+/** 차트는 값 표로, 스마트아트는 글 목록으로 바꾼다. 읽지 못하면 null. */
+async function extractDocxObject(drawing, context) {
+    const graphic = Array.from(drawing.getElementsByTagName('*')).find(el => el.localName === 'graphicData');
+    const kind = /\/(chart|diagram)$/.exec(docxAttr(graphic, 'uri', ''))?.[1];
+    const ref = kind && Array.from(graphic.childNodes).find(node => node.nodeType === 1);
+    const rId = ref && (kind === 'chart' ? ref.getAttributeNS(DOCX_NS_R, 'id') || ref.getAttribute('r:id') : ref.getAttributeNS(DOCX_NS_R, 'dm') || ref.getAttribute('r:dm'));
+    const target = rId && context.relsMap?.[rId]?.target;
+    const file = target && context.zip.file(target.startsWith('/') ? target.slice(1) : `word/${target}`);
+    if (!file) return null;
+    try {
+        const doc = new DOMParser().parseFromString(await file.async('string'), 'application/xml');
+        return kind === 'chart' ? chartToBlocks(doc) : diagramToBlocks(doc);
+    } catch (_) { return null; }
+}
+
 /** 한 문단에 그림이 여러 개 있어도 모두 옮긴다. 정렬은 문단 정렬을 따른다. */
 async function extractDocxParagraphImages(pNode, context) {
     const blocks = [];
@@ -1876,6 +1892,13 @@ async function extractDocxParagraphImages(pNode, context) {
         // 글상자 안의 그림이 바깥 drawing과 함께 두 번 잡히지 않게 한다.
         && !Array.from(el.getElementsByTagName('*')).some(inner => inner.localName === 'drawing'));
     for (const drawing of drawings) {
+        const object = await extractDocxObject(drawing, context);
+        if (object) {
+            context.imageCounter.objects = [...(context.imageCounter.objects || []), ...object];
+            context.imageCounter.converted = (context.imageCounter.converted || 0) + 1;
+            blocks.push(...object);
+            continue;
+        }
         const block = await extractDocxImage(drawing, context.relsMap || {}, context.zip, context.imageCounter.value);
         if (block?.type !== 'image' && Array.from(drawing.getElementsByTagName('*')).some(el => el.localName === 'blip')) {
             context.imageCounter.lost = (context.imageCounter.lost || 0) + 1;
@@ -2200,7 +2223,14 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
     addNotice(ir, 'IMAGE_NOT_EMBEDDED', IMAGE_LOST_MESSAGE, imageCounter.lost || 0);
     addNotice(ir, 'TEXT_BOX_FLATTENED', '글상자의 글을 본문 문단으로 옮겼습니다. 글상자의 위치와 테두리는 옮기지 않으니 글의 순서를 확인해 주세요.', textBoxes);
     addNotice(ir, 'EQUATION_KEPT_AS_TEXT', '한글 수식으로 바꾸지 못한 수식은 한 줄 글자로 남겼습니다. 원본과 견주어 확인해 주세요.', keptMath);
-    addNotice(ir, 'DOCX_OBJECT_SKIPPED', '차트와 스마트아트는 옮기지 못했습니다. 워드에서 그림으로 바꿔 넣은 뒤 다시 변환해 주세요.', lostObjects);
+    addNotice(ir, 'DOCX_OBJECT_FLATTENED', '차트는 값 표로, 스마트아트는 글 목록으로 옮겼습니다. 모양이 필요하면 워드에서 그림으로 바꿔 넣은 뒤 다시 변환해 주세요.', imageCounter.converted || 0);
+    addNotice(ir, 'DOCX_OBJECT_SKIPPED', '옮기지 못한 차트나 스마트아트가 있습니다. 워드에서 그림으로 바꿔 넣은 뒤 다시 변환해 주세요.', lostObjects - (imageCounter.converted || 0));
+    // 차트에서 만든 표까지 세어야 다른 표가 사라졌을 때 가려지지 않는다.
+    for (const table of (imageCounter.objects || []).filter(block => block.type === 'table')) {
+        ir.audit.metrics.tables += 1;
+        ir.audit.metrics.rows += table.rows.length + 1;
+        ir.audit.metrics.cells += (table.rows.length + 1) * table.header.length;
+    }
 
     // 연속된 _list_item 블록 → list 블록으로 묶기
     ir.blocks = groupDocxListItems(ir.blocks);

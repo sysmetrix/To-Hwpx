@@ -77,6 +77,28 @@ async function buildDocx({ boxesAndMath = false } = {}) {
   return zip.generateAsync({ type: 'nodebuffer' });
 }
 
+/** 차트 둘(여러 단계 항목·분산형)과 조직도, 읽을 수 없는 새 형식 차트 하나, 표 하나 */
+async function buildObjectDocx() {
+  const draw = (uri, inner) => `<w:p><w:r><w:drawing><wp:inline><wp:extent cx="360000" cy="360000"/><wp:docPr id="1" name="o"/><a:graphic><a:graphicData uri="${uri}">${inner}</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
+  const DRAW = 'http://schemas.openxmlformats.org/drawingml/2006';
+  const points = (kind, values, format = '') => `<c:${kind}Cache>${format ? `<c:formatCode>${format}</c:formatCode>` : ''}<c:ptCount val="${values.length}"/>${values.map((v, i) => (v === null ? '' : `<c:pt idx="${i}"><c:v>${v}</c:v></c:pt>`)).join('')}</c:${kind}Cache>`;
+  const name = text => `<c:tx><c:strRef>${points('str', [text])}</c:strRef></c:tx>`;
+  const chart = inner => `${HEAD}<c:chartSpace xmlns:c="${DRAW}/chart" xmlns:a="${DRAW}/main"><c:chart>${inner}</c:chart></c:chartSpace>`;
+  const levels = '<c:cat><c:multiLvlStrRef><c:multiLvlStrCache><c:ptCount val="3"/><c:lvl><c:pt idx="0"><c:v>상</c:v></c:pt><c:pt idx="1"><c:v>하</c:v></c:pt><c:pt idx="2"><c:v>상</c:v></c:pt></c:lvl><c:lvl><c:pt idx="0"><c:v>2025</c:v></c:pt><c:pt idx="2"><c:v>2026</c:v></c:pt></c:lvl></c:multiLvlStrCache></c:multiLvlStrRef></c:cat>';
+  const pt = (id, text, type = '') => `<dgm:pt modelId="${id}"${type ? ` type="${type}"` : ''}><dgm:t><a:p><a:r><a:t>${text}</a:t></a:r></a:p></dgm:t></dgm:pt>`;
+  const link = (from, to, order, type = '') => `<dgm:cxn srcId="${from}" destId="${to}" srcOrd="${order}"${type ? ` type="${type}"` : ''}/>`;
+  const zip = await JSZip.loadAsync(await buildDocx());
+  zip.file('word/_rels/document.xml.rels', rels([['rId1', 'chart', 'charts/c1.xml'], ['rId2', 'chart', '/word/charts/c2.xml'], ['rId3', 'diagramData', 'diagrams/d.xml'], ['rId4', 'chartEx', 'charts/x.xml']]));
+  zip.file('word/charts/c1.xml', chart(`<c:title><c:tx><c:rich><a:p><a:r><a:t>연도별 </a:t></a:r><a:r><a:t>실적</a:t></a:r></a:p></c:rich></c:tx></c:title><c:plotArea><c:barChart>
+    <c:ser>${name('달성률')}${levels}<c:val><c:numRef>${points('num', ['0.4275', null, '1'], '0.0%')}</c:numRef></c:val></c:ser>
+    <c:ser>${name('금액')}${levels}<c:val><c:numRef>${points('num', ['1234567', '4.4000000000000004', '-3'])}</c:numRef></c:val></c:ser></c:barChart></c:plotArea>`));
+  zip.file('word/charts/c2.xml', chart(`<c:plotArea><c:scatterChart><c:ser>${name('측정')}<c:xVal><c:numRef>${points('num', ['46000'], 'yyyy\\-mm\\-dd')}</c:numRef></c:xVal><c:yVal><c:numRef>${points('num', ['1234.5'], '#,##0.00')}</c:numRef></c:yVal></c:ser></c:scatterChart></c:plotArea>`));
+  zip.file('word/diagrams/d.xml', `${HEAD}<dgm:dataModel xmlns:dgm="${DRAW}/diagram" xmlns:a="${DRAW}/main"><dgm:ptLst>${pt(0, '', 'doc')}${pt(3, '둘째 부서')}${pt(1, '대표')}${pt(2, '첫 부서')}${pt(9, '선 글자', 'parTrans')}</dgm:ptLst><dgm:cxnLst>${link(0, 1, 0)}${link(1, 3, 1)}${link(1, 2, 0)}${link(1, 9, 0, 'presOf')}</dgm:cxnLst></dgm:dataModel>`);
+  const W_R = `xmlns:r="${REL}"`;
+  zip.file('word/document.xml', `${HEAD}<w:document ${W}><w:body>${draw(`${DRAW}/chart`, `<c:chart xmlns:c="${DRAW}/chart" r:id="rId1"/>`)}${draw(`${DRAW}/chart`, `<c:chart xmlns:c="${DRAW}/chart" r:id="rId2"/>`)}${draw(`${DRAW}/diagram`, `<dgm:relIds xmlns:dgm="${DRAW}/diagram" r:dm="rId3"/>`)}${draw('http://schemas.microsoft.com/office/drawing/2014/chartex', '<cx:chart xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex" r:id="rId4"/>')}</w:body></w:document>`);
+  return zip.generateAsync({ type: 'nodebuffer' });
+}
+
 async function buildXlsx() {
   const s = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
   const cell = (ref, text) => `<c r="${ref}" t="inlineStr"><is><t>${text}</t></is></c>`;
@@ -163,6 +185,16 @@ async function main() {
     check(['TEXT_BOX_FLATTENED', 'EQUATION_KEPT_AS_TEXT'].every(code => codes(ir).includes(code)), 'DOCX 글상자·수식 알림', JSON.stringify(ir.notices));
     check(ir.blocks.filter(b => b.type === 'image').length === 2, 'DOCX 한 문단의 그림 2개', flat.slice(0, 900));
     check(JSON.stringify(ir).includes('기본머리글') && !JSON.stringify(ir).includes('첫쪽전용머리글'), 'DOCX 기본 머리글 선택');
+
+    ir = await parse('o.docx', await buildObjectDocx());
+    const charts = ir.blocks.filter(b => b.type === 'table');
+    check(has(ir, '[차트] 연도별 실적') && JSON.stringify(charts[0]?.header) === '["항목","달성률","금액"]'
+      && JSON.stringify(charts[0].rows) === '[["2025 / 상","42.8%","1234567"],["2025 / 하","","4.4"],["2026 / 상","100.0%","-3"]]', 'DOCX 차트를 표시 형식대로 값 표로', JSON.stringify(charts[0]));
+    check(JSON.stringify([charts[1]?.header, charts[1]?.rows]) === '[["X 값","측정"],[["2025-12-09","1,234.50"]]]', 'DOCX 분산형 차트의 날짜와 쉼표', JSON.stringify(charts[1]));
+    const chartList = ir.blocks.find(b => b.type === 'list');
+    check(JSON.stringify(chartList?.items.map(item => [item.text, item.level])) === '[["대표",0],["첫 부서",1],["둘째 부서",1]]', 'DOCX 스마트아트를 상하 관계대로', JSON.stringify(chartList));
+    const objectNotice = code => ir.notices?.find(n => n.code === code)?.count;
+    check(objectNotice('DOCX_OBJECT_FLATTENED') === 3 && objectNotice('DOCX_OBJECT_SKIPPED') === 1 && ir.audit.metrics.tables === 2 && ir.audit.metrics.rows === 6, 'DOCX 바꾼 것과 빠진 것을 따로 알림', JSON.stringify([ir.notices, ir.audit.metrics]));
 
     // ── XLSX ──
     const xlsx = await buildXlsx();
