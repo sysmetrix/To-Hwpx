@@ -134,7 +134,7 @@ function normalizeBodySectPr(document, issueCounts, repairCounts) {
     }
 }
 
-function collectMetrics(document) {
+export function collectMetrics(document) {
     const count = localName => document.getElementsByTagNameNS(WORDPROCESSINGML_NS, localName).length;
     // mc:Fallback은 같은 내용의 구형 사본이다. 두 번 세면 멀쩡한 문서를 손실로 판정한다.
     const inFallback = node => {

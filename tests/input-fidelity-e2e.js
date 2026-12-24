@@ -22,6 +22,7 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
   '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.wasm': 'application/wasm' };
 const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" xmlns:v="urn:schemas-microsoft-com:vml"';
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const { makeHiddenDocx } = require('./docx-samples.js');
 const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 const PNG_WIDE = Buffer.from(PNG);
@@ -224,6 +225,16 @@ async function main() {
     check(['TEXT_BOX_FLATTENED', 'EQUATION_KEPT_AS_TEXT'].every(code => codes(ir).includes(code)), 'DOCX 글상자·수식 알림', JSON.stringify(ir.notices));
     check(ir.blocks.filter(b => b.type === 'image').length === 2, 'DOCX 한 문단의 그림 2개', flat.slice(0, 900));
     check(ir.header === '기본머리글' && ir.firstPage?.header === '첫쪽전용머리글' && !JSON.stringify(ir.blocks).includes('머리글'), 'DOCX 기본 머리글과 첫 쪽 머리글 구분');
+
+    // 숨긴 글: 본문·제목·목록·칸·각주·주석·머리글 어디에서도 새지 않아야 한다.
+    ir = await parse('hidden.docx', await makeHiddenDocx());
+    check(!/비밀/.test(JSON.stringify(ir)), 'DOCX 숨긴 글이 새지 않음', JSON.stringify(ir));
+    const visibleText = ir.blocks.map(b => b.text || (b.items || b.runs || []).map(run => run.text).join(b.items ? '/' : '')).filter(Boolean).map(text => text.trim());
+    check(visibleText.join('|') === '제목|앞 보이는 표시 목차 글 뒤|스타일을 푼 글|첫째/둘째|각주가 있는 글|필드 결과' && ir.header === '머리글' && has(ir, '각주 내용') && has(ir, '검토자: 메모'), 'DOCX 숨기지 않은 글은 그대로', JSON.stringify([visibleText, ir.header]));
+    const hiddenTable = ir.blocks.find(b => b.type === 'table');
+    check(hiddenTable.rows.length === 1 && hiddenTable.header[1].blocks.length === 1 && !hiddenTable.header[0].color && hiddenTable.rows[0].map(c => c.text).join() === ',끝 칸'
+      && ir.audit.metrics.rows === 2 && ir.audit.metrics.cells === 4 && ir.audit.metrics.lineBreaks === 0, 'DOCX 숨긴 행과 문단은 자리도 남기지 않음', JSON.stringify([hiddenTable, ir.audit.metrics]));
+    check(codes(ir).join() === 'HIDDEN_TEXT_SKIPPED' && ir.notices[0].count > 5, 'DOCX 숨긴 글을 뺐다고 알림', JSON.stringify(ir.notices));
 
     ir = await parse('o.docx', await buildObjectDocx());
     const charts = ir.blocks.filter(b => b.type === 'table');

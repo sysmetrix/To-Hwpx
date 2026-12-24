@@ -10,6 +10,7 @@ const { withConverter, ROOT } = require('./lib/browser-convert.js');
 const { makeEmf, makeWmf, makePictureDocx } = require('../tests/metafile-samples.js');
 const epub = require('../tests/make-epub-fixtures.js');
 const { makeRichOdt, packOdt } = require('../tests/odt-samples.js');
+const { makeHiddenDocx } = require('../tests/docx-samples.js');
 
 const DIRS = ['qa/fixtures', 'tests/fixtures', 'tests/fixtures/fidelity', 'samples'];
 const EXT = /\.(md|html|docx|odt|rtf|pptx|xlsx|ipynb|csv|txt|json|epub)$/;
@@ -45,6 +46,7 @@ const bytesToText = (_, value) => (value instanceof Uint8Array ? { u8: Buffer.fr
         'OEBPS/d.svg': '<svg xmlns="http://www.w3.org/2000/svg"><title>쪽</title><image href="none.png"/></svg>',
     })]);
 
+    inputs.push(['docx 숨긴 글', 'docx', await makeHiddenDocx()]);
     inputs.push(['odt LibreOffice 구조', 'odt', await makeRichOdt()], ['odt 깨진 XML', 'odt', await packOdt({ content: '<a>' })]);
 
     // 코드 페이지마다 다른 글자 해독과 망가진 묶음
