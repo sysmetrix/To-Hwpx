@@ -1125,13 +1125,17 @@ function detectDelimitedTextSeparator(text) {
 //     방법: 자체 호스팅 SheetJS 0.20.3을 Web Worker에서 실행해 첫 시트 → CSV 변환
 //     악성·과대 입력이 UI를 멈추지 않도록 15초 시간 제한과 행/열/셀 한도를 둔다.
 // ─────────────────────────────────────────────────────────────────────────
-async function parseXlsx(arrayBuffer, docType = 'plain') {
+/** 시트 읽기 작업자. 브라우저는 Web Worker, Node는 core/node-input.js가 넣어 준 것을 쓴다. */
+let readSheet = readSheetInWebWorker;
+export function setSheetReader(reader) { readSheet = reader; }
+
+async function readSheetInWebWorker(arrayBuffer) {
     if (typeof Worker === 'undefined') {
         throw new Error('이 브라우저는 안전한 XLSX 처리(Web Worker)를 지원하지 않습니다. 최신 브라우저를 사용해 주세요.');
     }
 
     const workerUrl = new URL('js/xlsx-worker.js', document.baseURI);
-    const result = await new Promise((resolve, reject) => {
+    return await new Promise((resolve, reject) => {
         const worker = new Worker(workerUrl);
         const timer = setTimeout(() => {
             worker.terminate();
@@ -1140,7 +1144,7 @@ async function parseXlsx(arrayBuffer, docType = 'plain') {
         worker.addEventListener('message', event => {
             clearTimeout(timer);
             worker.terminate();
-            event.data?.ok ? resolve(event.data) : reject(new Error(event.data?.error || 'XLSX 파싱 실패'));
+            resolve(event.data || {});
         }, { once: true });
         worker.addEventListener('error', () => {
             clearTimeout(timer);
@@ -1149,7 +1153,11 @@ async function parseXlsx(arrayBuffer, docType = 'plain') {
         }, { once: true });
         worker.postMessage({ buffer: arrayBuffer }, [arrayBuffer]);
     });
+}
 
+async function parseXlsx(arrayBuffer, docType = 'plain') {
+    const result = await readSheet(arrayBuffer);
+    if (!result.ok) throw new Error(result.error || 'XLSX 파싱 실패');
     const ir = parseCsv(result.csvText, docType);
     ir.title = sanitize(result.sheetName) || 'XLSX 문서';
     addNotice(ir, 'XLSX_SHEETS_SKIPPED', `첫 번째 보이는 시트 '${sanitize(result.sheetName)}'만 옮겼습니다. 옮기지 않은 시트: ${(result.skippedSheets || []).slice(0, 5).map(sanitize).join(', ')}`, (result.skippedSheets || []).length);
@@ -1601,6 +1609,13 @@ function extractDocxInlineRuns(pNode, relsMap = {}, footnotesMap = {}, commentsM
     return runs;
 }
 
+const IMAGE_LOST_MESSAGE = '원본의 그림 일부를 옮기지 못했습니다(한글이 읽지 못하는 WMF·EMF·TIFF 형식이거나 손상된 그림). PNG로 바꿔 넣어 주세요.';
+
+/** 한글이 읽는 형식(PNG·JPG·GIF·BMP)인지 실제 바이트로 본다. 확장자만 믿으면 빈 그림이 들어간다. */
+function isEmbeddableImage(bytes) {
+    try { return !!sniffRasterImage(bytes); } catch { return false; }
+}
+
 /**
  * w:p 단락에서 이미지 블록 추출
  * wp:extent(크기), a:blip(관계 ID)를 localName으로 탐색
@@ -1651,6 +1666,7 @@ async function extractDocxImage(pNode, relsMap, zip, counter) {
     const imgFile = zip.file('word/' + target);
     if (!imgFile) return null;
     let imgData = await imgFile.async('uint8array');
+    if (ext !== 'webp' && !isEmbeddableImage(imgData)) return altText ? { type: 'para', text: `[이미지: ${altText}]` } : null;
 
     // EMU → HWPX 단위: 1 inch = 914400 EMU = 7200 HWP units → divide EMU by 127
     const cx = parseInt(extentEl ? (extentEl.getAttribute('cx') || '0') : '0', 10);
@@ -1693,6 +1709,9 @@ async function extractDocxParagraphImages(pNode, context) {
         && !Array.from(el.getElementsByTagName('*')).some(inner => inner.localName === 'drawing'));
     for (const drawing of drawings) {
         const block = await extractDocxImage(drawing, context.relsMap || {}, context.zip, context.imageCounter.value);
+        if (block?.type !== 'image' && Array.from(drawing.getElementsByTagName('*')).some(el => el.localName === 'blip')) {
+            context.imageCounter.lost = (context.imageCounter.lost || 0) + 1;
+        }
         if (!block) continue;
         if (block.type === 'image') {
             if (['center', 'right', 'left'].includes(align)) block.align = align;
@@ -1952,6 +1971,8 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
             if (block) ir.blocks.push(block);
         }
     }
+
+    addNotice(ir, 'IMAGE_NOT_EMBEDDED', IMAGE_LOST_MESSAGE, imageCounter.lost || 0);
 
     // 연속된 _list_item 블록 → list 블록으로 묶기
     ir.blocks = groupDocxListItems(ir.blocks);
@@ -2579,6 +2600,8 @@ async function extractPptxImage(picNode, relsMap, zip, slideDir, counterRef) {
         imgData = await imgFile.async('uint8array');
     } catch (_) { return null; }
 
+    if (ext !== 'webp' && !isEmbeddableImage(imgData)) return altText ? { type: 'para', text: `[이미지: ${altText}]` } : null;
+
     // EMU → HWPX 단위: 1 inch = 914400 EMU = 7200 HWP units → divide EMU by 127
     const extEl = picNode.getElementsByTagName('a:ext')[0];
     const cx = extEl ? parseInt(extEl.getAttribute('cx') || '0', 10) : 0;
@@ -2690,6 +2713,7 @@ async function collectPptxSpTreeItems(container, zip, relsMap, slideDir, imageCo
             }
         } else if (local === 'pic') {
             const result = await extractPptxImage(child, relsMap, zip, slideDir, imageCounterRef);
+            if (result?.type !== 'image') imageCounterRef.lost = (imageCounterRef.lost || 0) + 1;
             if (result?.type === 'image') items.push({ kind: 'image', image: result });
             else if (result?.type === 'para') items.push({ kind: 'para', text: result.text });
         } else if (local === 'grpSp') {
@@ -2851,6 +2875,7 @@ async function parsePptx(arrayBuffer, docType = 'plain') {
 
         if (notesText) ir.blocks.push({ type: 'para', text: `[발표자 노트] ${notesText}` });
     }
+    addNotice(ir, 'IMAGE_NOT_EMBEDDED', IMAGE_LOST_MESSAGE, imageCounterRef.lost || 0);
 
     return ir;
 }
@@ -3463,17 +3488,17 @@ export async function fileToIR(file, docType = 'plain') {
         throw new Error(`파일 크기 초과: ${(file.size / 1024 / 1024).toFixed(1)}MB (최대 ${maxMb}MB)`);
     }
 
-    // accept 타입에 따라 파일 읽기 방법 선택
-    if (parser.accept === 'text') {
-        const text = decodeTextBuffer(await file.arrayBuffer());
-        const ir = parser.async ? await parser.fn(text, docType) : parser.fn(text, docType);
-        return (ext === 'md' || ext === 'markdown' || ext === 'ipynb')
-            ? await resolveMarkdownAssets(ir, ext === 'ipynb' ? 'ipynb' : 'md')
-            : ir;
-    } else {
-        const buffer = await file.arrayBuffer();
-        return parser.async ? await parser.fn(buffer, docType) : parser.fn(buffer, docType);
-    }
+    const ir = await parseBytes(ext, await file.arrayBuffer(), docType);
+    return (ext === 'md' || ext === 'markdown' || ext === 'ipynb')
+        ? await resolveMarkdownAssets(ir, ext === 'ipynb' ? 'ipynb' : 'md')
+        : ir;
+}
+
+/** 바이트 → IR. 그림 주소는 아직 풀지 않는다(웹앱과 Node가 다르게 푼다). */
+export async function parseBytes(ext, buffer, docType = 'plain') {
+    const parser = PARSERS[ext];
+    if (!parser) throw new Error(`지원하지 않는 형식: .${ext}`);
+    return await parser.fn(parser.accept === 'text' ? decodeTextBuffer(buffer) : buffer, docType);
 }
 
 // golden test의 page.evaluate()에서 전역 접근이 필요한 함수만 노출(과도기 — 추후 제거 예정)

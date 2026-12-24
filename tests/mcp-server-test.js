@@ -227,7 +227,7 @@ function startServer() {
         note(/유지 1 · 개정 1 · 신설 0 · 삭제 1/.test(cmpText), '⑦ 대비 집계 정확',
             (cmpText.match(/유지[^\n]*/) || [''])[0]);
         // 현행 기준 정렬이라는 한계를 에이전트에게 알린다
-        note(/현행 순서를 기준으로/.test(cmpText) && /문단 단위 비교/.test(cmpText),
+        note(/현행 순서를 기준으로/.test(cmpText) && /조·항·호 단위로 비교/.test(cmpText),
             '⑦ 대비표 한계를 명시');
 
         if (fs.existsSync(cmpOut)) {
@@ -241,6 +241,22 @@ function startServer() {
             name: 'make_comparison_table', arguments: { current: '', revised: '' },
         });
         note(cmpBad.result?.isError === true, '⑦ 빈 입력 거절');
+
+        // 파일로 비교 — 한쪽을 두 가지로 주거나 빼면 거절
+        const oldFile = path.join(TMP, '현행.txt');
+        fs.writeFileSync(oldFile, '제1조(목적) 가\n\n1. 하나\n2. 둘\n');
+        const byFile = await s.request('tools/call', { name: 'make_comparison_table', arguments: { currentPath: oldFile, revised: '제1조(목적) 가\n1. 하나\n2. 셋' } });
+        note(/유지 2 · 개정 1 · 신설 0 · 삭제 0/.test(byFile.result?.content?.[0]?.text || ''), '⑦ 현행을 파일로 받아 비교', (byFile.result?.content?.[0]?.text || '').match(/유지[^\n]*/)?.[0]);
+        const twice = await s.request('tools/call', { name: 'make_comparison_table', arguments: { current: '가', currentPath: oldFile, revised: '나' } });
+        note(twice.result?.isError === true, '⑦ 본문과 파일을 함께 주면 거절');
+
+        // ⑦-e file_to_hwpx
+        const fileOut = path.join(TMP, 'file.hwpx');
+        const byDocx = await s.request('tools/call', { name: 'file_to_hwpx', arguments: { path: path.join(ROOT, 'tests/fixtures/sample.xlsx'), outputPath: fileOut } });
+        note(byDocx.result?.isError === false && byDocx.result.structuredContent.tables === 1 && fs.existsSync(fileOut), '⑦ file_to_hwpx로 엑셀 변환', (byDocx.result?.content?.[0]?.text || '').slice(0, 60));
+        note(byDocx.result?.structuredContent?.notices?.some(n => n.code === 'XLSX_SHEETS_SKIPPED'), '⑦ 옮기지 않은 시트를 알림');
+        const oldHwp = await s.request('tools/call', { name: 'file_to_hwpx', arguments: { path: 'x.hwp' } });
+        note(oldHwp.result?.isError === true && /HWPX로 저장/.test(oldHwp.result.content[0].text), '⑦ 구형 HWP는 대안과 함께 거절');
 
         // ⑦-d draft_official_document — 공식 서식이 아님을 반드시 말해야 한다
         const skOut = path.join(TMP, 'skeleton.hwpx');

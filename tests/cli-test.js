@@ -9,7 +9,7 @@
  * 검사 항목
  *   ① 정상 변환: 파일 생성 + 종료 코드 0
  *   ② CLI 산출물이 브라우저 산출물과 같은 크기(코어 동등성의 파이프라인 확인)
- *   ③ 미지원 확장자: 종료 코드 1 + 이유와 대안을 함께 말함
+ *   ③ DOCX·XLSX는 웹앱과 같은 파서로 변환, 구형 HWP는 거절: 종료 코드 1 + 이유와 대안을 함께 말함
  *   ④ 없는 파일: 종료 코드 1
  *   ⑤ 잘못된 옵션 값: 종료 코드 2(사용자 입력 오류)
  *   ⑥ --out과 여러 입력 동시 사용 거절
@@ -62,10 +62,25 @@ function run(args) {
         note(mime.trim() === 'application/hwp+zip', '② mimetype 내용', mime.trim());
     }
 
-    // ③ 미지원 확장자 — 이유 + 대안을 말하고 실패로 끝나야 한다
-    const r3 = run(['qa/fixtures/sample.docx', '--out-dir', TMP]);
-    note(r3.code === 1, '③ 미지원 확장자 종료 코드 1', `code=${r3.code}`);
-    note(/지원하지 않습니다/.test(r3.err) && /웹앱을 사용하세요/.test(r3.err),
+    // ③ DOCX — 원본 용지·여백을 따르고, --paper를 주면 그 값을 쓴다
+    const pageOf = async file => /<hp:pagePr\b[^>]*>/.exec(await (await JSZip.loadAsync(fs.readFileSync(file))).file('Contents/section0.xml').async('string'))[0];
+    const docx = path.join(TMP, 'docx.hwpx'), docxA3 = path.join(TMP, 'docx-a3.hwpx');
+    const r3a = run(['tests/fixtures/docx-fidelity.docx', '-o', docx]);
+    const r3b = run(['tests/fixtures/docx-fidelity.docx', '-o', docxA3, '--paper', 'A3']);
+    note(r3a.code === 0 && r3b.code === 0, '③ DOCX 변환', (r3a.err + r3b.err).trim());
+    if (r3a.code === 0 && r3b.code === 0) {
+        const [own, forced] = [await pageOf(docx), await pageOf(docxA3)];
+        const { readDocument } = await import('../js/core/node-input.js');
+        const { pageSetup } = await readDocument(path.join(ROOT, 'tests/fixtures/docx-fidelity.docx'));
+        note(own.includes(`width="${pageSetup.widthHwp}"`), '③ 원본 용지를 따름', own.slice(0, 80));
+        note(forced.includes('width="84188"') || forced.includes('width="84189"'), '③ --paper가 우선', forced.slice(0, 80));
+    }
+    // 구형 HWP — 이유 + 대안을 말하고 실패로 끝나야 한다
+    const oldHwp = path.join(TMP, 'old.hwp');
+    fs.writeFileSync(oldHwp, 'x');
+    const r3 = run([oldHwp, '--out-dir', TMP]);
+    note(r3.code === 1, '③ 받지 않는 확장자 종료 코드 1', `code=${r3.code}`);
+    note(/읽지 않습니다/.test(r3.err) && /웹앱을 사용/.test(r3.err),
         '③ 이유와 대안을 함께 안내');
     // CLI는 스크립트가 소비한다. Node 런타임 경고가 stderr에 섞이면 오류 파싱이 깨진다.
     note(!/MODULE_TYPELESS_PACKAGE_JSON|ExperimentalWarning/.test(r1.err + r3.err),

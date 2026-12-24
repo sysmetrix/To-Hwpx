@@ -6,7 +6,7 @@ AX Challenger 2026 프로젝트로 제작된 브라우저에서 바로 실행되
 
 **재해복구 미러:** https://sysmetrix.github.io/To-Hwpx/
 
-**직전 화면(v4.22.5):** https://sysmetrix.github.io/To-Hwpx/legacy/v4.22.5/
+**직전 화면(v4.22.6):** https://sysmetrix.github.io/To-Hwpx/legacy/v4.22.6/
 
 ---
 
@@ -76,7 +76,7 @@ node js/core/cli.js 신청서.hwpx --fill 값.json -o 작성본.hwpx   # 누름�
 node js/core/cli.js --help
 ```
 
-지원 입력은 `.md` `.markdown` `.csv` `.tsv` `.txt` `.json` `.pdf`입니다. HTML·DOCX·PPTX·XLSX·IPYNB·HWP는 DOM이나 추가 엔진이 필요해 아직 웹앱에서만 변환합니다. CLI는 그런 입력을 **조용히 다르게 처리하지 않고 이유를 말하며 거절**합니다.
+지원 입력은 `.md` `.txt` `.csv` `.tsv` `.json` `.html` `.ipynb` `.docx` `.pptx` `.xlsx` `.xls` `.pdf`입니다. 웹앱과 같은 파서로 읽으며, 같은 결과인지는 `npm run test:input-parity`가 검사합니다. `.docx`는 원본의 용지·여백·글자 크기를 따르고 `--paper`·`--size`·`--template`을 주면 그 값을 씁니다. 구형 `.hwp`는 웹앱에서만 읽습니다.
 
 이미 있는 결과 파일은 덮어쓰지 않습니다. 바꾸려면 `--force`를 붙이세요. Markdown의 상대 경로 그림은 문서와 같은 폴더(하위 폴더 포함)에서만 읽고, 인터넷 그림은 내려받지 않습니다. 넣지 못한 그림은 표준 오류로 알립니다. `--verify`는 `.hwpx`의 구조만 검사합니다.
 
@@ -102,9 +102,9 @@ node js/core/cli.js 개정안.txt --diff 현행.txt -o 신구조문대비표.hwp
 node js/core/cli.js 개정안.txt --diff 현행.txt --changed-only
 ```
 
-현행 순서를 기준으로 정렬하고, 새 항목은 현행 칸에 `<신설>`, 없앤 항목은 개정안 칸에 `<삭제>`로 표시합니다. 조문 번호(`제N조`)가 같으면 같은 조문의 개정으로 짝짓습니다.
+현행 순서를 기준으로 정렬하고, 새 항목은 현행 칸에 `<신설>`, 없앤 항목은 개정안 칸에 `<삭제>`로 표시합니다. 고친 낱말에는 밑줄을 긋습니다. DOCX·PDF 등 다른 입력 파일도 비교할 수 있습니다.
 
-**문단 단위 비교입니다.** 조·항·호 단위 대비는 하지 않습니다.
+`제N조`가 있으면 조·항·호·목 단위로, 없으면 문단 단위로 비교합니다. 번호와 내용을 함께 보므로 중간에 호가 들어가 뒤의 번호가 밀려도 같은 호끼리 놓입니다. 짝이 애매한 곳은 틀릴 수 있으니 확인하고 쓰세요.
 
 ### MCP 서버
 
@@ -123,8 +123,9 @@ AI 에이전트가 한/글 설치 없이 HWPX를 만들 수 있습니다.
 | `markdown_to_hwpx` | Markdown → HWPX |
 | `text_to_hwpx` | TXT·CSV/TSV·JSON → HWPX |
 | `ir_to_hwpx` | 공통 IR(JSON)을 직접 렌더 — 정밀 제어용 |
+| `file_to_hwpx` | DOCX·XLSX·PPTX·HTML·IPYNB·MD·TXT·CSV·JSON 파일 → HWPX |
 | `pdf_to_hwpx` | PDF → HWPX. 구조를 좌표에서 추론하며 근거를 함께 반환 |
-| `make_comparison_table` | 현행·개정안 → 신구조문대비표 HWPX |
+| `make_comparison_table` | 현행·개정안(본문 또는 파일) → 신구조문대비표 HWPX. 조·항·호 단위 |
 | `draft_official_document` | 공문 초안 골격(두문·본문·결문) HWPX. 공식 별지 서식의 복제는 아님 |
 | `list_form_fields` | 양식의 누름틀 이름·안내문·현재 값을 보여 줌 |
 | `fill_form` | 누름틀에 글을 넣어 새 HWPX로 저장. 나머지 내용은 그대로 |

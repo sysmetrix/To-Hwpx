@@ -10,6 +10,35 @@
   },
   "phases": [
     {
+      "id": "phase-15",
+      "name": "명령줄·AI 도구의 입력 확대와 조·항·호 대비표",
+      "status": "done",
+      "versions": [
+        "4.22.7"
+      ],
+      "prs": [
+        185
+      ],
+      "goal": "웹앱에서만 되던 형식을 같은 파서로 어디서나 읽고, 대비표를 규정의 구조대로 만든다.",
+      "items": [
+        {
+          "title": "CLI·MCP·스킬에서 DOCX·HTML·PPTX·XLSX·IPYNB 입력",
+          "status": "done",
+          "note": "파서를 복제하지 않고 Node용 DOM(xml-lite·parse5)을 끼웠다. test:input-parity가 브라우저와 같은 IR인지 대조한다."
+        },
+        {
+          "title": "왕복 검사를 DOCX·HTML·PPTX·XLSX·IPYNB까지 확장",
+          "status": "done",
+          "note": "10개에서 24개로."
+        },
+        {
+          "title": "조·항·호·목 단위 신구조문대비표",
+          "status": "done",
+          "note": "번호와 내용을 함께 보고 짝지어 호가 밀려도 같은 호끼리 놓인다. 고친 낱말에 밑줄."
+        }
+      ]
+    },
+    {
       "id": "phase-14",
       "name": "스킬·MCP 정리",
       "status": "done",
@@ -550,9 +579,9 @@
           "note": "공식 별지 서식의 복제가 아니다. 그 사실을 결과에 항상 적고 MCP 테스트가 안내의 존재를 검사한다."
         },
         {
-          "title": "IR 확장 (각주·미주·다단·구역별 머리말/꼬리말)",
+          "title": "IR 확장 (다단·구역별 머리말/꼬리말)",
           "status": "planned",
-          "note": "각주는 이미 지원(GFM 각주 → HWPX 각주 컨트롤). 미주·다단·구역별 머리말/꼬리말은 미착수."
+          "note": "각주(4.22.1), 미주·기본 머리글/쪽 번호(4.22.2)는 끝났다. 다단과 구역마다 다른 머리말은 미착수."
         }
       ]
     }
@@ -617,6 +646,12 @@
       "label": "내보내기 화면",
       "since": "4.22.5",
       "checks": "결과 카드의 HWP·PDF 내보내기 · A4 세로와 A3 가로 인쇄 크기 · 쪽 나눔"
+    },
+    {
+      "script": "test:input-parity",
+      "label": "입력 동등성(브라우저 ≡ Node)",
+      "since": "4.22.7",
+      "checks": "같은 파일을 웹앱과 명령줄이 같은 IR로 읽는지. HTML 오류 복구 포함 48개 표본."
     },
     {
       "script": "test:core",
@@ -697,52 +732,17 @@
   ],
   "candidates": [
     {
-      "title": "조·항·호 단위 신구조문대비표",
-      "value": "high",
-      "effort": "high",
-      "note": "현재는 문단 단위다. 조·항·호 대비는 법령 구조 파싱이 따로 필요하고, 문단 비교로 흉내내면 조문 번호가 어긋난 표가 나온다.",
-      "blockedBy": "법령 구조(조/항/호/목) 파서"
-    },
-    {
-      "title": "CLI에서 HTML · DOCX · PPTX · XLSX 지원",
-      "value": "high",
-      "effort": "mid",
-      "note": "지금은 웹앱에서만 변환된다. Node에 DOM(linkedom 등)과 SheetJS를 들이면 가능하지만 공급망이 늘어난다. 반쯤 지원해서 조용히 다른 결과를 내는 것보다 지금처럼 거절하는 편이 낫다는 판단이 아직 유효한지 재검토 필요.",
-      "blockedBy": "Node용 DOM 선택과 vendor 정책 결정"
-    },
-    {
-      "title": "왕복 게이트를 DOCX · HTML · PPTX까지 확장",
-      "value": "high",
-      "effort": "mid",
-      "note": "현재 왕복 검사는 DOM 비의존 포맷(MD·CSV·JSON·TXT)만 돈다. 가장 복잡한 DOCX가 왕복 검증 밖에 있다. 위 항목이 풀리면 자동으로 가능해진다.",
-      "blockedBy": "CLI 포맷 확장"
-    },
-    {
-      "title": "표 안 링크",
-      "value": "mid",
-      "effort": "mid",
-      "note": "현재 buildCellBlockContent()가 href를 명시적으로 끄는 계약상 미지원 항목이다. 공용 cell run 계약을 먼저 설계해야 한다.",
-      "blockedBy": "공용 cell run 계약 설계"
-    },
-    {
-      "title": "PDF 그림 추출",
-      "value": "mid",
-      "effort": "high",
-      "note": "현재 PDF에서 글자만 가져온다. getOperatorList로 이미지를 꺼낼 수 있으나 좌표·크기·중복 판정이 까다롭고, 잘못하면 배경 도형까지 그림으로 넣는다.",
-      "blockedBy": null
-    },
-    {
       "title": "npm 공개 배포 (@tohwpx/core)",
       "value": "mid",
       "effort": "low",
-      "note": "코어는 이미 분리됐고 CLI·MCP가 그것을 쓴다. 공개하면 유지보수 의무가 생기므로 왕복 게이트를 DOCX까지 넓힌 뒤가 적절하다.",
-      "blockedBy": "왕복 게이트 확장"
+      "note": "왕복 검사가 DOCX까지 넓어져 기술 조건은 갖췄다. 공개하면 유지보수 의무가 생기므로 사용자가 정한다.",
+      "blockedBy": null
     },
     {
-      "title": "IR 확장 — 미주 · 다단 · 구역별 머리말/꼬리말",
+      "title": "IR 확장 — 다단 · 구역별 머리말/꼬리말",
       "value": "mid",
       "effort": "high",
-      "note": "Phase 4 계획에 있었으나 미착수. 공문서에서 실제로 쓰이지만 hwpxlib 대조가 많이 필요하다.",
+      "note": "미주와 기본 머리말/꼬리말은 끝났다. 남은 것은 실제 문서에서 필요한 사례가 나올 때 hwpxlib와 대조해 진행한다.",
       "blockedBy": null
     },
     {

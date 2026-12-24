@@ -145,13 +145,72 @@ function pairs(ir) {
     check(pairs(bothEmpty.ir).length === 1 && /내용 없음/.test(pairs(bothEmpty.ir)[0][0]),
         '⑧ 둘 다 비면 빈 표 대신 안내 행');
 
+    // ⑨ 조·항·호 — 중간에 호를 넣어도 뒤의 호가 다른 호와 짝지어지지 않는다
+    const lawOld = `제1장 총칙
+제1조(목적) 이 규정은 문서 관리에 필요한 사항을 정함을 목적으로 한다.
+제2조(정의) 이 규정에서 쓰는 말의 뜻은 다음과 같다.
+1. "문서"란 업무상 작성한 기록을 말한다.
+2. "전자문서"란 전자적으로 작성한 문서를 말한다.
+3. "보존"이란 문서를 정해진 기간 보관하는 것을 말한다.
+제3조(보존) ① 문서의 보존기간은 3년으로 한다.
+② 다음 각 호의 문서는 영구 보존한다.
+1. 인사 기록
+가. 임용 서류
+나. 징계 서류
+2. 회계 기록
+제3조에 따른 보존은 총무부가 맡는다.
+제4조(폐기) 보존기간이 지난 문서는 폐기한다.
+부칙
+제1조(시행일) 이 규정은 2024. 1. 1.부터 시행한다.`;
+    const lawNew = lawOld
+        .replace('2. "전자문서"', '2. "공문서"란 기관이 작성하거나 접수한 문서를 말한다.\n3. "전자문서"').replace('3. "보존"', '4. "보존"')
+        .replace('3년으로', '5년으로').replace('나. 징계', '나. 휴직 서류\n다. 징계')
+        .replace('제4조(폐기)', '제4조(열람) 누구나 문서의 열람을 신청할 수 있다.\n제5조(폐기)')
+        .replace('2024. 1. 1.', '2027. 1. 1.');
+    const law = buildComparisonTable(lawOld, lawNew);
+    const lp = pairs(law.ir);
+    const rightOf = start => lp.find(([o]) => o.startsWith(start))?.[1] ?? '(없음)';
+    const leftOf = start => lp.find(([, n]) => n.startsWith(start))?.[0] ?? '(없음)';
+    check(law.report.unit === '조·항·호', '⑨ 조문이 있으면 조·항·호 단위', law.report.unit);
+    check(leftOf('2. "공문서"') === '<신설>' && rightOf('2. "전자문서"').startsWith('3. "전자문서"') && rightOf('3. "보존"').startsWith('4. "보존"'),
+        '⑨ 호 삽입 뒤에도 같은 호끼리 짝지음', rightOf('2. "전자문서"').slice(0, 24));
+    check(rightOf('제3조(보존)').includes('5년으로') && rightOf('② 다음') === '② 다음 각 호의 문서는 영구 보존한다.', '⑨ 고친 항만 개정');
+    check(leftOf('나. 휴직') === '<신설>' && rightOf('나. 징계') === '다. 징계 서류', '⑨ 목 단위 신설');
+    check(leftOf('제4조(열람)') === '<신설>' && rightOf('제4조(폐기)').startsWith('제5조(폐기)'), '⑨ 번호가 밀린 조문을 같은 조문으로 봄', rightOf('제4조(폐기)').slice(0, 20));
+    check(rightOf('제1조(시행일)').includes('2027') && rightOf('제1조(목적)').startsWith('제1조(목적)'), '⑨ 부칙 조문과 본칙 조문을 섞지 않음');
+    check(rightOf('제3조에 따른') === '제3조에 따른 보존은 총무부가 맡는다.', '⑨ 인용으로 시작하는 줄을 조문으로 보지 않음');
+    check(law.report.added === 3 && law.report.removed === 0 && law.report.changed === 6 && law.report.renumbered === 4,
+        '⑨ 집계', JSON.stringify(law.report));
+    const order = lp.map(([o]) => o).filter(o => o !== '<신설>').join('\n');
+    check(order === lawOld, '⑨ 현행 칸이 현행 원문과 순서·글자까지 같음');
+    check(lp.map(([, n]) => n).filter(n => n !== '<삭제>').join('\n') === lawNew, '⑨ 개정안 칸이 개정안 원문과 같음');
+    const back = buildComparisonTable(lawNew, lawOld).report;
+    check(back.removed === 3 && back.added === 0 && back.changed === 6, '⑨ 거꾸로 비교하면 신설이 삭제로', JSON.stringify(back));
+
+    // ⑩ 고친 낱말만 표시
+    const row = law.ir.blocks[0].rows.find(r => cellText(r[0]).startsWith('제3조(보존)'));
+    const marked = (c, key) => (c.runs || []).filter(r => r[key]).map(r => r.text).join('|');
+    check(marked(row[0], 'underline') === '3년으로' && marked(row[1], 'underline') === '5년으로' && marked(row[1], 'bold') === '5년으로' && !marked(row[0], 'bold'),
+        '⑩ 바뀐 낱말만 밑줄', `${marked(row[0], 'underline')} → ${marked(row[1], 'underline')}`);
+
+    // ⑪ 파일에서 읽은 목록의 번호가 사라지지 않는다
+    const listed = pairs(buildComparisonTable({ blocks: [{ type: 'para', text: '제1조(목적) 가' }, { type: 'list', ordered: true, items: [{ text: '하나', marker: 1 }, { text: '둘', marker: 2 }] }] },
+        '제1조(목적) 가\n1. 하나\n2. 셋').ir);
+    check(listed[1][0] === '1. 하나' && listed[2][0] === '2. 둘', '⑪ 목록 번호 유지', listed.map(p => p[0]).join(' / '));
+
+    // ⑫ 큰 규정도 짧은 시간에
+    const big = (n, change) => Array.from({ length: n }, (_, i) => `제${i + 1}조(항목${i}) ① 내용 ${i * 7919 % 10007}을 정한다.\n1. 첫째 ${i}\n2. ${change && i % 50 === 0 ? '고친' : '둘째'} ${i}`).join('\n');
+    const started = performance.now();
+    const bigReport = buildComparisonTable(big(400, false), big(400, true)).report;
+    check(bigReport.changed === 8 && bigReport.added === 0 && performance.now() - started < 10000, '⑫ 400개 조문', `${Math.round(performance.now() - started)}ms, 개정 ${bigReport.changed}`);
+
     console.log('');
     if (failures.length) {
         console.error(`신구조문대비표 게이트 실패 ${failures.length}건: ${failures.join(', ')}`);
         process.exit(1);
     }
     console.log('현행 기준 정렬과 신설·삭제 표기가 규칙대로다.');
-    console.log('※ 문단 단위 비교다. 조·항·호 단위 대비는 하지 않는다.');
+    console.log('조문이 있으면 조·항·호 단위, 없으면 문단 단위로 비교한다.');
 })().catch(err => {
     console.error('게이트 실행 실패:', err.message || err);
     process.exit(1);

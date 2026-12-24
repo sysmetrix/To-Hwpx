@@ -1,6 +1,6 @@
 ---
 name: hwpx-public-doc
-description: 한글(HWPX) 문서를 만들고, 읽고, 양식의 누름틀을 채운다. Markdown·텍스트·CSV·JSON·PDF로 공문·보고서 .hwpx를 만들 때, .hwpx 내용을 Markdown·HTML로 꺼낼 때, 신구조문대비표를 만들 때 사용. "공문 만들어줘", "HWPX로 뽑아줘", "한글 파일로", "보고서를 hwpx로", "이 한글 파일 읽어줘", "양식 채워줘" 같은 요청에서 사용.
+description: 한글(HWPX) 문서를 만들고, 읽고, 양식의 누름틀을 채운다. 워드(DOCX)·엑셀·PPT·HTML·PDF·Markdown·텍스트 파일을 .hwpx로 바꾸거나 공문·보고서를 새로 만들 때, .hwpx 내용을 Markdown·HTML로 꺼낼 때, 신구조문대비표를 만들 때 사용. "공문 만들어줘", "HWPX로 뽑아줘", "한글 파일로", "보고서를 hwpx로", "이 한글 파일 읽어줘", "양식 채워줘" 같은 요청에서 사용.
 ---
 
 # 한글(HWPX) 문서 만들기
@@ -11,7 +11,7 @@ description: 한글(HWPX) 문서를 만들고, 읽고, 양식의 누름틀을 �
 
 ## 순서
 
-1. **내용을 Markdown으로 쓴다.** 제목은 `#`, 표는 Markdown 표, 그림은 문서와 같은 폴더에 두고 상대 경로로 넣는다. 인터넷 그림은 내려받지 않는다.
+1. **원본 파일이 있으면 그대로 넣고, 새로 쓰는 글이면 Markdown으로 쓴다.** 워드·엑셀 내용을 Markdown으로 옮겨 적지 않는다. 옮기다 빠진다. 제목은 `#`, 표는 Markdown 표, 그림은 문서와 같은 폴더에 두고 상대 경로로 넣는다. 인터넷 그림은 내려받지 않는다.
 2. **만든다.**
    ```bash
    node S/scripts/tohwpx.mjs 보고서.md -o 보고서.hwpx --check
@@ -35,7 +35,8 @@ description: 한글(HWPX) 문서를 만들고, 읽고, 양식의 누름틀을 �
 | 한글 문서 읽기 | `tohwpx.mjs 공문.hwpx --to md -o 공문.md` |
 | 양식의 누름틀 보기 | `tohwpx.mjs 신청서.hwpx --fields` |
 | 누름틀 채우기 | `tohwpx.mjs 신청서.hwpx --fill 값.json -o 작성본.hwpx` |
-| 신구조문대비표 | `tohwpx.mjs 개정안.txt --diff 현행.txt -o 대비표.hwpx` |
+| 워드·엑셀·PPT·HTML·PDF 바꾸기 | `tohwpx.mjs 원본.docx -o 결과.hwpx` (엑셀은 보이는 첫 시트만) |
+| 신구조문대비표(조·항·호 단위) | `tohwpx.mjs 개정안.txt --diff 현행.txt -o 대비표.hwpx` |
 | 구조 검사 | `tohwpx.mjs 문서.hwpx --verify` |
 | 합친 칸·수식까지 직접 지정 | `tohwpx.mjs 문서.json --json-ir -o 문서.hwpx` ([IR 모양](references/ir_schema.md)) |
 
@@ -51,7 +52,8 @@ description: 한글(HWPX) 문서를 만들고, 읽고, 양식의 누름틀을 �
 
 ## 하지 않는 것
 
-- HWP(구형), DOCX, XLSX, PPTX, HTML 입력은 받지 않는다. 내용을 Markdown으로 옮겨 쓰거나 웹앱을 안내한다.
+- 구형 HWP는 받지 않는다. 한글에서 HWPX로 저장하거나 웹앱을 쓰라고 안내한다.
+- 원본의 모양을 그대로 복제하지 않는다. 글·제목·목록·표·그림을 옮기고, DOCX는 용지·여백·글자 크기도 따른다.
 - 공식 별지 서식을 그대로 복제하지 않는다. 필요하면 기관이 배포한 서식 파일을 받아 누름틀을 채운다.
 - 표나 여러 문단이 든 누름틀과 표 칸 이름(셀 필드)은 채우지 않는다.
 - 되읽기는 글·제목·목록·표·링크만 꺼낸다. 그림의 내용과 배치는 꺼내지 않는다.
