@@ -13,7 +13,7 @@
 
 // [B1 ES 모듈 Phase 1] parsers.js / hwpx.js 공개 API import
 // 자체 호스팅 JSZip/marked/XLSX는 classic <script>로 로드된 window 전역을 사용
-import { fileToIR, parseMd, parseHtml, parseTxt, parseCsv, parseJson } from './parsers.js';
+import { fileToIR, readRows, parseMd, parseHtml, parseTxt, parseCsv, parseJson } from './parsers.js';
 import { buildHwpx, isNumericCell } from './hwpx.js';
 import {
     deleteDirectInputDraft, detectDirectInput, diagnoseDirectInput, DIRECT_INPUT_LIMITS,
@@ -231,10 +231,16 @@ function initApp() {
             if (file.size > 50 * 1024 * 1024) throw new Error('50MB까지 읽을 수 있습니다.');
             return new Uint8Array(await file.arrayBuffer());
         },
+        readRoster: async file => {
+            const ext = getFileExtension(file.name);
+            if (!['xlsx', 'xls', 'csv', 'tsv'].includes(ext)) throw new Error('엑셀(XLSX·XLS)이나 CSV 명단을 넣어 주세요.');
+            if (file.size > 20 * 1024 * 1024) throw new Error('명단은 20MB까지 읽을 수 있습니다.');
+            return await readRows(ext, await file.arrayBuffer());
+        },
         validate: bytes => window.validateHwpx(bytes),
         toBlob: ensureHwpxBlob,
         safeName: sanitizeBaseName,
-        download: triggerDownload,
+        download: (url, name) => (name.endsWith('.hwpx') ? triggerDownload : triggerFileDownload)(url, name),
     });
     initConvertButton();        // 변환 시작 버튼 + Ctrl/⌘+Enter 단축키
     initKeyboardShortcuts();     // Ctrl/⌘+O 파일 선택 등 공통 단축키

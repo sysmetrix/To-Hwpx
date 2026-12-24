@@ -1196,6 +1196,28 @@ function sheetToBlocks({ rows, merges }) {
     return [{ type: 'table', header: table[0], rows: table.slice(1) }];
 }
 
+/**
+ * 명단 파일(xlsx·xls·csv·tsv) → 시트별 칸 글자. 문서로 바꾸지 않고 줄과 칸만 읽는다.
+ * 세로로 병합한 칸은 아래 줄에도 같은 글을 넣는다(부서 칸을 묶어 둔 명단).
+ * @returns {Promise<{sheets:{name:string, rows:string[][]}[], emptyFormulas:number}>}
+ */
+export async function readRows(ext, buffer) {
+    if (ext === 'csv' || ext === 'tsv') {
+        const text = decodeTextBuffer(buffer);
+        return { sheets: [{ name: '', rows: csvToRows(text, detectDelimitedTextSeparator(text)).map(row => row.map(sanitize)) }], emptyFormulas: 0 };
+    }
+    const result = await readSheet(buffer);
+    if (!result.ok) throw new Error(result.error || '엑셀 파일을 읽지 못했습니다.');
+    const sheets = result.sheets.map(({ name, rows, merges }) => {
+        const cells = rows.map(row => Array.from(row, cell => sanitize(cell ?? '')));
+        for (const { row, col, rowSpan } of merges) {
+            for (let r = row + 1; r < Math.min(row + rowSpan, cells.length); r++) cells[r][col] = cells[row]?.[col] ?? '';
+        }
+        return { name: sanitize(name), rows: cells };
+    });
+    return { sheets, emptyFormulas: result.emptyFormulas || 0 };
+}
+
 async function parseXlsx(arrayBuffer, docType = 'plain') {
     const result = await readSheet(arrayBuffer);
     if (!result.ok) throw new Error(result.error || 'XLSX 파싱 실패');
