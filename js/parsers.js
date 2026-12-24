@@ -21,6 +21,7 @@
 import { auditAndNormalizeDocxXml, collectMetrics } from './docx-audit.js';
 import { sniffImage, sniffMetafile, sniffRasterImage } from './image-info.js';
 import { chartToBlocks, diagramToBlocks, chartBlock, themeColors } from './docx-objects.js';
+import { readTableStyles, settleBorders, tableLookup } from './table-borders.js';
 import { latexToHwpScript, looksLikeInlineMath, mathmlToRun, mathmlToText, ommlToRun } from './equation.js';
 
 'use strict';
@@ -2441,6 +2442,7 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
     // 없으면 그런 run은 서식 없는 검은 글자로 떨어진다(실제 원본에서 콜아웃 라벨 전체가 유실됨).
     // basedOn 체인을 따라가되 순환은 방문 집합으로 끊는다.
     const styleFormatMap = {};
+    let tableStyles = null;
     const stylesFile = zip.file('word/styles.xml');
     if (stylesFile) {
         try {
@@ -2451,6 +2453,7 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
                 const value = Number(docxAttr(sz, 'val', ''));
                 return Number.isFinite(value) && value > 0 ? value : null;
             };
+            tableStyles = readTableStyles(stylesDoc);
             const rawStyleNodes = {};
             const docDefaults = stylesDoc.getElementsByTagNameNS(DOCX_NS, 'docDefaults')[0];
             let defaultHalfPoints = halfPointValue(docDefaults);
@@ -2487,6 +2490,8 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
                 const basedOnEl = docxDirectChildren(node, 'basedOn')[0];
                 const parentId = basedOnEl ? docxAttr(basedOnEl, 'val', '') : '';
                 const fmt = { ...resolveStyleFormat(parentId, seen) };
+                const ownAlign = docxParagraphAlign(node);
+                if (ownAlign) fmt.align = ownAlign;
                 const rPr = docxDirectChildren(node, 'rPr')[0];
                 if (rPr) {
                     for (const [key, tag] of [['bold', 'b'], ['italic', 'i'], ['underline', 'u'], ['strike', 'strike']]) {
@@ -2683,6 +2688,7 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
         stylesMap,
         styleColorMap,
         styleFormatMap,
+        tableStyles,
         footnotesMap,
         relsMap,
         numberingInfo,
@@ -3081,7 +3087,7 @@ function docxRunHighlight(r) {
 }
 
 /** w:p 단락 노드 → IR 블록 (텍스트 추출 + 스타일 판별 + 각주 + 목록 + 하이퍼링크) */
-function extractDocxParagraph(pNode, stylesMap = {}, footnotesMap = {}, relsMap = {}, numberingInfo = null, commentsMap = {}, styleColorMap = {}, styleFormatMap = {}) {
+function extractDocxParagraph(pNode, stylesMap = {}, footnotesMap = {}, relsMap = {}, numberingInfo = null, commentsMap = {}, styleColorMap = {}, styleFormatMap = {}, inCell = false) {
     const pStyles = pNode.getElementsByTagNameNS(DOCX_NS, 'pStyle');
     let styleId = '';
     if (pStyles.length) {
@@ -3091,8 +3097,8 @@ function extractDocxParagraph(pNode, stylesMap = {}, footnotesMap = {}, relsMap 
     }
 
     const pPrEl = pNode.getElementsByTagNameNS(DOCX_NS, 'pPr')[0];
-    // 단락 정렬 (w:pPr/w:jc)
-    const align = docxParagraphAlign(pNode);
+    // 단락 정렬 (w:pPr/w:jc). 적지 않았으면 문단 스타일의 정렬
+    const align = docxParagraphAlign(pNode) || styleFormatMap[styleId]?.align || null;
 
     // 번호 매기기(w:numPr) 확인 → _list_item 블록 반환 (groupDocxListItems에서 list로 묶임)
     if (pPrEl && numberingInfo) {
@@ -3188,10 +3194,11 @@ function extractDocxParagraph(pNode, stylesMap = {}, footnotesMap = {}, relsMap 
     // bold 런(w:b)이 단락 전체를 덮고 있으면 소제목으로 처리 (텍스트 런만 확인).
     // 단, 글자색/밑줄/취소선이 있으면 그 서식을 보존해야 하므로 heading으로 바꾸지 않고
     // 색 있는 단락(runs)으로 둔다(소제목 변환 시 색이 사라지던 문제 방지).
+    // 표 칸의 굵은 글은 항목 이름이지 소제목이 아니다.
     const textRuns = inlineRuns.filter(r => r.text);
     const allBold = textRuns.length > 0 && textRuns.every(r => r.bold);
     const hasExtFmt = textRuns.some(r => r.color || r.underline || r.strike);
-    if (allBold && !hasExtFmt) {
+    if (allBold && !hasExtFmt && !inCell) {
         return { type: 'heading', level: 3, text, ...headingScript(inlineRuns) };
     }
 
@@ -3237,7 +3244,8 @@ async function extractDocxCellBlocks(tc, context = {}) {
                 context.numberingInfo || null,
                 context.commentsMap || {},
                 context.styleColorMap || {},
-                context.styleFormatMap || {}
+                context.styleFormatMap || {},
+                true
             );
             if (paragraph) blocks.push(wrapDocxCalloutBlock(paragraph, child));
             else if (!images.length) blocks.push({ type: 'blank' });
@@ -3297,13 +3305,10 @@ function docxParagraphShd(pNode) {
     return fill.replace(/^#/, '').toUpperCase().padStart(6, '0');
 }
 
-/** 셀(w:tc) 글자색 — 셀 안 첫 번째 유효 w:color(run) → #RRGGBB | null (흰 글자 등 보존) */
-function docxCellColor(tc) {
-    for (const r of tc.getElementsByTagNameNS(DOCX_NS, 'r')) {
-        const c = docxRunColor(r);
-        if (c) return c;
-    }
-    return null;
+/** 칸 바로 안의 글 run. 중첩 표의 글은 그 표가 따로 다룬다. */
+function docxCellTextRuns(blocks) {
+    return (blocks || []).flatMap(block => (block.type === 'list' ? block.items : block.type === 'quote' ? docxCellTextRuns(block.blocks).map(run => ({ runs: [run] })) : [block]))
+        .flatMap(block => block.runs || []).filter(run => (run.text || '').trim());
 }
 
 function docxBoxMargins(parent) {
@@ -3352,6 +3357,7 @@ async function extractDocxTable(tblNode, context = {}) {
     // 1단계: 물리 행/열 원시 데이터 수집
     const rawRows = [];
     const rowMeta = [];
+    const cellNodes = [];
     let tableRowCount = 0;
     for (const tr of rowEls) {
         if (++tableRowCount % 25 === 0) await uiYield();
@@ -3360,25 +3366,12 @@ async function extractDocxTable(tblNode, context = {}) {
         for (const tc of cells) {
             const blocks = await extractDocxCellBlocks(tc, context);
             const text = sanitize(blocks.map(docxBlockText).filter(Boolean).join('\n').trim());
-            let color = docxCellColor(tc);
 
             const tcPr = docxDirectChildren(tc, 'tcPr')[0];
-            let bg = null, colSpan = 1, vMergeType = null;
-            let widthHwp = null, vertAlign = null, marginsHwp = {};
+            let bg = null, color = null, colSpan = 1, vMergeType = null;
+            let widthHwp = null, vertAlign = 'top', marginsHwp = {};
 
             if (tcPr) {
-                // 배경색 (w:tcPr/w:shd@w:fill). 순검정(000000)도 실제로 쓰이는 배지 배경색이므로
-                // auto/흰색만 "배경 없음"으로 취급한다 — 검정을 배경 없음으로 오판하면 그 위 흰
-                // 글자가 흰 바탕에 흰 글자로 안 보이게 된다.
-                const shd = tcPr.getElementsByTagNameNS(DOCX_NS, 'shd')[0];
-                if (shd) {
-                    const fill = shd.getAttributeNS(DOCX_NS, 'fill')
-                              || shd.getAttribute('w:fill')
-                              || shd.getAttribute('fill') || '';
-                    if (fill && !/^(auto|FFFFFF|ffffff)$/.test(fill)) {
-                        bg = fill.replace(/^#/, '').toUpperCase().padStart(6, '0');
-                    }
-                }
                 // 가로 병합 (w:gridSpan)
                 const gs = tcPr.getElementsByTagNameNS(DOCX_NS, 'gridSpan')[0];
                 if (gs) {
@@ -3400,17 +3393,12 @@ async function extractDocxTable(tblNode, context = {}) {
                 const tcMar = tcPr.getElementsByTagNameNS(DOCX_NS, 'tcMar')[0];
                 marginsHwp = docxBoxMargins(tcMar);
             }
-            // 셀 배경이 없는데 글자색만 흰색이면 흰 바탕에 흰 글자로 안 보이므로, 배경이 없을 때만
-            // 흰색을 버려 기본(검정)으로 폴백한다(실제 어두운 셀 배경 위 흰 글자는 bg가 있으므로 보존됨).
-            if (!bg) {
-                if (color === '#FFFFFF') color = null;
-                stripInvisibleWhiteRuns(blocks);
-            }
-            rawCells.push({ text, blocks, bg, color, colSpan, vMergeType, widthHwp, vertAlign, marginsHwp });
+            rawCells.push({ tcPr, col: rawCells.length ? rawCells.at(-1).col + rawCells.at(-1).colSpan : 0, text, blocks, bg, color, colSpan, vMergeType, widthHwp, vertAlign, marginsHwp });
         }
         rawRows.push(rawCells);
         const trPr = docxDirectChildren(tr, 'trPr')[0];
         const trHeight = trPr?.getElementsByTagNameNS(DOCX_NS, 'trHeight')[0];
+        cellNodes.push(cells);
         rowMeta.push({
             heightHwp: docxTwipToHwp(docxAttr(trHeight, 'val', '')),
             heightRule: docxAttr(trHeight, 'hRule', '') || 'auto',
@@ -3419,9 +3407,28 @@ async function extractDocxTable(tblNode, context = {}) {
         });
     }
 
+    // 테두리·바탕색·글자색은 표 스타일과 칸의 자리로 정해지므로 모든 행을 읽은 뒤에 구한다.
+    const lookAt = tableLookup(tblNode, rawRows.map((cells, r) => ({ tr: rowEls[r], cells })), context.tableStyles);
+    rawRows.forEach((cells, r) => cells.forEach((raw, index) => {
+        const look = lookAt(r, index);
+        raw.edges = look.edges;
+        raw.bg = look.fill || null;
+        raw.align = look.align || 'left';
+        const runs = docxCellTextRuns(raw.blocks);
+        // 색을 적지 않은 글자는 표 스타일의 색을 쓰고, 그것도 없으면 워드처럼 어두운 바탕에서 흰색이 된다.
+        raw.color = runs.length && runs.every(run => run.color) ? runs[0].color : look.color || (raw.bg && isDarkColor(raw.bg) ? '#FFFFFF' : null);
+        if (look.bold && !Array.from(cellNodes[r][index].getElementsByTagNameNS(DOCX_NS, 'b')).some(el => !docxFlag(el))) runs.forEach((run) => { run.bold = true; });
+        // 바탕이 없는 칸의 흰 글자는 흰 종이에서 보이지 않으므로 기본색으로 되돌린다.
+        if (!raw.bg) {
+            if (raw.color === '#FFFFFF') raw.color = null;
+            stripInvisibleWhiteRuns(raw.blocks);
+        }
+    }));
+
     // 2단계: 논리 그리드 구성 — vMerge 연속 셀은 시작 셀 rowSpan으로 합친다.
     const activeVerticalMerges = new Map();
     const outputRows = [];
+    const placed = new Map();
 
     for (let r = 0; r < rawRows.length; r++) {
         const outRow = [];
@@ -3433,6 +3440,8 @@ async function extractDocxTable(tblNode, context = {}) {
                 const startCell = activeVerticalMerges.get(logicalCol);
                 if (startCell && !extendedThisRow.has(startCell)) {
                     startCell.rowSpan++;
+                    // 세로로 합친 칸의 아래 선은 마지막 칸에 적혀 있다.
+                    Object.assign(placed.get(startCell), { rowSpan: startCell.rowSpan, edges: { ...placed.get(startCell).edges, bottom: raw.edges.bottom } });
                     extendedThisRow.add(startCell);
                 }
             } else {
@@ -3442,6 +3451,7 @@ async function extractDocxTable(tblNode, context = {}) {
                     blocks: raw.blocks,
                     colSpan: raw.colSpan,
                     rowSpan: 1,
+                    align: raw.align,
                 };
                 if (raw.bg) cell.bg = raw.bg;
                 if (raw.color) cell.color = raw.color;
@@ -3453,12 +3463,14 @@ async function extractDocxTable(tblNode, context = {}) {
                     for (let c = logicalCol; c < logicalCol + raw.colSpan; c++) activeVerticalMerges.set(c, cell);
                 }
                 outRow.push(cell);
+                placed.set(cell, { cell, row: r, col: logicalCol, rowSpan: 1, colSpan: raw.colSpan, edges: raw.edges });
             }
 
             logicalCol += raw.colSpan;
         }
         outputRows.push(outRow);
     }
+    settleBorders([...placed.values()]);
 
     return {
         type: 'table',

@@ -157,6 +157,17 @@ class Story {
 }
 
 const padsXml = pads => ['top', 'left', 'bottom', 'right'].filter(side => side in pads).map(side => `<w:${side} w:w="${pads[side]}" w:type="dxa"/>`).join('');
+const RTF_LINES = {
+    brdrs: 'single', brdrth: 'thick', brdrdb: 'double', brdrdot: 'dotted', brdrdash: 'dashed', brdrdashsm: 'dashSmallGap', brdrdashd: 'dotDash', brdrdashdd: 'dotDotDash', brdrdashdotstr: 'dashDotStroked',
+    brdrtriple: 'triple', brdrtnthsg: 'thinThickSmallGap', brdrthtnsg: 'thickThinSmallGap', brdrtnthtnsg: 'thinThickThinSmallGap', brdrtnthmg: 'thinThickMediumGap', brdrthtnmg: 'thickThinMediumGap', brdrtnthtnmg: 'thinThickThinMediumGap',
+    brdrtnthlg: 'thinThickLargeGap', brdrthtnlg: 'thickThinLargeGap', brdrtnthtnlg: 'thinThickThinLargeGap', brdrwavy: 'wave', brdrwavydb: 'doubleWave', brdrhair: 'single', brdrsh: 'single', brdremboss: 'single', brdrengrave: 'single', brdroutset: 'single', brdrinset: 'single',
+};
+/** 칸 테두리. RTF는 칸마다 네 변을 모두 적으므로 적지 않은 변은 선이 없다. */
+const bordersXml = (borders = {}) => (Object.values(borders).some(line => line.kind)
+    ? `<w:tcBorders>${['top', 'left', 'bottom', 'right'].filter(side => borders[side]?.kind).map((side) => {
+        const { kind, width = 10, color } = borders[side];
+        return `<w:${side} w:val="${kind}" w:sz="${Math.max(2, Math.round(width / 20 * 8))}" w:space="0" w:color="${color || 'auto'}"/>`;
+    }).join('')}</w:tcBorders>` : '');
 function rowProps(row) {
     const xml = `${row.keep ? '<w:cantSplit/>' : ''}${row.height ? `<w:trHeight w:val="${Math.abs(row.height)}" w:hRule="${row.height < 0 ? 'exact' : 'atLeast'}"/>` : ''}${row.header ? '<w:tblHeader/>' : ''}`;
     return xml && `<w:trPr>${xml}</w:trPr>`;
@@ -194,6 +205,7 @@ function tableXml(rows) {
         const xml = list.map(({ def, from, to, content }) => {
             const span = index(to) - index(from);
             const props = `<w:tcW w:w="${to - from}" w:type="dxa"/>${span > 1 ? `<w:gridSpan w:val="${span}"/>` : ''}${def.vMerge ? `<w:vMerge${def.vMerge === 'restart' ? ' w:val="restart"' : ''}/>` : ''}`
+                + bordersXml(def.borders)
                 + `${def.fill ? `<w:shd w:val="clear" w:color="auto" w:fill="${def.fill}"/>` : ''}${def.pads ? `<w:tcMar>${padsXml(def.pads)}</w:tcMar>` : ''}${def.vAlign ? `<w:vAlign w:val="${def.vAlign}"/>` : ''}`;
             const inner = content.length ? content.join('') + (content.at(-1).startsWith('<w:tbl>') ? '<w:p/>' : '') : '<w:p/>';
             return `<w:tc><w:tcPr>${props}</w:tcPr>${inner}</w:tc>`;
@@ -602,6 +614,14 @@ class Reader {
     formatWord(word, number) {
         const { par } = this.state;
         const on = number !== 0;
+        // 칸 테두리(\clbrdrt) 바로 뒤에 오는 선의 모양·굵기·색. 문단 테두리도 같은 낱말을 쓴다.
+        if (this.cellLine && /^brdr(?!(?:[tblr]|btw|bar)$)/.test(word)) {
+            if (word === 'brdrw') this.cellLine.width = number || 0;
+            else if (word === 'brdrcf') this.cellLine.color = this.colors[number] || '';
+            else if (RTF_LINES[word]) this.cellLine.kind = RTF_LINES[word];
+            return true;
+        }
+        this.cellLine = null;
         switch (word) {
             case 'plain': this.state.chr = PLAIN; this.state.font = this.defaultFont; return true;
             case 'b': this.setChr({ bold: on }); return true;
@@ -710,6 +730,10 @@ class Reader {
             case 'clmrg': row.next.hMerged = true; return true;
             case 'clvmgf': row.next.vMerge = 'restart'; return true;
             case 'clvmrg': row.next.vMerge = 'continue'; return true;
+            case 'clbrdrt': case 'clbrdrl': case 'clbrdrb': case 'clbrdrr':
+                this.cellLine = {};
+                row.next.borders = { ...row.next.borders, [{ t: 'top', l: 'left', b: 'bottom', r: 'right' }[word.at(-1)]]: this.cellLine };
+                return true;
             case 'clcbpat': row.next.fill = this.colors[number] || ''; return true;
             case 'clvertalc': row.next.vAlign = 'center'; return true;
             case 'clvertalb': row.next.vAlign = 'bottom'; return true;

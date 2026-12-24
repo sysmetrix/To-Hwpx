@@ -10,6 +10,34 @@
   },
   "phases": [
     {
+      "id": "phase-49",
+      "name": "표 테두리와 표 스타일",
+      "status": "done",
+      "versions": [
+        "4.23.15"
+      ],
+      "prs": [
+        219
+      ],
+      "goal": "Word·ODT·RTF 표를 원본의 선과 색으로 그린다.",
+      "items": [
+        {
+          "title": "칸마다의 테두리",
+          "status": "done",
+          "note": "Word 2024 PDF와 한글 2024 PDF를 나란히 놓고 표 스타일 5종, 직접 준 테두리, 맞닿은 칸의 선이 다른 표가 같음을 확인했다."
+        },
+        {
+          "title": "Word 표 스타일의 머리행·첫 열·줄무늬 색",
+          "status": "done"
+        },
+        {
+          "title": "첫 행을 강제로 굵게·가운데로 하던 것",
+          "status": "done",
+          "note": "원본 모양을 아는 칸은 원본을 따른다."
+        }
+      ]
+    },
+    {
       "id": "phase-48",
       "name": "Word의 숨긴 글",
       "status": "done",
@@ -1565,6 +1593,11 @@
       "title": "메일 프로그램이나 업무 시스템이 내보낸 실제 RTF",
       "why": "Word·한글·워드패드 방식의 표본만 보았다. 다른 프로그램은 RTF를 다르게 적을 수 있다.",
       "where": "qa/release-qa.md"
+    },
+    {
+      "title": "워드 표의 테두리",
+      "why": "표 스타일이 많은 실제 보고서에서 선과 색이 원본과 같은지는 사람이 견주어야 한다.",
+      "where": "js/table-borders.js"
     }
   ],
   "candidates": [

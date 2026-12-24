@@ -1530,6 +1530,9 @@ function cellBorderKey(cell) {
     return JSON.stringify({ left: side('left'), right: side('right'), top: side('top'), bottom: side('bottom'), bg: cellBg(cell) });
 }
 
+/** 원본의 칸 모양을 그대로 쓰는 칸. 첫 행이라도 굵게 하거나 가운데로 옮기지 않는다. */
+const keepsSourceCell = (cell, tableStyle) => !!cell?.borders && normalizeTableStyle(tableStyle) === 'standard';
+
 function sourceBorderFillXml(id, { bg, ...sides }) {
     const border = name => `<hh:${name}Border type="${sides[name][0]}" width="${sides[name][1]} mm" color="${sides[name][2]}"/>`;
     return `      <hh:borderFill id="${id}" threeD="0" shadow="0" centerLine="NONE" breakCellSeparateLine="0">` +
@@ -1751,12 +1754,12 @@ function buildTable(header, rows, contentWidthHwp = 48000, customBfMap = new Map
         const val = cellText(cell);
         const bg = cellBg(cell);
         const color = cellColor(cell);
-        const styledHeader = isHd && tableStyle !== 'plain';
+        const styledHeader = isHd && tableStyle !== 'plain' && !keepsSourceCell(cell, tableStyle);
         const effectiveBg = (!bg && isHd && tableStyle === 'report') ? 'EAF2FF' : bg;
         let cId      = styledHeader ? '5' : '0';                               // 표머리=5(bold), 일반=0
         // 셀 글자색(예: 흰 글자 머리행)이 있으면 동적 charPr 사용 (미스 시 기본값 유지)
         if (color && runNeedsExtChar({ color }, context)) {
-            const key = extCharKey({ bold: isHd, color }, context);
+            const key = extCharKey({ bold: isHd && !keepsSourceCell(cell, tableStyle), color }, context);
             if (customCharMap.has(key)) cId = String(customCharMap.get(key));
         }
         // 칸에 정렬(IR `cell.align`)이 적혀 있으면 그대로, 없으면 머리행 가운데·숫자 오른쪽·글 왼쪽
@@ -2484,9 +2487,10 @@ export async function buildHwpx(ir, fontName = '휴먼명조', fontSize = 12, ma
                 // 표 셀 글자색(예: 흰 글자 머리행)도 동적 charPr 대상 — 머리행은 bold
                 (block.header || []).forEach(c => {
                     const col = cellColor(c);
-                    if (col) addExtChar({ color: col, bold: true });
-                    for (const run of (cellRuns(c) || [])) if (run.text) addExtChar({ ...run, bold: true, color: run.color || col });
-                    scanCellCharProps(cellBlocks(c), true, col);
+                    const bold = !keepsSourceCell(c, buildOptions.tableStyle);
+                    if (col) addExtChar({ color: col, bold });
+                    for (const run of (cellRuns(c) || [])) if (run.text) addExtChar({ ...run, bold: bold || run.bold, color: run.color || col });
+                    scanCellCharProps(cellBlocks(c), bold, col);
                 });
                 (block.rows || []).forEach(row => (row || []).forEach(c => {
                     const col = cellColor(c);

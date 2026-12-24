@@ -12,7 +12,8 @@
       "paths": [
         "js/parsers.js",
         "js/odt.js",
-        "js/rtf.js"
+        "js/rtf.js",
+        "js/table-borders.js"
       ]
     },
     {
@@ -337,6 +338,7 @@
         "js/parsers.js",
         "js/odt.js",
         "js/rtf.js",
+        "js/table-borders.js",
         "js/hwpx.js"
       ],
       "requiresChanged": [
@@ -493,6 +495,7 @@
         "js/parsers.js",
         "js/odt.js",
         "js/rtf.js",
+        "js/table-borders.js",
         "js/docx-audit.js",
         "js/xlsx-worker.js",
         "js/core/node-dom.js",

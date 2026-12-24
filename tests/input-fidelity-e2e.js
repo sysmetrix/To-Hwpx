@@ -22,7 +22,7 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
   '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.wasm': 'application/wasm' };
 const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" xmlns:v="urn:schemas-microsoft-com:vml"';
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
-const { makeHiddenDocx } = require('./docx-samples.js');
+const { makeBorderDocx, makeHiddenDocx } = require('./docx-samples.js');
 const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 const PNG_WIDE = Buffer.from(PNG);
@@ -235,6 +235,21 @@ async function main() {
     check(hiddenTable.rows.length === 1 && hiddenTable.header[1].blocks.length === 1 && !hiddenTable.header[0].color && hiddenTable.rows[0].map(c => c.text).join() === ',끝 칸'
       && ir.audit.metrics.rows === 2 && ir.audit.metrics.cells === 4 && ir.audit.metrics.lineBreaks === 0, 'DOCX 숨긴 행과 문단은 자리도 남기지 않음', JSON.stringify([hiddenTable, ir.audit.metrics]));
     check(codes(ir).join() === 'HIDDEN_TEXT_SKIPPED' && ir.notices[0].count > 5, 'DOCX 숨긴 글을 뺐다고 알림', JSON.stringify(ir.notices));
+
+    // 표 테두리와 표 스타일. 네 변을 위·왼쪽·아래·오른쪽 순서로 적는다.
+    const edge = ({ type, width, color }) => (type === 'NONE' ? '-' : `${type === 'SOLID' ? '' : type}${width}${color === '#000000' ? '' : color.slice(0, 4)}`);
+    const edges = cell => ['top', 'left', 'bottom', 'right'].map(side => edge(cell.borders[side])).join(' ');
+    ir = await parse('borders.docx', await makeBorderDocx());
+    const [styledTable, seamTable, bareTable] = ir.blocks.filter(b => b.type === 'table');
+    check(edges(styledTable.header[0]) === '0.2#45B 0.2#45B 0.5#156 -' && edges(styledTable.header[1]) === '0.2#45B - 0.5#156 -' && edges(styledTable.rows[1][2]) === '0.2#45B 0.2#45B 0.2#45B 0.2#45B',
+      'DOCX 표 스타일의 테두리', JSON.stringify([styledTable.header, styledTable.rows[1]].map(row => row.map(edges))));
+    check(styledTable.header.every(c => c.bg === '156082' && c.color === '#FFFFFF' && c.blocks[0].runs[0].bold) && [styledTable.rows[0][0].bg, styledTable.rows[0][1].bg, styledTable.rows[0][2].bg, styledTable.rows[1][1].bg].join() === ',C1E4F5,1F3864,',
+      'DOCX 표 스타일의 머리행·첫 열·줄무늬 색', JSON.stringify(styledTable));
+    check(styledTable.rows.map(row => row[0].blocks[0].runs[0].bold).join() === 'true,false' && styledTable.rows[0][1].color === '#FF0000' && styledTable.rows[0][2].color === '#FFFFFF' && styledTable.rows[0][0].blocks[0].type === 'para',
+      'DOCX 첫 열의 굵기와 어두운 칸의 자동 글자색', JSON.stringify(styledTable.rows));
+    check(edges(seamTable.header[0]) === '0.2 0.2 1.0#000 0.2' && edges(seamTable.rows[0][0]).startsWith('1.0'), 'DOCX 맞닿은 칸은 굵은 선', edges(seamTable.header[0]));
+    check(edges(seamTable.rows[0][1]) === '- 0.2 0.2 0.2' && edges(seamTable.rows[0][2]) === '0.2 0.2 DOUBLE_SLIM0.5#00B 0.2' && seamTable.rows[0][2].rowSpan === 2, 'DOCX 이웃 칸의 선과 세로로 합친 칸의 아래 선', JSON.stringify(seamTable.rows.map(row => row.map(edges))));
+    check(bareTable.header.map(edges).join('|') === '- - - DOT0.4|DASH0.4 DOT0.4 - -|- - - -', 'DOCX 테두리 없는 표', bareTable.header.map(edges).join('|'));
 
     ir = await parse('o.docx', await buildObjectDocx());
     const charts = ir.blocks.filter(b => b.type === 'table');
@@ -451,6 +466,7 @@ async function main() {
     const rtfTable = ir.blocks.find(b => b.type === 'table');
     check(rtfTable.columnWidthsHwp.length === 3 && rtfTable.header[0].bg === '00B0F0' && rtfTable.rowMeta[0].repeatHeader && rtfTable.rows[0][0].rowSpan === 2 && rtfTable.rows[0][2].blocks.some(b => b.type === 'table' && b.rows[0][1].text === '안4') && rtfTable.rows[2][1].colSpan === 2,
       '워드 RTF 표 병합·표 속의 표·머리행', JSON.stringify(rtfTable));
+    check([rtfTable.header, ...rtfTable.rows].flat().every(cell => cell.borders && Object.values(cell.borders).every(side => side.type === 'SOLID')), '워드 RTF 칸 테두리', JSON.stringify(rtfTable.header));
     const rtfSections = ir.blocks.filter(b => b.type === 'section');
     check(ir.header === '기관 이름' && ir.firstPage?.header === '첫 쪽 머리글' && ir.pageNumber === 'center' && rtfSections[0].continuous && rtfSections[0].columns.count === 2 && rtfSections[1].pageSetup.orientation === 'landscape' && rtfSections[1].header === '가로 머리글',
       '워드 RTF 구역·다단·머리글', JSON.stringify(rtfSections));
