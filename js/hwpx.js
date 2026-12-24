@@ -1567,6 +1567,8 @@ function buildTable(header, rows, contentWidthHwp = 48000, customBfMap = new Map
         : 'RIGHT';
     const offsetHwp = tableAlign === 'LEFT' ? Math.max(0, Math.min(Number(tableBlock.offsetHwp) || 0, contentWidthHwp - tableWidth)) : 0;
 
+    const outMargin = side => Math.max(0, Math.min(Number(tableBlock.outMarginHwp?.[side]) || 0, 5669));
+
     // 단일 셀(hp:tc) XML 생성 — 실제 셀과 격자 보충용 더미 셀이 공유
     // 자식 순서: subList → cellAddr → cellSpan → cellSz → cellMargin
     // (rhwp serializer/hwpx/table.rs 기준 OWPML 공식 순서)
@@ -1677,7 +1679,7 @@ function buildTable(header, rows, contentWidthHwp = 48000, customBfMap = new Map
         `<hp:sz width="${tableWidth}" widthRelTo="ABSOLUTE" height="0" heightRelTo="ABSOLUTE" protect="0"/>` +
         `<hp:pos treatAsChar="0" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" ` +
         `vertRelTo="PARA" horzRelTo="COLUMN" vertAlign="TOP" horzAlign="${tableAlign}" vertOffset="0" horzOffset="${offsetHwp}"/>` +
-        `<hp:outMargin left="0" right="0" top="0" bottom="${mmToHwp(3)}"/>` +
+        `<hp:outMargin left="0" right="0" top="${outMargin('top')}" bottom="${tableBlock.outMarginHwp ? outMargin('bottom') : mmToHwp(3)}"/>` +
         `<hp:inMargin left="650" right="650" top="220" bottom="220"/>` +
         `${rowsXml}` +
         `</hp:tbl><hp:t></hp:t></hp:run></hp:p>`;

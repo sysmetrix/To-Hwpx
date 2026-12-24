@@ -10,6 +10,25 @@
   },
   "phases": [
     {
+      "id": "phase-30",
+      "name": "긴 표의 쪽 나눔",
+      "status": "done",
+      "versions": [
+        "4.22.22"
+      ],
+      "prs": [
+        200
+      ],
+      "goal": "HWP의 긴 표가 원본과 같은 쪽 수로 끝나게 한다.",
+      "items": [
+        {
+          "title": "표의 바깥 여백 보존",
+          "status": "done",
+          "note": "공개 HWP 다섯 개를 한글 PDF로 견주어 쪽 수가 모두 원본과 같아졌다(4·82·4·6·35쪽)."
+        }
+      ]
+    },
+    {
       "id": "phase-29",
       "name": "워드 차트와 스마트아트",
       "status": "done",

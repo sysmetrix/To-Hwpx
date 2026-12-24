@@ -35,7 +35,7 @@ node scripts/tohwpx.mjs 문서.json --json-ir -o 문서.hwpx
 
 어느 블록이든 `breakBefore: "page"`(쪽 나눔) 또는 `"column"`(단 나눔)을 붙일 수 있다. 첫 구역의 `columns`·`header`·`footer`·`pageNumber`·`pageStart`는 최상위에 적는다. `columns`는 `{count, gapHwp, line, sizes: [{width, gap}], balanced}`이고 길이 단위는 1/7200인치다(1mm ≈ 283).
 
-HWP·HWPX 입력은 원본 모양을 옮기려고 다음 값을 더 쓴다. 직접 IR을 쓸 때는 필요 없다. `paraShape`(문단·제목·빈 줄·목록 항목의 `{align, leftHwp, rightHwp, intentHwp, prevHwp, nextHwp, spacingType, spacing, hang, tabs}`, `tabs`는 `{items:[{posHwp, type, leader}], autoRight}`)와 제목의 `keepRunFormat`은 `preserveSourceTypography`일 때, 칸의 `borders`(네 변의 `{type, width, color}`)는 표 스타일이 `standard`일 때 쓴다. 목록 항목의 `bullet`은 글머리표 글자다. run의 `typeface`는 문서의 `typefaces`(`{fonts, ratio, spacing, relSz, offset}`, 값은 한글·영문·한자·일본어·기타·기호·사용자 순서 7개) 번호이고 `preserveSourceFonts`일 때 쓴다. 왼쪽 정렬 표의 `offsetHwp`는 본문 왼쪽 끝에서 떨어진 거리다.
+HWP·HWPX 입력은 원본 모양을 옮기려고 다음 값을 더 쓴다. 직접 IR을 쓸 때는 필요 없다. `paraShape`(문단·제목·빈 줄·목록 항목의 `{align, leftHwp, rightHwp, intentHwp, prevHwp, nextHwp, spacingType, spacing, hang, tabs}`, `tabs`는 `{items:[{posHwp, type, leader}], autoRight}`)와 제목의 `keepRunFormat`은 `preserveSourceTypography`일 때, 칸의 `borders`(네 변의 `{type, width, color}`)는 표 스타일이 `standard`일 때 쓴다. 목록 항목의 `bullet`은 글머리표 글자다. run의 `typeface`는 문서의 `typefaces`(`{fonts, ratio, spacing, relSz, offset}`, 값은 한글·영문·한자·일본어·기타·기호·사용자 순서 7개) 번호이고 `preserveSourceFonts`일 때 쓴다. 왼쪽 정렬 표의 `offsetHwp`는 본문 왼쪽 끝에서 떨어진 거리다. 표의 `outMarginHwp`(`{top, bottom}`)는 원본 표의 위아래 바깥 여백이고, 없으면 아래 3mm를 쓴다.
 
 합친 칸에 가려지는 자리는 행에서 뺀다. 칸 안에 문단·목록·표를 넣으려면 `blocks`를 쓴다.
 

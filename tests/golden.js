@@ -2146,6 +2146,14 @@ async function validateDetailSettingsUx(page) {
   assert(perImageAlign.includes('horzAlign="CENTER"') && /<hp:p\b[^>]*\bparaPrIDRef="12"/.test(perImageAlign),
     'detail settings: 이미지 블록 자체 정렬(원본 가운데)이 전역 옵션보다 우선되지 않음');
 
+  const tableMargins = await page.evaluate(async () => {
+    const table = { type: 'table', header: ['가'], rows: [['1']] };
+    const blob = await buildHwpx({ title: '', doc_type: 'plain', blocks: [table, { ...table, outMarginHwp: { top: 0, bottom: 141 } }] }, '휴먼명조', 12);
+    const zip = await JSZip.loadAsync(await blob.arrayBuffer());
+    return [...(await zip.file('Contents/section0.xml').async('string')).matchAll(/<hp:outMargin [^>]*bottom="(\d+)"/g)].map(match => match[1]).join();
+  });
+  assert(tableMargins === '850,141', `detail settings: 표 아래 여백은 기본 3mm, 원본 값이 있으면 그 값이어야 함 (${tableMargins})`);
+
   const keptTitle = await page.evaluate(() => {
     const ir = { title: '', doc_type: 'plain', blocks: [{ type: 'heading', level: 1, text: '본문 제목' }, { type: 'para', text: '본문' }] };
     applyDocumentTitlePolicy(ir, new File(['# 본문 제목'], 'sample.md', { type: 'text/markdown' }), '', 'heading', 'keep');
