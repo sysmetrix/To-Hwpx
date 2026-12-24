@@ -7,6 +7,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const JSZip = require('jszip');
 const { chromium } = require('playwright');
+const XLSX = require('../js/vendor/xlsx-0.20.3.full.min.js');
 const { listenOnSafePort } = require('./listen');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -14,6 +15,22 @@ const CLI = path.join(ROOT, 'js/core/cli.js');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml' };
 const assert = (ok, message) => { if (!ok) throw new Error(message); console.log(`PASS  ${message}`); };
 const section = async file => (await JSZip.loadAsync(fs.readFileSync(file))).file('Contents/section0.xml').async('string');
+
+/** 제목 줄이 위에 있고, 부서 칸을 세로로 묶고, 안 쓰는 열과 다른 시트가 있는 명단 */
+function buildRoster(temp) {
+    const sheet = XLSX.utils.aoa_to_sheet([
+        ['2026년 참가자 명단'], [],
+        ['번호', '이 름', '부서&팀', '비고'],
+        [1, '홍길동 <대리>', '기획', '가'], [2, '김/철수', '', '나'], [3, '', '총무', ''], ['', '', '', '끝'],
+    ]);
+    sheet['!merges'] = [XLSX.utils.decode_range('A1:D1'), XLSX.utils.decode_range('C4:C5')];
+    const book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([['안내'], ['이 시트는 명단이 아님']]), '안내');
+    XLSX.utils.book_append_sheet(book, sheet, '참가자');
+    const file = path.join(temp, '명단.xlsx');
+    fs.writeFileSync(file, XLSX.write(book, { type: 'buffer', bookType: 'xlsx' }));
+    return file;
+}
 
 /** 앱이 만든 HWPX의 글자 자리에 누름틀을 끼워 양식을 만든다. */
 async function buildForm(temp) {
@@ -104,6 +121,68 @@ async function buildForm(temp) {
         await page.locator('#form-result .compare-warning').waitFor();
         assert((await page.locator('#form-result .compare-warning').innerText()).includes('부서 & 팀'), '비워 둔 칸을 알림');
 
+        // ── 명단으로 여러 장 ──
+        const grab = async selector => {
+            const wait = page.waitForEvent('download');
+            await page.locator(selector).click();
+            const download = await wait;
+            const target = path.join(temp, `받음-${download.suggestedFilename()}`);
+            await download.saveAs(target);
+            return { target, name: download.suggestedFilename() };
+        };
+        const sample = await grab('#form-roster-sample');
+        assert(sample.name === '신청 양식_명단.csv' && fs.readFileSync(sample.target, 'utf8') === '\uFEFF이름,부서 & 팀\r\n', `빈 명단에 칸 이름이 들어감 ${sample.name} ${JSON.stringify(fs.readFileSync(sample.target, 'utf8'))}`);
+
+        const rosterStatus = page.locator('#form-roster-status');
+        const csv = (name, text) => page.setInputFiles('#form-roster-file', { name, mimeType: 'text/csv', buffer: Buffer.from(text) });
+        await csv('a.csv', '성함,소속\n가,나\n');
+        await page.locator('#form-roster-status.is-error').waitFor();
+        assert((await rosterStatus.innerText()).includes('이름, 부서 & 팀'), '열 이름이 다르면 적어야 할 이름을 알림');
+        await csv('b.csv', '이름\n');
+        await page.waitForFunction(() => document.getElementById('form-roster-status').textContent.includes('채울 줄이 없습니다'));
+        await csv('c.csv', `이름\n${'가\n'.repeat(501)}`);
+        await page.waitForFunction(() => document.getElementById('form-roster-status').textContent.includes('500장까지'));
+        assert(await page.locator('#form-run').innerText() === '채운 양식 만들기' && await page.getByLabel(/^이름/).isEnabled(), '쓸 수 없는 명단은 화면을 바꾸지 않음');
+
+        await page.getByLabel('부서 & 팀').fill('손으로 적은 글');
+        await page.setInputFiles('#form-roster-file', buildRoster(temp));
+        await page.getByRole('button', { name: '3장 만들기' }).waitFor();
+        const notes = await page.locator('#form-roster-notes').innerText();
+        assert((await rosterStatus.innerText()).includes("'참가자' 시트에서 3줄") && notes.includes('쓰지 않는 열: 번호, 비고') && notes.includes('빈칸 1개'), '제목 줄과 다른 시트를 지나 명단을 찾음');
+        assert(await page.getByLabel(/^이름/).inputValue() === '홍길동 <대리>' && await page.getByLabel(/^이름/).isDisabled(), '첫 줄을 미리 보여 줌');
+        if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.png', '-roster.png'), fullPage: true });
+        await page.locator('#form-run').click();
+        await page.locator('#form-download').waitFor();
+        const many = await grab('#form-download');
+        const box = await JSZip.loadAsync(fs.readFileSync(many.target));
+        const names = Object.keys(box.files);
+        assert(many.name === '신청 양식_3장.zip' && names.join() === '01_홍길동 대리.hwpx,02_김철수.hwpx,03.hwpx', `한 줄에 한 장, 이름을 붙인 파일 ${names.join()}`);
+        const copies = [];
+        for (const name of names) {
+            const target = path.join(temp, name);
+            fs.writeFileSync(target, await box.file(name).async('nodebuffer'));
+            copies.push(await section(target));
+        }
+        assert(copies[0].includes('홍길동 &lt;대리&gt;') && copies[1].includes('김/철수') && copies[1].includes('<hp:t>기획</hp:t>') && copies[2].includes('<hp:t>총무</hp:t>') && !copies[2].includes('김/철수'), '장마다 자기 줄의 글, 묶은 부서 칸은 아래 줄에도');
+        fs.writeFileSync(path.join(temp, 'row.json'), JSON.stringify({ 이름: '김/철수', '부서 & 팀': '기획' }));
+        execFileSync(process.execPath, [CLI, file, '--fill', path.join(temp, 'row.json'), '-o', path.join(temp, 'row.hwpx')], { stdio: 'pipe' });
+        assert(copies[1] === await section(path.join(temp, 'row.hwpx')), '명단으로 만든 장도 명령줄 결과와 같음');
+
+        await page.locator('#form-roster-name').selectOption({ label: '번호' });
+        assert(await page.locator('#form-result').isHidden(), '파일 이름 열을 바꾸면 옛 결과를 치움');
+        await page.locator('#form-roster-clear').click();
+        assert(await page.getByLabel('부서 & 팀').inputValue() === '손으로 적은 글' && await page.locator('#form-run').innerText() === '채운 양식 만들기', '명단을 빼면 적어 둔 글이 돌아옴');
+
+        await csv('d.csv', '이름,이름\n1.23E+12,나\n');
+        await page.getByRole('button', { name: '1장 만들기' }).waitFor();
+        const warned = await page.locator('#form-roster-notes').innerText();
+        assert(warned.includes('1.23E+12') && warned.includes('첫 열만') && warned.includes('명단에 없는 칸: 부서 & 팀'), '줄어든 숫자와 겹친 열을 알림');
+        await page.locator('#form-run').click();
+        await page.locator('#form-download').waitFor();
+        const shared = await JSZip.loadAsync(fs.readFileSync((await grab('#form-download')).target));
+        fs.writeFileSync(path.join(temp, 'shared.hwpx'), await shared.file(Object.keys(shared.files)[0]).async('nodebuffer'));
+        assert((await section(path.join(temp, 'shared.hwpx'))).includes('손으로 적은 글'), '명단에 없는 칸은 적은 글이 들어감');
+
         const plain = path.join(temp, 'plain.hwpx');
         execFileSync(process.execPath, [CLI, path.join(temp, 'source.md'), '-o', plain], { stdio: 'pipe' });
         await page.setInputFiles('#form-file', plain);
@@ -113,13 +192,15 @@ async function buildForm(temp) {
         await page.setInputFiles('#form-file', file);
         await page.locator('#form-run').waitFor();
         await page.locator('#reset-btn').click();
-        assert(await page.locator('.form-field').count() === 0 && await page.locator('#form-name').textContent() === '', '초기화하면 양식과 적은 글도 지움');
+        assert(await page.locator('.form-field').count() === 0 && await page.locator('#form-roster-status').textContent() === '' && await page.locator('#form-name').textContent() === '', '초기화하면 양식과 적은 글도 지움');
         assert(!page.errors.length && !page.outside.length, `화면 오류와 바깥 전송 없음 ${page.errors.concat(page.outside).join(' / ')}`);
 
         const phone = await open({ width: 390, height: 844 });
         await phone.setInputFiles('#form-file', file);
         await phone.locator('#form-run').waitFor();
         await phone.getByLabel(/^이름/).fill('홍길동');
+        await phone.setInputFiles('#form-roster-file', buildRoster(temp));
+        await phone.getByRole('button', { name: '3장 만들기' }).waitFor();
         await phone.locator('#form-run').click();
         await phone.locator('#form-download').waitFor();
         assert(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '휴대폰 폭에서 가로로 넘치지 않음');

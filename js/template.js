@@ -1,9 +1,10 @@
 /* ===================================================================
  * [template.js]  기관 양식 HWPX — 본문 모양 읽기 · 누름틀 채우기
  * ===================================================================
- * 두 가지만 한다.
+ * 세 가지만 한다.
  *   ① readTemplateStyle  양식의 글꼴·크기·줄 간격·용지·여백·표 머리행 색을 읽는다.
  *   ② fillFields         누름틀 안의 글자만 바꾼다. 나머지 XML은 한 글자도 건드리지 않는다.
+ *   ③ matchRoster        명단의 열을 누름틀 이름과 짝짓는다.
  *
  * 양식의 모양을 통째로 복제하지 않는다. 읽지 못한 값은 null로 두고 지어내지 않는다.
  * XML을 다시 직렬화하면 한글이 쓴 속성 순서·공백이 바뀌므로 문자열로 다룬다.
@@ -190,6 +191,40 @@ function fillSection(xml, values, filled, skipped) {
         filled.set(field.name, (filled.get(field.name) || 0) + 1);
     }
     return xml;
+}
+
+/**
+ * 명단의 열을 누름틀 이름과 짝짓는다. 이름은 띄어쓰기와 대소문자만 무시하고 같아야 한다.
+ * 제목 줄이 위에 있는 명단이 많으므로, 앞 20줄에서 누름틀 이름이 가장 많이 나오는 줄을 열 이름으로 본다.
+ * @param {{name:string, rows:string[][]}[]} sheets
+ * @param {string[]} names 채울 수 있는 누름틀 이름
+ * @returns {{sheet:string, headers:string[], columns:Map<string,number>, unused:string[], repeated:string[], entries:string[][]}|null}
+ *   columns = 누름틀 이름 → 열 번호, unused = 짝이 없는 열, repeated = 이름이 겹쳐 첫 열만 쓴 열
+ */
+export function matchRoster(sheets, names) {
+    const key = text => String(text ?? '').normalize('NFC').replace(/\s+/g, '').toLowerCase();
+    let best = null;
+    for (const sheet of sheets) {
+        sheet.rows.slice(0, 20).forEach((row, index) => {
+            const keys = row.map(key);
+            const columns = new Map(names.map(name => [name, key(name) ? keys.indexOf(key(name)) : -1]).filter(([, column]) => column >= 0));
+            if (columns.size > (best?.columns.size || 0)) best = { sheet, index, keys, columns };
+        });
+    }
+    if (!best) return null;
+    const used = new Set(best.columns.values());
+    const headers = best.sheet.rows[best.index].map(text => String(text).replace(/\s+/g, ' ').trim());
+    const usedKeys = new Set([...used].map(column => best.keys[column]));
+    return {
+        sheet: best.sheet.name,
+        headers,
+        columns: best.columns,
+        unused: headers.filter((text, column) => text && !usedKeys.has(best.keys[column])),
+        repeated: [...used].filter(column => best.keys.lastIndexOf(best.keys[column]) !== column).map(column => headers[column]),
+        entries: best.sheet.rows.slice(best.index + 1)
+            .map(row => headers.map((_, column) => String(row[column] ?? '').trim()))
+            .filter(row => [...used].some(column => row[column])),
+    };
 }
 
 /**

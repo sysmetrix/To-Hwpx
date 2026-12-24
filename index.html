@@ -188,7 +188,7 @@
                     </li>
                     <li>
                         <!-- [주의] id="open-changelog"는 app.js에서 관리자 모드일 때 업데이트 내역 모달을 여는 연결값 -->
-                        <button class="util-changelog-btn" id="open-changelog" aria-label="버전 정보">📋 v4.22.16</button>
+                        <button class="util-changelog-btn" id="open-changelog" aria-label="버전 정보">📋 v4.22.17</button>
                     </li>
                 </ul>
             </nav>
@@ -272,7 +272,7 @@
                         <strong>신구조문대비표</strong><span>현행과 개정안 두 문서 비교</span>
                     </button>
                     <button type="button" class="start-action" id="start-form" data-workspace-route="form">
-                        <strong>양식 채우기</strong><span>HWPX 누름틀에 글 넣기</span>
+                        <strong>양식 채우기</strong><span>한 장씩 또는 엑셀 명단으로</span>
                     </button>
                     <button type="button" class="start-action" id="start-samples">
                         <strong>샘플 체험</strong><span>내 파일 없이 흐름 확인</span>
@@ -959,6 +959,17 @@
             <input type="file" id="form-file" hidden accept=".hwpx">
             <p id="form-status" class="compare-status" role="status"></p>
             <div id="form-fields" hidden>
+                <div class="form-roster" role="group" aria-labelledby="form-roster-title">
+                    <div class="history-card-head">
+                        <h3 id="form-roster-title">명단으로 여러 장 만들기</h3>
+                        <div><button type="button" id="form-roster-sample">빈 명단 받기</button><button type="button" id="form-roster-pick">명단 파일 선택</button><button type="button" id="form-roster-clear" aria-label="명단 파일 빼기" hidden>빼기</button></div>
+                    </div>
+                    <p>엑셀이나 CSV의 열 이름을 아래 칸 이름과 같게 적으면 한 줄에 한 장씩 만듭니다. 명단에 없는 칸은 아래에 적은 글이 모든 장에 들어갑니다.</p>
+                    <input type="file" id="form-roster-file" hidden accept=".xlsx,.xls,.csv,.tsv">
+                    <p id="form-roster-status" class="compare-status" role="status"></p>
+                    <ul id="form-roster-notes" hidden></ul>
+                    <label id="form-roster-naming" hidden>파일 이름에 붙일 열 <select id="form-roster-name"></select></label>
+                </div>
                 <div id="form-field-list" class="form-field-list"></div>
             </div>
             <p id="form-locked" class="compare-status"></p>
@@ -1387,7 +1398,7 @@
                 <p>여러 문서를 브라우저 안에서 한글(HWPX)로 변환합니다.</p>
             </div>
             <nav class="footer-nav" aria-label="하단 메뉴">
-                <a href="https://sysmetrix.github.io/To-Hwpx/legacy/v4.22.15/" target="_blank" rel="noopener">이전 버전 v4.22.15</a>
+                <a href="https://sysmetrix.github.io/To-Hwpx/legacy/v4.22.16/" target="_blank" rel="noopener">이전 버전 v4.22.16</a>
                 <!-- 헤더를 단순화하고 필요 시 찾는 지원·설치 정보는 하단에서 제공한다. -->
                 <button type="button" id="open-env-guide">지원 환경·설치</button>
                 <a href="https://md-to-hwpx.vercel.app/" target="_blank" rel="noopener">MD→HWPX</a>

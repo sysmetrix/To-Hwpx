@@ -7601,6 +7601,16 @@ body.is-admin .util-changelog-btn { cursor: pointer; }
 .form-field-list { display: grid; gap: 16px; }
 .form-field label { display: block; color: var(--c-text); font-size: var(--fs-sm); font-weight: 700; overflow-wrap: anywhere; }
 .form-field label small { margin-left: 8px; color: var(--c-text-sub); font-weight: 400; }
+.form-field .paste-textarea:disabled { opacity: 1; background: var(--c-surface-alt); color: var(--c-text-sub); }
+.form-roster { margin-bottom: 20px; padding: 14px 16px; border: 1px solid var(--c-border); border-radius: var(--radius-sm); }
+.form-roster h3 { margin: 0; color: var(--c-text); font-size: var(--fs-sm); }
+.form-roster > p, .form-roster > ul { margin: 6px 0 0; color: var(--c-text-sub); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.form-roster > .compare-status:empty { display: none; }
+.form-roster > .is-error { color: var(--c-error); }
+.form-roster > ul { padding-left: 18px; }
+.form-roster > label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; color: var(--c-text); font-size: var(--fs-xs); }
+.form-roster > label[hidden] { display: none; }
+.form-roster select { min-height: 40px; max-width: 100%; padding: 0 10px; border: 1px solid var(--c-border); border-radius: var(--radius-sm); background: var(--c-surface); color: var(--c-text); font: inherit; }
 .form-field p { margin: 2px 0 0; color: var(--c-text-sub); font-size: var(--fs-xs); overflow-wrap: anywhere; }
 .form-field .paste-textarea { min-height: 44px; margin-top: 6px; resize: vertical; }
 .workspace-form #form-run[hidden] { display: none; }

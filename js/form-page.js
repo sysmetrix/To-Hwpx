@@ -9,7 +9,12 @@
 
 const $ = id => document.getElementById(id);
 
+// 한 번에 만들 수 있는 양. 브라우저 메모리에 다 들고 있어야 ZIP으로 묶을 수 있다.
+const MAX_COPIES = 500;
+const MAX_TOTAL_BYTES = 300 * 1024 * 1024;
+
 let form = null;          // {name, bytes, fields, inputs: Map<누름틀 이름, textarea>}
+let roster = null;        // {name, sheet, headers, columns, entries, typed: Map<누름틀 이름, 명단을 넣기 전 글>}
 let generation = 0;       // 파일이나 글이 바뀌면 올라간다
 let callbacks = {};
 let downloadUrl = '';
@@ -28,17 +33,18 @@ function clearResult() {
     $('form-result').replaceChildren();
 }
 
-function setStatus(message, isError = false) {
-    $('form-status').textContent = message;
-    $('form-status').classList.toggle('is-error', isError);
+function setStatus(message, isError = false, id = 'form-status') {
+    $(id).textContent = message;
+    $(id).classList.toggle('is-error', isError);
 }
+const setRosterStatus = (message, isError) => setStatus(message, isError, 'form-roster-status');
 
-/** 양식에 원래 있던 글과 달라진 칸만 모은다. */
+/** 양식에 원래 있던 글과 달라진 칸만 모은다. 명단이 채우는 칸은 뺀다. */
 function changedValues() {
     const values = Object.create(null);
     for (const field of form?.fields || []) {
         const input = form.inputs.get(field.name);
-        if (input && input.value !== field.value) values[field.name] = input.value;
+        if (input && !roster?.columns.has(field.name) && input.value !== field.value) values[field.name] = input.value;
     }
     return values;
 }
@@ -48,7 +54,11 @@ function sync() {
     $('form-clear').hidden = !form;
     $('form-fields').hidden = !form?.inputs.size;
     $('form-run').hidden = !form?.inputs.size;
-    $('form-run').disabled = !form || !Object.keys(changedValues()).length;
+    $('form-run').disabled = !form || (!roster && !Object.keys(changedValues()).length);
+    $('form-run').textContent = roster ? `${roster.entries.length}장 만들기` : '채운 양식 만들기';
+    $('form-roster-clear').hidden = !roster;
+    $('form-roster-naming').hidden = !roster;
+    $('form-roster-notes').hidden = !$('form-roster-notes').childElementCount;
 }
 
 function renderFields() {
@@ -79,9 +89,91 @@ function renderFields() {
     $('form-locked').textContent = locked.length ? `표나 여러 문단이 들어 있어 여기서 채울 수 없는 누름틀: ${locked.join(', ')}` : '';
 }
 
+/** 명단을 빼고, 명단이 채우던 칸에 전에 적은 글을 되돌린다. */
+function removeRoster() {
+    for (const [name, text] of roster?.typed || []) {
+        const input = form?.inputs.get(name);
+        if (input) { input.value = text; input.disabled = false; }
+    }
+    roster = null;
+    $('form-roster-notes').replaceChildren();
+    $('form-roster-name').replaceChildren();
+    setRosterStatus('');
+}
+
+function showRoster(name, found, emptyFormulas) {
+    roster = { name, ...found, typed: new Map() };
+    const first = roster.entries[0];
+    for (const [field, column] of roster.columns) {
+        const input = form.inputs.get(field);
+        roster.typed.set(field, input.value);
+        input.value = first[column];
+        input.disabled = true;
+    }
+    const picker = $('form-roster-name');
+    roster.headers.forEach((text, column) => {
+        if (text) picker.append(new Option(text, String(column)));
+    });
+    const used = [...roster.columns.values()];
+    picker.value = String(used.find(column => /이름|성명|성함/.test(roster.headers[column])) ?? used[0]);
+
+    setRosterStatus(`${roster.name}${roster.sheet ? ` '${roster.sheet}' 시트` : ''}에서 ${roster.entries.length}줄을 찾았습니다. 아래 칸에는 첫 줄의 글이 보입니다.`);
+    const values = roster.entries.flatMap(row => used.map(column => row[column]));
+    const blanks = values.filter(value => !value).length;
+    const broken = values.filter(value => /^-?\d(\.\d+)?E\+\d+$|^#+$|^#(REF|N\/A|VALUE|DIV\/0|NAME|NULL|NUM)[!?]?$/i.test(value));
+    const rest = [...form.inputs.keys()].filter(field => !roster.columns.has(field));
+    const notes = [
+        `명단에서 채우는 칸: ${[...roster.columns.keys()].join(', ')}`,
+        rest.length && `명단에 없는 칸: ${rest.join(', ')}`,
+        roster.unused.length && `쓰지 않는 열: ${roster.unused.join(', ')}`,
+        roster.repeated.length && `이름이 같은 열이 여럿이라 첫 열만 씁니다: ${roster.repeated.join(', ')}`,
+        blanks && `명단의 빈칸 ${blanks}개는 빈칸으로 둡니다.`,
+        broken.length && `엑셀에서 숫자가 줄었거나 오류인 칸이 ${broken.length}개 있습니다(예: ${broken[0]}). 엑셀에서 글자로 바꾼 뒤 다시 넣어 주세요.`,
+        emptyFormulas && `계산값이 없는 수식 칸이 ${emptyFormulas}개 있습니다. 엑셀에서 열어 저장한 뒤 다시 넣어 주세요.`,
+    ].filter(Boolean);
+    $('form-roster-notes').replaceChildren(...notes.map(text => element('li', text)));
+}
+
+async function openRoster(file) {
+    if (!file || !form) return;
+    const turn = ++generation;
+    removeRoster();
+    clearResult();
+    setStatus('');
+    setRosterStatus('명단을 읽는 중입니다.');
+    sync();
+    try {
+        const [{ sheets, emptyFormulas }, { matchRoster }] = await Promise.all([callbacks.readRoster(file), import('./template.js')]);
+        if (turn !== generation) return;
+        const names = [...form.inputs.keys()];
+        const found = matchRoster(sheets, names);
+        if (!found) throw new Error(`칸 이름과 같은 열이 없습니다. 열 이름을 이렇게 적어 주세요: ${names.join(', ')}`);
+        const count = found.entries.length;
+        if (!count) throw new Error('열 이름 아래에 채울 줄이 없습니다.');
+        if (count > MAX_COPIES) throw new Error(`한 번에 ${MAX_COPIES}장까지 만들 수 있습니다. 명단이 ${count}줄이니 나누어 넣어 주세요.`);
+        if (count * form.bytes.length > MAX_TOTAL_BYTES) throw new Error(`양식이 커서 한 번에 ${Math.floor(MAX_TOTAL_BYTES / form.bytes.length)}장까지 만들 수 있습니다. 명단을 나누어 넣어 주세요.`);
+        showRoster(file.name, found, emptyFormulas);
+    } catch (error) {
+        if (turn !== generation) return;
+        setRosterStatus(`명단을 쓰지 못했습니다. ${error.message}`, true);
+    }
+    sync();
+}
+
+/** 칸 이름만 적힌 CSV. 엑셀이 한글을 바로 읽도록 앞에 BOM을 붙인다. */
+function downloadRosterSample() {
+    const cell = text => (/[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text);
+    const url = URL.createObjectURL(new Blob([`\uFEFF${[...form.inputs.keys()].map(cell).join(',')}\r\n`], { type: 'text/csv;charset=utf-8' }));
+    callbacks.download(url, `${baseName()}_명단.csv`);
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+const baseName = () => callbacks.safeName(form.name.replace(/\.hwpx$/i, '')) || '양식';
+
 async function openFile(file) {
     if (!file) return;
     const turn = ++generation;
+    removeRoster();
     form = null;
     clearResult();
     sync();
@@ -103,24 +195,47 @@ async function openFile(file) {
     sync();
 }
 
-function renderResult(result, blob, newIssues) {
+function renderResult({ heading, label, blob, fileName, newIssues }) {
     const host = $('form-result');
-    const title = element('h2', `누름틀 ${result.filled.length}개를 채웠습니다`);
+    const title = element('h2', heading);
     title.tabIndex = -1;
     host.replaceChildren(title);
-    const blank = form.fields.filter(field => field.fillable && !form.inputs.get(field.name).value.trim()).map(field => field.name);
+    const blank = form.fields.filter(field => field.fillable && !roster?.columns.has(field.name) && !form.inputs.get(field.name).value.trim()).map(field => field.name);
     if (blank.length) host.append(element('p', `비워 둔 칸: ${blank.join(', ')}`, 'compare-warning'));
     if (newIssues.length) host.append(element('p', `파일 구조 검사에서 문제가 나왔습니다: ${newIssues.slice(0, 3).join(' / ')}`, 'compare-warning'));
     host.append(element('p', '채운 칸 말고는 원본 양식 그대로입니다. 글이 칸보다 길면 줄이 늘 수 있으니 한글에서 확인하세요.'));
     downloadUrl = URL.createObjectURL(blob);
-    const fileName = `${callbacks.safeName(form.name.replace(/\.hwpx$/i, '')) || '양식'}_작성.hwpx`;
-    const download = element('button', 'HWPX 내려받기', 'history-new-button');
+    const download = element('button', label, 'history-new-button');
     download.type = 'button';
     download.id = 'form-download';
     download.addEventListener('click', () => callbacks.download(downloadUrl, fileName));
     host.append(download);
     host.hidden = false;
     title.focus();
+}
+
+/** 명단 한 줄에 한 장씩 만들어 ZIP으로 묶는다. 그사이 칸이나 파일이 바뀌면 멈춘다. */
+async function fillRoster(fill, typed, turn) {
+    const { requireZip } = await import('./core/runtime.js');
+    const zip = new (requireZip())();
+    const { entries, columns } = roster;
+    const nameColumn = Number($('form-roster-name').value);
+    const digits = Math.max(2, String(entries.length).length);
+    const newIssues = [];
+    for (const [index, row] of entries.entries()) {
+        if (turn !== generation) return null;
+        setStatus(`${entries.length}장 가운데 ${index + 1}번째를 만드는 중입니다.`);
+        const values = Object.assign(Object.create(null), typed);
+        for (const [field, column] of columns) values[field] = row[column];
+        const result = await fill(values);
+        const label = callbacks.safeName(row[nameColumn].replace(/\s+/g, ' ')).slice(0, 60);
+        const fileName = `${String(index + 1).padStart(digits, '0')}${label ? `_${label}` : ''}.hwpx`;
+        zip.file(fileName, result.bytes);
+        newIssues.push(...result.newIssues.map(issue => `${fileName} ${issue}`));
+    }
+    // HWPX는 이미 압축돼 있어 다시 줄이지 않는다.
+    const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
+    return { heading: `${entries.length}장을 만들었습니다`, label: 'ZIP 내려받기', blob, fileName: `${baseName()}_${entries.length}장.zip`, newIssues };
 }
 
 async function run() {
@@ -130,13 +245,20 @@ async function run() {
     setStatus('양식을 채우는 중입니다.');
     try {
         const { fillFields } = await import('./template.js');
-        const result = await fillFields(form.bytes, changedValues());
+        const typed = changedValues();
         // 양식에 원래 있던 문제는 채우기 탓이 아니다. 새로 생긴 것만 알린다.
         const before = new Set((await callbacks.validate(form.bytes)).issues);
-        const newIssues = (await callbacks.validate(result.bytes)).issues.filter(issue => !before.has(issue));
-        if (turn !== generation) return;
+        const fill = async values => {
+            const result = await fillFields(form.bytes, values);
+            return { ...result, newIssues: (await callbacks.validate(result.bytes)).issues.filter(issue => !before.has(issue)) };
+        };
+        const done = roster ? await fillRoster(fill, typed, turn) : await fill(typed).then(result => ({
+            heading: `누름틀 ${result.filled.length}개를 채웠습니다`, label: 'HWPX 내려받기',
+            blob: callbacks.toBlob(result.bytes), fileName: `${baseName()}_작성.hwpx`, newIssues: result.newIssues,
+        }));
+        if (!done || turn !== generation) return;
         setStatus('');
-        renderResult(result, callbacks.toBlob(result.bytes), newIssues);
+        renderResult(done);
     } catch (error) {
         if (turn === generation) setStatus(`양식을 채우지 못했습니다. ${error.message}`, true);
     } finally { sync(); }
@@ -145,6 +267,7 @@ async function run() {
 /** 상단의 초기화 버튼도 부른다. */
 export function resetFormPage() {
     generation++;
+    removeRoster();
     form = null;
     $('form-file').value = '';
     $('form-field-list').replaceChildren();
@@ -168,6 +291,19 @@ export function initFormPage(options) {
         card.classList.remove('is-over');
         openFile(event.dataTransfer.files[0]);
     });
+    const rosterInput = $('form-roster-file');
+    $('form-roster-pick').addEventListener('click', () => rosterInput.click());
+    $('form-roster-sample').addEventListener('click', downloadRosterSample);
+    rosterInput.addEventListener('change', () => { openRoster(rosterInput.files[0]); rosterInput.value = ''; });
+    $('form-roster-clear').addEventListener('click', () => {
+        generation++;
+        removeRoster();
+        clearResult();
+        setStatus('');
+        sync();
+        $('form-roster-pick').focus();
+    });
+    $('form-roster-name').addEventListener('change', () => { generation++; clearResult(); setStatus(''); sync(); });
     $('form-run').addEventListener('click', run);
     sync();
 }
