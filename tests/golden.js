@@ -1473,6 +1473,11 @@ async function validateCommercialUx(page) {
   assert(/칸 바탕색과 열 너비 비율도 유지/.test(sheetInfo) && /한글에서 편집할 수 있는 차트/.test(sheetInfo) && /테두리·조건부 서식·도형은 옮기지 않음/.test(sheetInfo) && /구형 XLS의 차트와 그림은 옮기지 않음/.test(sheetInfo),
     'ux: 엑셀 카드가 옮기는 서식과 빠지는 서식을 함께 알리지 않음');
   await page.keyboard.press('Escape');
+  await page.locator('#panel-basic .format-card[data-ext="html"]').click();
+  const htmlInfo = await page.locator('#format-modal').textContent();
+  assert(/표 칸의 그림/.test(htmlInfo) && /SVG 그림/.test(htmlInfo) && /접근 차단 그림은 대체 문구/.test(htmlInfo) && !/이미지·SVG 미지원/.test(htmlInfo),
+    'ux: HTML 카드가 옮기는 그림과 빠지는 그림을 함께 알리지 않음');
+  await page.keyboard.press('Escape');
   await page.locator('#panel-basic .format-card[data-ext="docx"]').click();
   const docxInfo = await page.locator('#format-modal').textContent();
   assert(/워드 수식/.test(docxInfo) && /글상자는 글만 본문으로/.test(docxInfo) && /한글 차트와 값 표로/.test(docxInfo) && /스마트아트의 모양은 빠짐/.test(docxInfo),

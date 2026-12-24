@@ -270,7 +270,7 @@ export function parseMd(text, docType = 'plain', { promoteTitle = true } = {}) {
             _mdSkippedImages = 0;
             extractMarkdownTokens(tokens, ir.blocks);
             addNotice(ir, 'EQUATION_KEPT_AS_TEXT', '한글 수식으로 바꾸지 못한 수식은 원문 글자로 남겼습니다.', _mdKeptMath);
-            addNotice(ir, 'HTML_IMAGE_SKIPPED', '표 안에 HTML로 넣은 그림은 옮기지 않습니다. 필요한 그림은 한글에서 직접 넣어 주세요.', _mdSkippedImages);
+            addNotice(ir, 'HTML_IMAGE_SKIPPED', HTML_IMAGE_LOST_MESSAGE, _mdSkippedImages);
             const firstH1Idx = promoteTitle ? ir.blocks.findIndex(b => b.type === 'heading' && b.level === 1) : -1;
             if (firstH1Idx !== -1) {
                 ir.title = ir.blocks[firstH1Idx].text;
@@ -597,7 +597,11 @@ function flattenMdList(listToken, level, out) {
 
 /** Markdown에 섞인 HTML 덩어리. Node(CLI·MCP)에는 DOM이 없으므로 태그만 걷고 글자는 남긴다. */
 function markdownHtmlBlocks(html) {
-    if (typeof DOMParser !== 'undefined') return parseHtml(html, 'plain', { promoteTitle: false }).blocks;
+    if (typeof DOMParser !== 'undefined') {
+        const ir = parseHtml(html, 'plain', { promoteTitle: false });
+        _mdSkippedImages += ir.notices?.find(notice => notice.code === 'HTML_IMAGE_SKIPPED')?.count || 0;
+        return ir.blocks;
+    }
     const text = decodeMdEntities(html
         .replace(/<!--[\s\S]*?-->/g, '')
         .replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, '')
@@ -607,12 +611,12 @@ function markdownHtmlBlocks(html) {
     return text.split(/\n+/).map(line => sanitize(line.trim())).filter(Boolean).map(line => ({ type: 'para', text: line }));
 }
 
-/** HTML 덩어리 안의 그림을 순서대로 살린다. 표 안 그림은 옮길 자리가 없어 개수만 센다. */
+/** HTML 덩어리 안의 그림을 순서대로 살린다. 표는 칸의 자리를 알아야 하므로 HTML 파서가 통째로 읽는다. */
 let _mdSkippedImages = 0;
 function pushMarkdownHtml(html, blocks) {
     const images = html.replace(/<!--[\s\S]*?-->/g, '').match(HTML_IMG_RE) || [];
     if (!images.length || /<table\b/i.test(html)) {
-        _mdSkippedImages += images.length;
+        if (typeof DOMParser === 'undefined') _mdSkippedImages += images.length;
         blocks.push(...markdownHtmlBlocks(html));
         return;
     }
@@ -711,12 +715,17 @@ export function parseHtml(htmlText, docType = 'plain', { promoteTitle = true } =
     const explicitTitle = titleEl ? sanitize(titleEl.textContent.trim()) : '';
     const ir = emptyIR(explicitTitle || '제목 없음', docType);
 
+    _htmlImages = { read: 0, linked: 0 };
     extractFromNode(doc.body || doc.documentElement, ir.blocks);
 
     // <title> 없는 경우(Markdown→HTML 변환 등): 첫 번째 H1 블록을 문서 제목으로 승격
     // 승격된 H1은 본문 목록에서 제거 (buildSection이 ir.title을 별도로 출력)
-    const images = doc.querySelectorAll('img').length;
-    addNotice(ir, 'HTML_IMAGE_SKIPPED', 'HTML 안의 그림은 옮기지 않습니다. 필요한 그림은 한글에서 직접 넣어 주세요.', images);
+    // 읽지 않는 요소(메뉴·바닥글 등) 밖의 그림 가운데 놓을 자리를 찾지 못한 것만 센다.
+    const countShown = tag => Array.from(doc.querySelectorAll(tag))
+        .filter(el => !el.closest(HTML_SKIP_SELECTOR) && !el.parentNode?.closest?.('svg')).length;
+    addNotice(ir, 'HTML_IMAGE_SKIPPED', HTML_IMAGE_LOST_MESSAGE, countShown('img') - _htmlImages.read);
+    addNotice(ir, 'HTML_SVG_SKIPPED', 'SVG로 그린 그림은 옮기지 않고 그 안의 글자만 남겼습니다. 필요한 그림은 PNG로 저장해 한글에서 넣어 주세요.', countShown('svg'));
+    addNotice(ir, 'HTML_IMAGE_LINK_SKIPPED', '그림에 걸린 링크는 옮기지 않았습니다. 필요하면 한글에서 그림에 링크를 넣어 주세요.', _htmlImages.linked);
     if (!explicitTitle && promoteTitle) {
         const firstH1Idx = ir.blocks.findIndex(b => b.type === 'heading' && b.level === 1);
         if (firstH1Idx !== -1) {
@@ -758,6 +767,8 @@ function extractNodeColor(node) {
 }
 
 const HTML_SKIP_TAGS = new Set(['script', 'style', 'head', 'nav', 'footer', 'aside', 'template', 'noscript']);
+const HTML_SKIP_SELECTOR = [...HTML_SKIP_TAGS].join(',');
+const HTML_IMAGE_LOST_MESSAGE = 'HTML로 넣은 그림 가운데 옮기지 못한 것이 있습니다. 필요한 그림은 한글에서 직접 넣어 주세요.';
 const HTML_BLOCK_SELECTOR = 'p,div,section,article,main,header,h1,h2,h3,h4,h5,h6,ul,ol,table,pre,blockquote,hr,dl,figure,form';
 
 /** 문장 앞뒤 공백과 줄바꿈 옆 공백, 이어진 공백을 화면에 보이는 모양으로 정리한다. */
@@ -782,12 +793,90 @@ function trimHtmlRuns(runs) {
 
 const runsPlainText = runs => runs.map(run => run.text).join('');
 
+/** 이번 HTML에서 읽은 그림 수(read)와 링크가 걸려 있던 그림 수(linked). */
+let _htmlImages = { read: 0, linked: 0 };
+
+/** srcset에서 문서에 쓸 주소 하나를 고른다. 너비(w)로 적었으면 가장 큰 것, 배율(x)이면 가장 작은 것. */
+function pickSrcset(value) {
+    const list = [];
+    // 주소 안에도 쉼표가 있을 수 있다(data URL). 주소는 빈칸까지, 크기는 그다음 쉼표까지다.
+    const item = /[\s,]*([^\s,]\S*)([^,]*)/y;
+    for (let match; (match = item.exec(value || ''));) {
+        const alone = match[1].endsWith(',');
+        if (alone) item.lastIndex -= match[2].length;
+        const [, number, unit] = (!alone && /^([\d.]+)([wx])/.exec(match[2].trim())) || [null, 1, 'x'];
+        list.push({ url: match[1].replace(/,+$/, ''), unit, number: Number(number) || 1 });
+    }
+    const wide = list.filter(item => item.unit === 'w').sort((a, b) => b.number - a.number);
+    return (wide[0] || list.sort((a, b) => a.number - b.number)[0])?.url || '';
+}
+
+/** <img>의 실제 그림 주소. 늦게 불러오는 그림은 src에 임시 그림이 들어 있다. */
+function htmlImageUrl(img) {
+    const attr = (el, name) => (el.getAttribute(name) || '').trim();
+    const src = attr(img, 'src');
+    const lazy = attr(img, 'data-src') || attr(img, 'data-original') || pickSrcset(attr(img, 'data-srcset'));
+    const sources = Array.from(img.closest('picture')?.children || [])
+        .filter(el => el.tagName.toLowerCase() === 'source' && !/svg|avif|jxl/i.test(attr(el, 'type')));
+    const url = (src && !(lazy && /^data:/i.test(src)) ? src : lazy)
+        || pickSrcset(attr(img, 'srcset'))
+        || sources.map(el => pickSrcset(attr(el, 'srcset'))).find(Boolean) || '';
+    return url.startsWith('//') ? `https:${url}` : url;
+}
+
+/** 화면에 보이던 크기(px). 픽셀이 아니거나 적지 않았으면 null. */
+function htmlImageLength(img, name) {
+    const px = value => { const m = /^\s*(\d+(?:\.\d+)?)\s*(?:px)?\s*(?:!important)?\s*$/i.exec(value || ''); return m ? Number(m[1]) : null; };
+    const styled = new RegExp(`(?:^|;)\\s*${name}\\s*:\\s*([^;]+)`, 'i').exec(img.getAttribute('style') || '')?.[1] || '';
+    if (/^\s*auto/i.test(styled)) return null;
+    return px(styled) ?? px(img.getAttribute(name));
+}
+
+/** <img> → image-source 블록. 방문 추적용 1픽셀 그림과 내용이 없는 태그는 null. */
+function htmlImageSource(img) {
+    const width = htmlImageLength(img, 'width'), height = htmlImageLength(img, 'height');
+    const sizes = [width, height].filter(size => size !== null);
+    if (sizes.length && sizes.every(size => size <= 1)) return null;
+    const label = name => sanitize(img.getAttribute(name) || '').replace(/\s+/g, ' ').trim();
+    const src = sanitize(htmlImageUrl(img)), alt = label('alt');
+    if (!src && !alt) return null;
+    if (/^(https?:|mailto:)/i.test((img.closest('a')?.getAttribute('href') || '').trim())) _htmlImages.linked++;
+    return { type: 'image-source', src, alt, title: label('title'), sourceFormat: 'html',
+        ...(width > 1 ? { widthPx: width } : {}), ...(height > 1 ? { heightPx: height } : {}) };
+}
+
 /**
  * DOM 요소 안의 인라인 서식을 runs 배열로 추출
  * bold/italic/code 외에 underline(u/ins)·strike(s/strike/del)·color(style/font)도 보존.
  * hwpx.js buildParaRuns()와 대응됨
  */
 function extractInlineRuns(el) {
+    return trimHtmlRuns(collectInlineRuns(el).filter(run => !run.image));
+}
+
+/** 글과 그림이 섞인 요소를 순서대로 나눈다: [{ runs } | { image }] */
+function extractInlineParts(el) {
+    const parts = [];
+    let pending = [];
+    const flush = () => {
+        const runs = trimHtmlRuns(pending);
+        pending = [];
+        if (runs.length) parts.push({ runs });
+    };
+    for (const run of collectInlineRuns(el)) {
+        if (!run.image) { pending.push(run); continue; }
+        _htmlImages.read++;
+        const image = htmlImageSource(run.image);
+        if (!image) continue;
+        flush();
+        parts.push({ image });
+    }
+    flush();
+    return parts;
+}
+
+/** 다듬기 전의 run 목록. 그림이 있던 자리에는 { image: <img> }가 들어간다. */
+function collectInlineRuns(el) {
     const runs = [];
     function walk(node, st) {
         if (node.nodeType === 3) {
@@ -800,6 +889,7 @@ function extractInlineRuns(el) {
             const t = (node.tagName || '').toLowerCase();
             if (HTML_SKIP_TAGS.has(t)) return;
             if (t === 'br') { runs.push({ text: '\n' }); return; }
+            if (t === 'img') { runs.push({ image: node }); return; }
             // <a href>는 Markdown link 토큰과 같은 공통 run 계약(href/title)으로 보존한다.
             // IR 레벨에서 위험 스킴을 차단한다(defense-in-depth) — hwpx.js와 preview도 각자 검증.
             let href = st.href, title = st.title;
@@ -821,7 +911,13 @@ function extractInlineRuns(el) {
         }
     }
     for (const ch of el.childNodes || el) walk(ch, { bold: false, italic: false, code: false, underline: false, strike: false, color: null, href: '', title: '' });
-    return trimHtmlRuns(runs);
+    return runs;
+}
+
+/** 서식이 없으면 { text }만, 있으면 { runs }로 담은 문단 블록. */
+function htmlPara(runs) {
+    const formatted = runs.some(run => run.bold || run.italic || run.code || run.underline || run.strike || run.color || run.href);
+    return formatted ? { type: 'para', runs } : { type: 'para', text: runsPlainText(runs) };
 }
 
 /** HTML 노드 재귀 순회 → 의미 있는 요소를 IR 블록으로 추출 */
@@ -829,40 +925,54 @@ function extractFromNode(node, blocks) {
     // 블록 태그 사이에 놓인 글자와 인라인 태그는 한 문단으로 이어진다(<div>가 <b>나</b>다</div>).
     let inline = [];
     const flushInline = () => {
-        const runs = extractInlineRuns(inline);
+        for (const part of extractInlineParts(inline)) blocks.push(part.image || htmlPara(part.runs));
         inline = [];
-        if (!runs.length) return;
-        const formatted = runs.some(run => run.bold || run.italic || run.code || run.underline || run.strike || run.color || run.href);
-        blocks.push(formatted ? { type: 'para', runs } : { type: 'para', text: runsPlainText(runs) });
     };
     for (const child of node.childNodes) {
         const tag = (child.tagName || '').toLowerCase();
+        const isCaption = tag === 'figcaption' && !!child.closest('figure')?.querySelector('img');
         const isInline = child.nodeType === 3
-            || (child.nodeType === 1 && !HTML_SKIP_TAGS.has(tag)
+            || (!isCaption && child.nodeType === 1 && !HTML_SKIP_TAGS.has(tag)
                 && !child.matches(HTML_BLOCK_SELECTOR) && !child.querySelector(HTML_BLOCK_SELECTOR));
         if (isInline) { inline.push(child); continue; }
         flushInline();
 
         if (/^h[1-6]$/.test(tag)) {
             // h1~h6 → heading 블록 (level = 숫자 부분)
+            // 제목 글은 나누지 않는다. 글 앞의 그림은 제목 위에, 나머지 그림은 아래에 둔다.
             const text = runsPlainText(extractInlineRuns(child));
+            const parts = extractInlineParts(child);
+            const textAt = parts.findIndex(part => part.runs);
+            blocks.push(...parts.slice(0, Math.max(0, textAt)).map(part => part.image));
             if (text) blocks.push({ type: 'heading', level: parseInt(tag[1], 10), text });
+            blocks.push(...parts.slice(Math.max(0, textAt)).map(part => part.image).filter(Boolean));
+
+        } else if (isCaption) {
+            // 그림 설명은 그림처럼 가운데에 둔다.
+            const caption = [];
+            extractFromNode(child, caption);
+            blocks.push(...caption.map(block => (block.type === 'para' ? { ...block, align: 'center' } : block)));
 
         } else if (tag === 'p') {
             // <p> → 인라인 서식 보존 runs 배열로 추출
             // textContent 대신 DOM 순회 → bold/italic/code 플래그 유지
-            const runs = extractInlineRuns(child);
-            const hasText = runs.some(r => r.text && r.text.trim());
-            if (hasText) {
-                blocks.push({ type: 'para', runs });
+            // 문단 안의 그림은 따로 떼어 글과 같은 순서로 놓는다.
+            const parts = extractInlineParts(child);
+            if (parts.length) {
+                blocks.push(...parts.map(part => part.image || { type: 'para', runs: part.runs }));
             } else {
                 blocks.push({ type: 'blank' });
             }
 
         } else if (tag === 'ul' || tag === 'ol') {
             // 들여쓴 HTML과 중첩 목록도 직접 항목 텍스트·레벨·번호를 보존
-            const items = extractHtmlList(child);
-            if (items.length) blocks.push({ type: 'list', ordered: tag === 'ol', items });
+            // 목록 항목에는 그림 자리가 없다. 그림이 나오면 목록을 끊고 그 사이에 넣는다(번호는 항목이 들고 있다).
+            let list = null;
+            for (const entry of extractHtmlList(child)) {
+                if (entry.type) { blocks.push(entry); list = null; continue; }
+                if (!list) blocks.push(list = { type: 'list', ordered: tag === 'ol', items: [] });
+                list.items.push(entry);
+            }
 
         } else if (tag === 'table') {
             // <table> → table 블록
@@ -901,6 +1011,7 @@ function extractFromNode(node, blocks) {
     flushInline();
 }
 
+/** 목록 → 항목 배열. 항목 안의 그림과 그 뒤의 글은 type이 있는 블록으로 사이에 끼운다. */
 function extractHtmlList(listEl, level = 0, out = []) {
     const ordered = (listEl.tagName || '').toLowerCase() === 'ol';
     const start = ordered ? (parseInt(listEl.getAttribute('start') || '1', 10) || 1) : null;
@@ -910,13 +1021,14 @@ function extractHtmlList(listEl, level = 0, out = []) {
         clone.querySelectorAll('ul, ol').forEach(nested => nested.remove());
         // 항목 텍스트만 담으면 <li> 안의 굵게·기울임·글자색과 <a href> 링크가 통째로
         // 사라진다. Markdown 목록과 같은 공통 run 계약({text, runs})으로 함께 보존한다.
-        const runs = extractInlineRuns(clone);
-        const text = runsPlainText(runs);
-        if (text) {
-            out.push({
-                text, level, ordered, marker: ordered ? start + index : null,
-                ...(runs.length ? { runs } : {}),
-            });
+        let written = false;
+        for (const { runs, image } of extractInlineParts(clone)) {
+            if (image) out.push(image);
+            else if (written) out.push({ type: 'para', runs });
+            else {
+                written = true;
+                out.push({ text: runsPlainText(runs), level, ordered, marker: ordered ? start + index : null, runs });
+            }
         }
         Array.from(li.children || [])
             .filter(el => ['ul', 'ol'].includes((el.tagName || '').toLowerCase()))
@@ -944,7 +1056,12 @@ function extractHtmlTable(tableEl) {
                 const text = blocks.map(docxBlockText).filter(Boolean).join('\n');
                 return blocks.every(block => block.type === 'para') ? { text, ...span } : { text, blocks, ...span };
             }
-            const runs = extractInlineRuns(td);
+            const parts = extractInlineParts(td);
+            if (parts.some(part => part.image)) {
+                const blocks = parts.map(part => part.image || htmlPara(part.runs));
+                return { text: blocks.map(docxBlockText).filter(Boolean).join('\n'), blocks, ...span };
+            }
+            const runs = parts[0]?.runs || [];
             const formatted = runs.some(run => run.bold || run.italic || run.code || run.underline || run.strike || run.color || run.href);
             return { text: runsPlainText(runs), ...(formatted ? { runs } : {}), ...span };
         })
@@ -3939,6 +4056,16 @@ function normalizeMarkdownImageSource(raw) {
     return src;
 }
 
+/** 원본에 적힌 표시 크기(px)를 비율을 지키며 따른다. 적지 않았으면 그림의 원래 크기다. */
+function displayImageSize(block, meta) {
+    const scales = [block.widthPx / meta.width, block.heightPx / meta.height].filter(scale => scale > 0 && Number.isFinite(scale));
+    const scale = scales.length ? Math.min(...scales) : 1;
+    return { width: meta.width * scale, height: meta.height * scale };
+}
+
+/** 표의 칸 가운데 블록을 가진 칸 */
+const cellsWithBlocks = table => [table.header || [], ...(table.rows || [])].flat().filter(cell => Array.isArray(cell?.blocks));
+
 async function fetchMarkdownImage(src) {
     const url = new URL(src);
     if (!['http:', 'https:'].includes(url.protocol)) throw new Error('허용하지 않는 이미지 주소입니다.');
@@ -4001,6 +4128,7 @@ export async function resolveMarkdownAssets(ir, sourceFormat = 'md', { allowRemo
     const collectTasks = (blocks) => {
         for (const block of (blocks || [])) {
             if (block?.type === 'quote') collectTasks(block.blocks || []);
+            else if (block?.type === 'table') cellsWithBlocks(block).forEach(cell => collectTasks(cell.blocks));
             else if (block?.type === 'image-source') tasks.push(block);
         }
     };
@@ -4011,6 +4139,7 @@ export async function resolveMarkdownAssets(ir, sourceFormat = 'md', { allowRemo
         try {
             const src = normalizeMarkdownImageSource(block.src);
             let loaded;
+            if (!src && block.sourceFormat === 'html') throw new Error('그림 주소가 없습니다.');
             if (/^data:/i.test(src)) loaded = decodeDataImageUrl(src);
             else if (/^https?:/i.test(src)) {
                 if (!allowRemote) throw new Error('인터넷 그림은 내려받지 않습니다. 파일로 저장해 문서 옆에 두세요.');
@@ -4050,6 +4179,11 @@ export async function resolveMarkdownAssets(ir, sourceFormat = 'md', { allowRemo
     const replacements = new Map();
     tasks.forEach((block, index) => {
         const result = loaded[index];
+        // 웹 문서의 1x1 그림은 방문 추적이나 간격 맞추기용이다.
+        if (block.sourceFormat === 'html' && result.imageMeta?.width === 1 && result.imageMeta.height === 1) {
+            replacements.set(block, null);
+            return;
+        }
         let reason = result?.error?.message || '';
         if (!reason && totalBytes + result.imageBytes.byteLength > MARKDOWN_IMAGE_TOTAL_MAX_BYTES) {
             reason = '문서 이미지 총용량이 20MB를 초과합니다.';
@@ -4065,16 +4199,24 @@ export async function resolveMarkdownAssets(ir, sourceFormat = 'md', { allowRemo
             binName: `image${imageCounter++}.${result.imageMeta.ext}`,
             mimeType: result.imageMeta.mimeType,
             data: result.imageBytes,
-            ...imageSizeHwp(result.imageMeta),
+            ...imageSizeHwp(displayImageSize(block, result.imageMeta)),
             alt: block.alt || '',
             title: block.title || '',
-            sourceFormat,
+            sourceFormat: block.sourceFormat === 'html' ? 'html' : sourceFormat,
         });
     });
     const replaceBlocks = blocks => (blocks || []).map(block => {
         if (block?.type === 'quote') return { ...block, blocks: replaceBlocks(block.blocks || []) };
-        return replacements.get(block) || block;
-    });
+        if (block?.type === 'table') {
+            for (const cell of cellsWithBlocks(block)) {
+                const hasImage = cell.blocks.some(item => replacements.has(item));
+                cell.blocks = replaceBlocks(cell.blocks);
+                // 불러오지 못한 그림의 설명 글이 칸의 글에도 보이게 한다.
+                if (hasImage) cell.text = cell.blocks.map(docxBlockText).filter(Boolean).join('\n');
+            }
+        }
+        return replacements.has(block) ? replacements.get(block) : block;
+    }).filter(Boolean);
     ir.blocks = replaceBlocks(ir.blocks || []);
     if (warnings.length) ir.assetWarnings = warnings;
     if (externalFetchCount > 0) ir.externalImageCount = externalFetchCount;
@@ -4173,9 +4315,8 @@ export async function fileToIR(file, docType = 'plain', options = {}) {
     }
 
     const ir = await parseBytes(ext, await file.arrayBuffer(), docType, options);
-    return (ext === 'md' || ext === 'markdown' || ext === 'ipynb')
-        ? await resolveMarkdownAssets(ir, ext === 'ipynb' ? 'ipynb' : 'md')
-        : ir;
+    const assetFormat = { md: 'md', markdown: 'md', ipynb: 'ipynb', html: 'html', htm: 'html' }[ext];
+    return assetFormat ? await resolveMarkdownAssets(ir, assetFormat) : ir;
 }
 
 /** 바이트 → IR. 그림 주소는 아직 풀지 않는다(웹앱과 Node가 다르게 푼다). */

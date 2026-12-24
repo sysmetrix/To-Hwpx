@@ -5,7 +5,7 @@
 
 ## 이 프로젝트가 뭔가
 
-빌드 과정 없는 **정적 브라우저 앱**. 사용자가 올린 파일(MD/DOCX/HTML/TXT/CSV/XLSX/JSON/IPYNB/HWP)을 **IR**로 정규화 → **HWPX(한컴 OWPML)** 로 생성·검증·다운로드. 원본 파일/HWPX의 서버 업로드는 없다. 단, Markdown 원격 이미지는 브라우저가 이미지 원본 서버에 직접 요청할 수 있다. `.hwpx` 업로드 처리는 예외/복구용으로 남겨 두되, 기본 입력 포맷 안내에는 넣지 않는다. **HWPX는 출력 형식**이다.
+빌드 과정 없는 **정적 브라우저 앱**. 사용자가 올린 파일(MD/DOCX/HTML/TXT/CSV/XLSX/JSON/IPYNB/HWP)을 **IR**로 정규화 → **HWPX(한컴 OWPML)** 로 생성·검증·다운로드. 원본 파일/HWPX의 서버 업로드는 없다. 단, Markdown·HTML의 원격 이미지는 브라우저가 이미지 원본 서버에 직접 요청할 수 있다. `.hwpx` 업로드 처리는 예외/복구용으로 남겨 두되, 기본 입력 포맷 안내에는 넣지 않는다. **HWPX는 출력 형식**이다.
 
 핵심 파일:
 
@@ -46,7 +46,7 @@
 - 공통 IR 정규화 이후 `js/hwpx.js`는 입력 확장자를 알지 못해야 한다. 같은 IR은 MD·HTML·DOCX 등 출처와 무관하게 같은 HWPX 구조를 만든다.
 - 공통 `para.runs[]`는 `{text,bold,italic,code,underline,strike,color,href,title}`를 사용한다. `href`가 없으면 기존 run XML과 동일해야 하며, URL 안전성 검사는 출처와 무관하게 공통 적용한다.
 - 최종 `image` 블록은 `{type:'image',binName,mimeType,data,widthHwp,heightHwp,alt,title,sourceFormat}`이며 `data` 확보와 MIME/크기 검증을 끝낸 뒤 Renderer로 넘긴다. 미해결 `image-source`는 Renderer에 넘기지 않는다.
-- Markdown은 `parseMd()`를 동기로 유지하고, 비동기 data URL/원격 이미지 처리는 `fileToIR()` 뒤 `resolveMarkdownAssets()`에서만 한다. IPYNB Markdown 셀도 `parseMd()`를 재사용하므로 함께 회귀 검사한다.
+- Markdown은 `parseMd()`를 동기로 유지하고, 비동기 data URL/원격 이미지 처리는 `fileToIR()` 뒤 `resolveMarkdownAssets()`에서만 한다. HTML 그림도 같은 함수로 푼다. IPYNB Markdown 셀도 `parseMd()`를 재사용하므로 함께 회귀 검사한다.
 - 공용 Renderer를 변경하면 전체 golden을 실행한다. Markdown Parser/Resolver만 변경해도 MD와 IPYNB를 함께 검사하고, 그림 패키징을 변경하면 DOCX 그림 게이트까지 반드시 실행한다.
 - 목록 항목은 `{text,runs,...}`를 함께 보존해 링크와 인라인 서식을 출력한다. Markdown 표 셀은 평문 문자열 또는 인라인 서식이 있는 `{text,runs}`를 사용한다. 표 내부 링크나 이미지를 지원하려면 공용 cell run 계약을 먼저 설계하고 별도 릴리스로 진행한다.
 

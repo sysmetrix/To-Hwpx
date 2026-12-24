@@ -108,6 +108,17 @@ function run(args) {
     note(/<hp:pageNum\b/.test(pnSection), '⑤ --page-number가 산출물에 반영', `code=${rPn.code}`);
     note(/그림/.test(rPn.err || ''), '⑤ 옮기지 않은 그림을 표준 오류로 알림', rPn.err);
 
+    // ⑤-c HTML 그림은 문서 폴더 안의 것만 읽는다. 폴더 밖과 인터넷 주소는 읽지 않고 알린다.
+    const webDir = path.join(TMP, 'web'), webOut = path.join(TMP, 'web.hwpx');
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFElEQVR42mP8z8DAwMDAxMDAwMAAAA0GAQOWzHRgAAAAAElFTkSuQmCC', 'base64');
+    fs.mkdirSync(path.join(webDir, '그림'), { recursive: true });
+    for (const file of ['web/그림/a.png', 'outside.png']) fs.writeFileSync(path.join(TMP, file), png);
+    fs.writeFileSync(path.join(webDir, 'page.html'), '<p>본문<img src="그림/a.png"></p><table><tr><td><img src="%EA%B7%B8%EB%A6%BC/a.png"></td></tr></table><img src="../outside.png"><img src="https://example.invalid/b.png">', 'utf8');
+    const rWeb = run([path.join(webDir, 'page.html'), '-o', webOut, '-q']);
+    const webNames = rWeb.code === 0 ? Object.keys((await JSZip.loadAsync(fs.readFileSync(webOut))).files).filter(name => /^BinData\/./.test(name)) : [];
+    note(webNames.length === 2, '⑤ HTML 상대 경로 그림(표 칸 포함)', `code=${rWeb.code} ${webNames}`);
+    note(/폴더 밖/.test(rWeb.err) && /인터넷 그림은 내려받지 않/.test(rWeb.err), '⑤ 폴더 밖·인터넷 그림은 거절하고 알림', rWeb.err);
+
     // ⑥ --out + 여러 입력 거절
     const r6 = run(['qa/fixtures/md_hwpx_test.md', 'qa/fixtures/sample.csv', '-o', path.join(TMP, 'x.hwpx')]);
     note(r6.code === 2, '⑥ --out과 다중 입력 동시 사용 거절', `code=${r6.code}`);
