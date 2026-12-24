@@ -39,10 +39,10 @@ function tagEnd(source, at) {
 /**
  * XHTML을 HTML 해석기가 같은 뜻으로 읽는 글로 바꾼다. <title/>·<a id="x"/>처럼 스스로 닫힌 태그를
  * HTML로 읽으면 뒤의 내용이 그 안으로 들어가거나 사라진다. XML로 읽지 않는 까닭은 짝이 조금 어긋난 책도 읽기 위해서다.
- * @param {{media:number, math:number}} skipped 옮기지 못한 것을 센다
+ * @param {{media:number}} skipped 옮기지 못한 것을 센다
  * @param {boolean} isToc 목차 문서이면 <nav>를 그대로 두어 HTML 해석기가 건너뛰게 한다
  */
-export function xhtmlToHtml(source, skipped = { media: 0, math: 0 }, isToc = false) {
+export function xhtmlToHtml(source, skipped = { media: 0 }, isToc = false) {
     const out = ['<!DOCTYPE html>'];
     const unclosed = new Set();
     let svgUntil = 0;
@@ -97,7 +97,6 @@ export function xhtmlToHtml(source, skipped = { media: 0, math: 0 }, isToc = fal
         }
         if (name === 'script' || name === 'style') { skipContent(); continue; }
         if (name === 'audio' || name === 'video') { skipped.media++; skipContent(); continue; }
-        if (name === 'math') skipped.math++;
         if (name === 'svg' && !selfClosed && lt >= svgUntil) {
             // 표지를 화면에 맞추려고 그림을 <svg><image>로 감싼 책이 많다.
             const close = closing('svg', at);
@@ -362,7 +361,7 @@ export async function parseEpub(buffer, docType = 'plain') {
         lastYield = Date.now();
     };
     const chapters = [];
-    const skipped = { media: 0, math: 0 };
+    const skipped = { media: 0 };
     for (const item of [...main, ...extra]) {
         const entry = findEntry(item.path);
         try {
@@ -443,7 +442,6 @@ export async function parseEpub(buffer, docType = 'plain') {
     const list = unread.slice(0, 5).map(path => path.split('/').pop()).join(', ') + (unread.length > 5 ? ' 등' : '');
     addNotice(ir, 'EPUB_CHAPTER_SKIPPED', `책의 차례에는 있지만 파일이 없거나 읽지 못한 장이 있습니다: ${list}`, unread.length);
     addNotice(ir, 'EPUB_EXTRA_MOVED', '차례 밖의 글(부록·해답 등)을 문서 끝에 두었습니다.', moved);
-    addNotice(ir, 'EPUB_MATH_FLATTENED', '수식(MathML)은 글자만 남겼습니다. 필요한 수식은 한글에서 다시 넣어 주세요.', skipped.math);
     addNotice(ir, 'EPUB_MEDIA_SKIPPED', '소리와 동영상은 옮기지 않았습니다.', skipped.media);
     // 제목이 본문에도 있으면 렌더러가 두 번 찍지 않는다.
     ir.title = title || ir.blocks.find(block => block.type === 'heading')?.text || '제목 없음';

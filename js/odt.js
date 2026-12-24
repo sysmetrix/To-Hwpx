@@ -10,6 +10,7 @@ import {
     addNotice, areaBuilder, convertWebpToPng, docxAreaHeight, docxBlockText, docxNumberText, docxSpecialPages, emptyIR, groupDocxListItems, IMAGE_LOST_MESSAGE,
     imageSizeHwp, isWebP, mergeSameRuns, noteFirstPageBoxes, normalizeHexColor, placeDocxArea, promoteHeading, sanitize, sniffImage, stripInvisibleWhiteRuns, uiYield, unpackMetafile, withoutPageMark,
 } from './parsers.js';
+import { mathmlToRun, mathmlToText } from './equation.js';
 
 const ODF = 'urn:oasis:names:tc:opendocument:xmlns:';
 const NS = {
@@ -262,32 +263,6 @@ function nextMarker(levels, level, counts, start) {
     return { ordered: true, marker: text === `${counts[level - 1]}.` ? counts[level - 1] : text };
 }
 
-// ── 수식 ────────────────────────────────────────────────────────────
-
-/** MathML → 한 줄 글자. 예: (a)/(b), x^2 */
-function mathText(node) {
-    if (node.nodeType !== 1) return node.nodeType === 3 || node.nodeType === 4 ? node.nodeValue.trim() : '';
-    const parts = kids(node);
-    const part = i => (parts[i] ? mathText(parts[i]) : '');
-    const group = i => (/^[\p{L}\p{N}.]*$/u.test(part(i)) ? part(i) : `(${part(i)})`);
-    switch (node.localName) {
-        case 'annotation': case 'annotation-xml': return '';
-        case 'semantics': return part(0);
-        case 'mfrac': return `${group(0)}/${group(1)}`;
-        case 'msqrt': return `√(${parts.map(mathText).join('')})`;
-        case 'mroot': return `${group(1)}√(${part(0)})`;
-        case 'msup': case 'mover': return `${group(0)}^${group(1)}`;
-        case 'msub': case 'munder': return `${group(0)}_${group(1)}`;
-        case 'msubsup': case 'munderover': return `${group(0)}_${group(1)}^${group(2)}`;
-        case 'mfenced': return `${node.getAttribute('open') ?? '('}${parts.map(mathText).join(', ')}${node.getAttribute('close') ?? ')'}`;
-        case 'mtable': return `[${parts.map(mathText).join('; ')}]`;
-        case 'mtr': return parts.map(mathText).join(', ');
-        // 분수 바로 뒤에 붙은 글자가 분모로 읽히지 않게 띄운다.
-        default: return Array.from(node.childNodes).map((child, i, all) => mathText(child)
-            + (child.localName === 'mfrac' && /^[\p{L}\p{N}(√]/u.test(all[i + 1] ? mathText(all[i + 1]) : '') ? ' ' : '')).join('');
-    }
-}
-
 // ── 그림과 개체 ─────────────────────────────────────────────────────
 
 function packagePath(raw) {
@@ -443,11 +418,12 @@ class Reader {
         const object = kids(el, 'object')[0] || kids(el, 'object-ole')[0];
         const formula = object && (kids(object, 'math')[0] || this.parts.math.get(packagePath(attr(object, 'xlink:href'))));
         if (formula) {
-            const text = sanitize(mathText(formula)) || alt;
-            if (text) out.runs.push({ text });
+            const { text, equation } = mathmlToRun(formula);
+            const shown = sanitize(text) || alt;
+            if (shown) out.runs.push({ text: shown, ...(equation ? { equation, plain: sanitize(mathmlToText(formula)) } : {}) });
             out.formulas = (out.formulas || 0) + 1;
             out.state.space = false;
-            this.seen.equations++;
+            if (!equation) this.seen.equations++;
             return;
         }
         const box = kids(el, 'text-box')[0] || kids(el, 'table')[0] && el;
@@ -516,7 +492,9 @@ class Reader {
         this.paragraphAlign = this.boxAlign || align;
         this.script = CJK.test(el.textContent) ? 1 : 0;
         this.inline(el, style.format, '', out);
-        const runs = mergeSameRuns(out.runs);
+        // 제목에는 수식 개체를 넣지 않는다.
+        const isHeading = el.localName === 'h' || style.isTitle;
+        const runs = mergeSameRuns(out.runs.map(({ plain, ...run }) => (isHeading && run.equation ? { text: plain } : run)));
         const text = runs.map(run => run.text).join('').trim();
         const notes = runs.filter(run => run.footnote);
         const pictures = out.before.map(block => (block.type === 'image' && !block.align && align && align !== 'justify' ? { ...block, align } : block));
@@ -526,7 +504,7 @@ class Reader {
             const line = ['fo:border', 'fo:border-top', 'fo:border-bottom'].some(key => /\d/.test(style.props[key] || '') && !/none|hidden/.test(style.props[key]));
             if (line && !pictures.length) main.push({ type: 'hr' });
             else if (!pictures.length && !out.after.length) main.push({ type: 'blank' });
-        } else if (el.localName === 'h' || style.isTitle) {
+        } else if (isHeading) {
             const label = this.headingLabel(el, style, item);
             const color = runs.find(run => run.text && run.color && run.color !== '#FFFFFF')?.color;
             const keepRuns = runs.some(run => run.highlight || run.script);
