@@ -86,8 +86,9 @@ await check('XML 파서가 xmldom과 같은 트리를 만들고 잘못된 XML을
 
 await check('묶음에 필요한 것만 있고 node_modules 없이 실행됨', () => {
     const files = fs.readdirSync(path.join(TMP, 'tohwpx'), { recursive: true }).map(name => name.replaceAll('\\', '/'));
-    assert(!files.some(name => /node_modules|xlsx|rhwp|app\.js|\.py$|playbook/.test(name)), files.join('\n'));
-    assert(files.some(name => name.endsWith('PDFJS-LICENSE.txt')) && files.includes('LICENSE'));
+    assert(!files.some(name => /node_modules|rhwp|app\.js|\.py$|playbook/.test(name)), files.join('\n'));
+    for (const license of ['PDFJS', 'PARSE5', 'SHEETJS']) assert(files.some(name => name.endsWith(`${license}-LICENSE.txt`)), license);
+    assert(files.includes('LICENSE'));
     const { version } = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
     assert.equal(JSON.parse(fs.readFileSync(path.join(TMP, 'tohwpx/.claude-plugin/plugin.json'), 'utf8')).version, version);
     assert.equal(cli('--version').out.trim(), version);
@@ -97,6 +98,12 @@ await check('묶음에 필요한 것만 있고 node_modules 없이 실행됨', (
     for (const [option] of guide.matchAll(/--[a-z][a-z-]+/g)) assert(help.includes(option), `스킬이 없는 옵션을 안내함: ${option}`);
     const pdf = cli(path.join(ROOT, 'tests/fixtures/sample.pdf'), '-o', at('pdf.hwpx'), '-q');
     assert.equal(pdf.code, 0, pdf.err);
+    // 묶음 안의 파일만으로 모든 입력 형식이 바뀐다. 결과의 글자는 저장소에서 바꾼 것과 같아야 한다.
+    for (const name of ['sample.docx', 'sample.xlsx', 'sample.pptx', 'sample.html', 'sample.ipynb', 'sample-euckr.txt']) {
+        const made = cli(path.join(ROOT, 'tests/fixtures', name), '-o', at(`${name}.hwpx`));
+        assert.equal(made.code, 0, `${name}: ${made.err}`);
+        assert(!made.err.includes('그림'), `${name}: ${made.err}`);
+    }
 });
 
 await check('스킬: 목록·그림·표가 남고, 넣지 못한 그림은 알림', async () => {
@@ -178,7 +185,7 @@ await check('MCP 이전 규격: 버전 협상, 취소, 깨진 줄, 입력이 닫
     assert.equal((await s.request('initialize', { protocolVersion: '2025-06-18', capabilities: {} })).result.protocolVersion, '2025-06-18');
     assert.equal((await s.request('initialize', { protocolVersion: '2099-01-01', capabilities: {} })).result.protocolVersion, '2025-11-25');
     const list = (await s.request('tools/list', {})).result;
-    assert(!('resultType' in list) && list.tools.length === 10, String(list.tools.length));
+    assert(!('resultType' in list) && list.tools.length === 11, String(list.tools.length));
     s.write('{깨진 줄\n');
     s.write({ id: 'gone', method: 'tools/call', params: { name: 'markdown_to_hwpx', arguments: { markdown: '취소' } } });
     s.write({ method: 'notifications/cancelled', params: { requestId: 'gone' } });

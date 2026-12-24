@@ -80,7 +80,10 @@ function reviveImages(ir) {
     let n = 0;
     const visit = (list, at) => (list || []).forEach((block, i) => {
         if (block.type === 'quote') visit(block.blocks, `${at}[${i}].blocks`);
+        if (block.type === 'table') [block.header, ...(block.rows || [])].forEach(row => (row || []).forEach(value => visit(value?.blocks, `${at}[${i}] 칸의 blocks`)));
         if (block.type !== 'image') return;
+        // 파서가 꺼낸 그림은 이미 확인했고 이름도 겹치지 않는다.
+        if (block.data instanceof Uint8Array && block.binName) return void used.add(block.binName);
         if (typeof block.data === 'string') block.data = new Uint8Array(Buffer.from(block.data.replace(/^data:[^,]*,/, ''), 'base64'));
         let meta;
         try { meta = sniffRasterImage(block.data); }

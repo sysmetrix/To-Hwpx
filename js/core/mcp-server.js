@@ -28,14 +28,11 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 
-if (typeof globalThis.marked === 'undefined') {
-    globalThis.marked = require('../vendor/marked-18.0.11.min.js');
-}
-
 const { irToHwpx, ensureNodeRuntime, parseXml } = await import('./index.js');
 const { prepareIr, readInputFile, writeOutput, LIMITS } = await import('./prepare-ir.js');
 const { checkDocument } = await import('../doc-check.js');
 const { readTemplateStyle, applyTableHeaderBg, listFields, fillFields } = await import('../template.js');
+const { readDocument, sourceRenderOptions, INPUT_EXTENSIONS } = await import('./node-input.js');
 const { parseMd, parseCsv, parseJson, parseTxt } = await import('../parsers.js');
 const { hwpxToIr, coalesceBlocks } = await import('./hwpx-to-ir.js');
 const { TEXT_EXPORTERS } = await import('./ir-to-text.js');
@@ -168,6 +165,23 @@ const TOOLS = [
         },
     },
     {
+        name: 'file_to_hwpx',
+        description:
+            `문서 파일을 HWPX로 변환한다. 받는 형식: ${INPUT_EXTENSIONS.filter(ext => ext !== '.pdf').join(' ')} (PDF는 pdf_to_hwpx). `
+            + '내용을 Markdown으로 옮겨 쓰지 말고 원본 파일이 있으면 이 도구를 쓴다. .docx는 원본의 용지·여백·글자 크기를 따르고, '
+            + 'paperSize·orientation·fontSize·lineSpacingPercent·templatePath를 주면 그 값을 쓴다. 엑셀은 보이는 첫 시트만 옮긴다.',
+        inputSchema: {
+            type: 'object',
+            properties: {
+                path: { type: 'string', description: '변환할 파일 경로' },
+                outputPath: { type: 'string', description: '저장할 .hwpx 경로. 생략하면 요약만 반환한다.' },
+                title: { type: 'string', description: '문서 제목. 생략하면 원본의 제목을 쓴다.' },
+                ...RENDER_OPTION_SCHEMA,
+            },
+            required: ['path'],
+        },
+    },
+    {
         name: 'read_hwpx',
         description:
             'HWPX 파일을 읽어 Markdown·HTML·IR(JSON) 중 하나로 반환한다. 표는 표로, 링크는 링크로, '
@@ -194,19 +208,20 @@ const TOOLS = [
         description:
             '현행과 개정안을 비교해 신구조문대비표(HWPX)를 만든다. 현행 순서를 기준으로 정렬하고, '
             + '새 항목은 현행 칸에 <신설>, 없앤 항목은 개정안 칸에 <삭제>로 표시한다. '
-            + '조문 번호(제N조)가 같으면 같은 조문의 개정으로 짝짓고, 번호가 없으면 문장 유사도로 판단한다. '
-            + '문단 단위 비교이며 조·항·호 단위 대비는 하지 않는다.',
+            + '제N조가 있으면 조·항·호·목 단위로 번호와 내용을 함께 보고 짝짓고, 없으면 문단 단위로 비교한다. '
+            + '고친 낱말에 밑줄을 긋는다. 본문 문자열이나 파일 경로로 현행과 개정안을 하나씩 준다.',
         inputSchema: {
             type: 'object',
             properties: {
                 current: { type: 'string', description: '현행 본문(줄바꿈으로 구분)' },
                 revised: { type: 'string', description: '개정안 본문(줄바꿈으로 구분)' },
+                currentPath: { type: 'string', description: 'current 대신 읽을 현행 파일(.docx .txt .md .pdf 등)' },
+                revisedPath: { type: 'string', description: 'revised 대신 읽을 개정안 파일' },
                 outputPath: { type: 'string', description: '저장할 .hwpx 경로. 생략하면 요약만 반환한다.' },
                 title: { type: 'string', description: '문서 제목 (기본: 신구조문대비표)' },
                 changedOnly: { type: 'boolean', description: 'true면 바뀐 항목만 표에 담는다 (기본 false)' },
                 ...RENDER_OPTION_SCHEMA,
             },
-            required: ['current', 'revised'],
         },
     },
     {
@@ -357,13 +372,14 @@ function resolveOutputPath(outputPath) {
     return abs;
 }
 
-async function renderAndReport(rawIr, args, sourceLabel) {
+async function renderAndReport(rawIr, args, sourceLabel, sourceOptions = {}) {
     const outputPath = args.outputPath ? resolveOutputPath(args.outputPath) : null;
     const ir = await prepareIr(rawIr, { title: args.title || '', baseDir: args.imageDir ? path.resolve(args.imageDir) : '' });
     if (args.summary) ir.summary = args.summary;
     if (args.keywords) ir.keywords = args.keywords;
 
     const options = pickRenderOptions(args);
+    Object.assign(options.options, sourceOptions);
     if (args.templatePath) {
         const style = await readTemplateStyle(readInputFile(path.resolve(args.templatePath)));
         const from = { fontName: style.fontName, fontSize: style.fontSize, paperSize: style.paperSize, orientation: style.orientation,
@@ -372,7 +388,7 @@ async function renderAndReport(rawIr, args, sourceLabel) {
         applyTableHeaderBg(ir, style.tableHeaderBg);
     }
 
-    const { bytes, validation } = await irToHwpx(ir, options);
+    const { bytes, validation, notices } = await irToHwpx(ir, options);
 
     // 검증에 실패한 산출물은 파일로 쓰지 않는다. 에이전트가 "성공"으로 읽고
     // 다음 단계로 넘어가면 깨진 문서가 사람 손에 들어간다.
@@ -401,7 +417,6 @@ async function renderAndReport(rawIr, args, sourceLabel) {
         lines.push(`  (outputPath를 주지 않아 파일로 쓰지 않았습니다)`);
     }
 
-    const notices = ir.notices || [];
     const advice = checkDocument(ir);
     if (notices.length) lines.push('', '빠지거나 바뀐 내용:', ...notices.map(noticeLine));
     if (advice.length) lines.push('', '읽기 쉽게 고치면 좋은 점:', ...advice.map(item => `  - ${item.message}`));
@@ -530,17 +545,32 @@ async function callTool(name, args = {}) {
             return r;
         }
 
+        case 'file_to_hwpx': {
+            const abs = path.resolve(args.path);
+            const ext = path.extname(abs).toLowerCase();
+            if (ext === '.pdf') throw new Error('PDF는 pdf_to_hwpx를 쓰세요.');
+            if (ext === '.hwpx') throw new Error('이미 HWPX입니다. 내용을 읽으려면 read_hwpx를 쓰세요.');
+            if (ext === '.hwp') throw new Error('구형 HWP는 읽지 않습니다. 한글에서 HWPX로 저장해 주세요.');
+            const source = sourceRenderOptions(abs);
+            if (args.templatePath || args.paperSize || args.orientation) delete source.preserveSourcePageSetup;
+            if (args.templatePath || args.fontSize || args.lineSpacingPercent) delete source.preserveSourceTypography;
+            if (args.title) delete source.renderDocumentTitle;
+            return await renderAndReport(await readDocument(abs), { ...args, imageDir: path.dirname(abs) }, ext.slice(1).toUpperCase(), source);
+        }
+
         case 'make_comparison_table': {
-            if (typeof args.current !== 'string' || typeof args.revised !== 'string') {
-                throw new Error('current와 revised가 모두 필요합니다.');
-            }
-            if (!args.current.trim() && !args.revised.trim()) {
-                throw new Error('current와 revised가 모두 비어 있습니다.');
-            }
-            const { ir, report } = buildComparisonTable(args.current, args.revised, {
+            const side = async (key, label) => {
+                const file = args[`${key}Path`];
+                if ((file === undefined) === (args[key] === undefined)) throw new Error(`${label}은 ${key}와 ${key}Path 중 하나로만 주세요.`);
+                return file === undefined ? args[key] : readDocument(path.resolve(file));
+            };
+            const current = await side('current', '현행'), revised = await side('revised', '개정안');
+            if (current === '' && revised === '') throw new Error('현행과 개정안이 모두 비어 있습니다.');
+            const { ir, report } = buildComparisonTable(current, revised, {
                 title: args.title || '신구조문대비표',
                 includeUnchanged: args.changedOnly !== true,
             });
+            ir.notices = [...(current.notices || []), ...(revised.notices || [])];
             const r = await renderAndReport(ir, args, '신구조문대비표');
             if (!r.isError) {
                 const lines = [
@@ -549,7 +579,7 @@ async function callTool(name, args = {}) {
                     `유지 ${report.same} · 개정 ${report.changed} · 신설 ${report.added} · 삭제 ${report.removed}`,
                     `현행 ${report.oldUnits}항목 → 개정안 ${report.newUnits}항목`,
                     '※ 현행 순서를 기준으로 정렬합니다. 개정 부분의 위치가 다소 어색해 보일 수 있습니다.',
-                    '※ 문단 단위 비교입니다. 조·항·호 단위 대비는 하지 않습니다.',
+                    `※ ${report.unit} 단위로 비교했습니다.${report.renumbered ? ` 내용은 같고 번호만 바뀐 항목 ${report.renumbered}개는 개정에 들어 있습니다.` : ''}`,
                 ];
                 if (report.degraded) {
                     lines.push('※ 문서가 커서 정밀 대조를 생략하고 순서대로 짝지었습니다. 결과를 확인하세요.');

@@ -1,6 +1,22 @@
 {
-  "current": "4.22.6",
+  "current": "4.22.7",
   "versions": [
+    {
+      "version": "4.22.7",
+      "date": "2026-12-24",
+      "user": [
+        "워드·파워포인트 문서에서 한글이 읽지 못하는 그림(WMF·EMF·TIFF)을 옮기지 못했을 때 결과 화면에서 알려 줍니다.",
+        "명령줄과 AI 에이전트에서도 워드·엑셀·파워포인트·HTML·노트북 파일을 바로 변환합니다. 웹앱과 같은 방식으로 읽습니다.",
+        "신구조문대비표(명령줄·AI 에이전트)가 조·항·호·목 단위로 맞추고, 고친 낱말에 밑줄을 긋습니다. 목록 번호가 빠지던 문제도 고쳤습니다."
+      ],
+      "dev": [
+        "js/core/node-dom.js·node-input.js·node-sheet-worker.js 추가. parsers.js를 복제하지 않고 Node에서 그대로 실행. HTML은 parse5 8.1.1(vendor).",
+        "parseBytes()·setSheetReader() 분리. CLI·MCP의 글자 파일도 EUC-KR·CRLF를 웹앱과 같게 처리.",
+        "MCP file_to_hwpx 추가, make_comparison_table에 currentPath·revisedPath 추가.",
+        "js/statute.js 추가(조문 나무와 순서 유지 짝짓기). 대비표가 목록 번호를 되살림.",
+        "npm run test:input-parity 추가 및 test:release 편입, test:roundtrip 표본 10→24개."
+      ]
+    },
     {
       "version": "4.22.6",
       "date": "2026-12-24",

@@ -37,7 +37,9 @@ const json = value => Buffer.from(`${JSON.stringify(value, null, 2)}\n`);
 const skillFile = name => `skills/hwpx-public-doc/${name}`;
 
 for (const name of ['SKILL.md', 'scripts/tohwpx.mjs', 'references/ir_schema.md']) add(skillFile(name), `hwpx-public-doc/${name}`);
-for (const name of collect(['js/core/cli.js', 'js/core/mcp-server.js'])) if (name !== 'package.json') add(skillFile(`engine/${name}`), name);
+// 시트 작업자와 SheetJS는 스레드 주소로 불러와 import에 나타나지 않는다.
+const sheetFiles = ['js/core/node-sheet-worker.js', 'js/xlsx-worker.js', `js/${/importScripts\('([^']+)'\)/.exec(fs.readFileSync(path.join(ROOT, 'js/xlsx-worker.js'), 'utf8'))[1]}`];
+for (const name of collect(['js/core/cli.js', 'js/core/mcp-server.js', ...sheetFiles])) if (name !== 'package.json') add(skillFile(`engine/${name}`), name);
 // pdf-parser.js가 URL로 불러와 import에는 나타나지 않는다.
 const pdfDir = /'\.\/(vendor\/pdfjs-[^/']+)\/'/.exec(fs.readFileSync(path.join(ROOT, 'js/pdf-parser.js'), 'utf8'))[1];
 for (const entry of fs.readdirSync(path.join(ROOT, 'js', pdfDir), { recursive: true, withFileTypes: true })) {
@@ -45,7 +47,7 @@ for (const entry of fs.readdirSync(path.join(ROOT, 'js', pdfDir), { recursive: t
     const name = path.relative(ROOT, path.join(entry.parentPath, entry.name)).replaceAll('\\', '/');
     add(skillFile(`engine/${name}`), name);
 }
-for (const name of ['js/package.json', 'js/vendor/package.json', 'js/vendor/JSZIP-LICENSE.txt', 'js/vendor/MARKED-LICENSE.txt', 'js/vendor/PDFJS-LICENSE.txt', 'LICENSE']) {
+for (const name of ['js/package.json', 'js/vendor/package.json', 'js/vendor/JSZIP-LICENSE.txt', 'js/vendor/MARKED-LICENSE.txt', 'js/vendor/PDFJS-LICENSE.txt', 'js/vendor/PARSE5-LICENSE.txt', 'js/vendor/SHEETJS-LICENSE.txt', 'LICENSE']) {
     add(skillFile(`engine/${name}`), name);
 }
 files.set(skillFile('engine/package.json'), json({ name: 'to-hwpx-engine', version, private: true }));

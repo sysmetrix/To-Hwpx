@@ -77,6 +77,9 @@
       "paths": [
         "js/core/runtime.js",
         "js/core/xml-lite.js",
+        "js/core/node-dom.js",
+        "js/core/node-input.js",
+        "js/core/node-sheet-worker.js",
         "js/core/index.js"
       ]
     },
@@ -95,6 +98,7 @@
       "id": "core-gates",
       "paths": [
         "qa/core-parity-gate.js",
+        "qa/input-parity-gate.js",
         "tests/cli-test.js",
         "tests/mcp-server-test.js",
         "tests/agents-test.mjs"
@@ -135,7 +139,8 @@
     {
       "id": "diff-table",
       "paths": [
-        "js/diff-table.js"
+        "js/diff-table.js",
+        "js/statute.js"
       ]
     },
     {
@@ -407,7 +412,8 @@
     },
     {
       "whenChanged": [
-        "js/diff-table.js"
+        "js/diff-table.js",
+        "js/statute.js"
       ],
       "requiresChanged": [
         "hwpx-public-doc/references/format_conversion_playbook.md"
@@ -429,6 +435,24 @@
       "tests": [
         "npm run test:roadmap",
         "npm run test:golden"
+      ]
+    },
+    {
+      "whenChanged": [
+        "js/parsers.js",
+        "js/docx-audit.js",
+        "js/xlsx-worker.js",
+        "js/core/node-dom.js",
+        "js/core/node-input.js",
+        "js/core/node-sheet-worker.js"
+      ],
+      "requiresChanged": [
+        "hwpx-public-doc/references/format_conversion_playbook.md"
+      ],
+      "tests": [
+        "npm run test:input-parity",
+        "npm run test:roundtrip",
+        "npm run test:agents"
       ]
     }
   ]

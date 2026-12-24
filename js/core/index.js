@@ -20,6 +20,7 @@ import { createRequire } from 'node:module';
 import { configureRuntime } from './runtime.js';
 import { parseXml } from './xml-lite.js';
 import { buildHwpx, validateHwpx } from '../hwpx.js';
+import { docxStructureNotices } from '../docx-audit.js';
 
 const require = createRequire(import.meta.url);
 
@@ -54,7 +55,7 @@ export const DEFAULT_RENDER_OPTIONS = Object.freeze({
  *
  * @param {object} ir  공통 IR {title, doc_type, blocks}
  * @param {object} [opts] DEFAULT_RENDER_OPTIONS 참조
- * @returns {Promise<{bytes:Uint8Array, validation:object}>}
+ * @returns {Promise<{bytes:Uint8Array, validation:object, notices:object[]}>} 입력 IR은 바꾸지 않는다.
  */
 export async function irToHwpx(ir, opts = {}) {
     ensureNodeRuntime();
@@ -72,8 +73,13 @@ export async function irToHwpx(ir, opts = {}) {
         o.options,
     );
 
-    const validation = await validateHwpx(bytes, o.marginsMm);
-    return { bytes, validation };
+    const sourceMargins = o.options?.preserveSourcePageSetup && ir.pageSetup?.marginsHwp;
+    const validation = await validateHwpx(bytes, sourceMargins
+        ? Object.fromEntries(Object.entries(sourceMargins).map(([key, value]) => [key, Number(value) / 283.465]))
+        : o.marginsMm);
+    // 웹앱 결과 카드와 같은 기준으로, 표 구조가 줄었으면 알린다.
+    const notices = [...(ir.notices || []), ...docxStructureNotices(ir.audit, validation.metrics)];
+    return { bytes, validation, notices };
 }
 
 /** 이미 만들어진 HWPX 바이트를 검증한다. */

@@ -1,6 +1,6 @@
 # 오픈소스·글꼴 고지
 
-최종 갱신: 2026-09-02
+최종 갱신: 2026-12-24
 
 To HWPX 본체는 루트 `LICENSE`의 MIT License로 배포됩니다. 아래 구성요소의 저작권과 라이선스는 각 원저작자에게 있습니다.
 
@@ -42,6 +42,14 @@ To HWPX 본체는 루트 `LICENSE`의 MIT License로 배포됩니다. 아래 구
 - PostHog: 사용자가 익명 통계에 동의한 경우에만 로드합니다.
 
 세부 내용은 `privacy.html`과 `terms.html`을 참조하세요.
+
+## parse5
+
+- 버전: 8.1.1 (entities 9.0.0 포함)
+- 라이선스: MIT(parse5), BSD-2-Clause(entities)
+- 전문: [js/vendor/PARSE5-LICENSE.txt](js/vendor/PARSE5-LICENSE.txt)
+- 사용 범위: 명령줄·AI 도구에서 HTML 해석. 웹앱은 브라우저의 해석기를 쓰므로 내려받지 않습니다.
+- 만든 방법: 공식 npm 배포본의 `parse`만 esbuild 0.28.2로 한 파일(CommonJS, minify)로 묶음. 내용은 고치지 않았습니다.
 
 ## pdf.js (pdfjs-dist)
 

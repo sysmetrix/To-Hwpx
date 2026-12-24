@@ -2371,7 +2371,27 @@ async function validateCoreParityHook(page) {
   assert(concurrent.sameA && concurrent.sameB, 'core-hook: 브라우저 동시 렌더가 순차 기준과 다름');
   assert(concurrent.inputsUnchanged, 'core-hook: 렌더러가 입력 IR을 변경함');
 
-  console.log('PASS CORE  parity hook + browser concurrent render isolation');
+  // 확장자가 png여도 내용이 TIFF면 한글에서 빈 그림이 된다. 넣지 않고 개수와 함께 알려야 한다.
+  const pictures = await page.evaluate(async () => {
+    const { parseBytes } = await import('/js/parsers.js');
+    const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+    const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+    const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='), c => c.charCodeAt(0));
+    const files = { 'a.png': png, 'b.png': new Uint8Array([0x49, 0x49, 0x2A, 0, 8, 0, 0, 0]), 'c.emf': new Uint8Array(40) };
+    const convert = async names => {
+      const zip = new JSZip();
+      zip.file('word/document.xml', `<w:document xmlns:w="${W}" xmlns:r="${R}" xmlns:a="a"><w:body>${names.map((_, i) => `<w:p><w:r><w:drawing><a:blip r:embed="r${i}"/></w:drawing></w:r></w:p>`).join('')}<w:p><w:r><w:t>끝</w:t></w:r></w:p></w:body></w:document>`);
+      zip.file('word/_rels/document.xml.rels', `<Relationships>${names.map((name, i) => `<Relationship Id="r${i}" Type="${R}/image" Target="media/${name}"/>`).join('')}</Relationships>`);
+      for (const name of names) zip.file(`word/media/${name}`, files[name]);
+      const ir = await parseBytes('docx', await zip.generateAsync({ type: 'arraybuffer' }));
+      return { images: ir.blocks.filter(block => block.type === 'image').length, lost: (ir.notices || []).find(item => item.code === 'IMAGE_NOT_EMBEDDED')?.count || 0 };
+    };
+    return { good: await convert(['a.png', 'a.png']), mixed: await convert(['a.png', 'b.png', 'c.emf']) };
+  });
+  assert(pictures.good.images === 2 && pictures.good.lost === 0, `docx-images: 정상 그림 ${JSON.stringify(pictures.good)}`);
+  assert(pictures.mixed.images === 1 && pictures.mixed.lost === 2, `docx-images: 못 읽는 그림 알림 ${JSON.stringify(pictures.mixed)}`);
+
+  console.log('PASS CORE  parity hook + browser concurrent render isolation + unreadable pictures reported');
 }
 
 

@@ -11,15 +11,14 @@
  *   - 새로 만든 항목은 현행 칸에 `<신설>`, 없앤 항목은 개정안 칸에 `<삭제>`.
  *   - 바뀌지 않은 항목도 그대로 둔다. 문맥이 없으면 대비표를 읽을 수 없다.
  *
- * ⚠ 이 모듈은 **문단 단위**로 비교한다. 조·항·호 단위 대비는 법령 구조
- *   파싱이 따로 필요하며, 그것을 문단 비교로 흉내내면 조문 번호가 어긋난
- *   표가 나온다. 제N조 머리글은 인식해 행을 나누되, 그 이상은 하지 않는다.
+ * 비교 단위는 글의 모양에 따라 고른다.
+ *   - 제N조가 있으면 조·항·호·목의 구조로 읽어 같은 층끼리 맞춘다(statute.js).
+ *   - 없으면 문단(줄) 단위로 맞춘다.
  * ===================================================================*/
 
-'use strict';
+import { alignStatutes, isArticle, parseStatute } from './statute.js';
 
-/** 「제3조(목적)」처럼 조문이 시작하는 줄. 대비표의 행 경계로 쓴다. */
-const ARTICLE_HEAD = /^제\s*\d+\s*조(\s*의\s*\d+)?\s*(\([^)]*\))?/;
+'use strict';
 
 /** 비교용 정규화 — 공백 차이만으로 "바뀜"이 되면 표가 잡음으로 찬다. */
 function normalize(s) {
@@ -49,9 +48,18 @@ export function toUnits(source) {
                 for (const line of String(text).split(/\r?\n/)) push(line);
                 break;
             }
-            case 'list':
-                for (const it of b.items || []) push(typeof it === 'string' ? it : it.text);
+            case 'list': {
+                // 번호도 내용이다. 렌더러와 같은 모양으로 되살려야 '1.'을 '2.'로 고친 것이 보인다.
+                const counts = [];
+                for (const it of b.items || []) {
+                    const level = it.level || 0;
+                    counts.length = level + 1;
+                    const ordered = typeof it === 'object' && (it.ordered ?? b.ordered);
+                    counts[level] = ordered ? it.marker ?? (Number(counts[level]) || 0) + 1 : 0;
+                    push(`${!ordered ? '' : typeof counts[level] === 'string' ? `${counts[level]} ` : `${counts[level]}. `}${typeof it === 'string' ? it : it.text}`);
+                }
                 break;
+            }
             case 'code':
                 for (const line of String(b.text || '').split(/\r?\n/)) push(line);
                 break;
@@ -196,6 +204,40 @@ function pairEdits(rows) {
     return out;
 }
 
+/**
+ * 고친 낱말만 표시한다: 현행은 밑줄, 개정안은 굵은 밑줄.
+ * 칸 전체를 굵게 하면 긴 항에서 무엇이 바뀌었는지 다시 읽어 찾아야 한다.
+ */
+function changedCells(oldText, newText) {
+    const a = oldText.match(/\s+|[^\s]+/g) || [], b = newText.match(/\s+|[^\s]+/g) || [];
+    const whole = () => [{ text: oldText }, { text: newText, runs: [{ text: newText, bold: true }] }];
+    // 거의 다 바뀐 글은 낱말 표시가 오히려 어지럽다.
+    if (a.length * b.length > 1_000_000 || similarity(oldText, newText) < 0.4) return whole();
+    const dp = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1));
+    for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) {
+        dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+    const left = [], right = [];
+    const add = (runs, text, changed) => {
+        const last = runs.at(-1);
+        if (last && last.changed === changed) last.text += text; else runs.push({ text, changed });
+    };
+    let i = 0, j = 0;
+    while (i < a.length || j < b.length) {
+        if (i < a.length && j < b.length && a[i] === b[j]) { add(left, a[i++], false); add(right, b[j++], false); }
+        else if (j >= b.length || (i < a.length && dp[i + 1][j] >= dp[i][j + 1])) add(left, a[i++], true);
+        else add(right, b[j++], true);
+    }
+    // 고친 낱말 사이의 빈칸만 떼어 놓으면 밑줄이 끊긴다. 앞뒤가 모두 고친 글이면 함께 묶는다.
+    const joined = list => list.reduce((out, run, k) => {
+        const changed = run.changed || (!run.text.trim() && !!list[k - 1]?.changed && !!list[k + 1]?.changed);
+        if (out.at(-1)?.changed === changed) out.at(-1).text += run.text; else out.push({ text: run.text, changed });
+        return out;
+    }, []);
+    const runs = (list, bold) => joined(list).map(({ text, changed }) => (changed ? { text, underline: true, ...(bold ? { bold: true } : {}) } : { text }));
+    return [{ text: oldText, runs: runs(left, false) }, { text: newText, runs: runs(right, true) }];
+}
+
 const MARK_NEW = '<신설>';
 const MARK_DELETED = '<삭제>';
 
@@ -211,7 +253,12 @@ export function buildComparisonTable(oldSource, newSource, options = {}) {
     const oldUnits = toUnits(oldSource);
     const newUnits = toUnits(newSource);
 
-    let rows = alignByLcs(oldUnits, newUnits);
+    const articleCounts = [oldUnits, newUnits].map(units => units.filter(isArticle).length);
+    const structured = articleCounts.every((count, i) => count > 0 || ![oldUnits, newUnits][i].length)
+        && articleCounts[0] + articleCounts[1] > 0 && Math.max(...articleCounts) <= 1000;
+    let rows = structured
+        ? alignStatutes(parseStatute(oldUnits), parseStatute(newUnits), { similarity, normalize })
+        : alignByLcs(oldUnits, newUnits);
     const degraded = rows === null;
     if (degraded) {
         // 정렬을 포기한 경로 — 순서대로 짝짓는다. 정확도가 낮다는 사실을
@@ -225,7 +272,7 @@ export function buildComparisonTable(oldSource, newSource, options = {}) {
             else if (normalize(o) === normalize(nu)) rows.push({ type: 'same', old: o, new: nu });
             else rows.push({ type: 'changed', old: o, new: nu });
         }
-    } else {
+    } else if (!structured) {
         rows = pairEdits(rows);
     }
 
@@ -240,7 +287,9 @@ export function buildComparisonTable(oldSource, newSource, options = {}) {
         added: rows.filter(r => r.type === 'added').length,
         removed: rows.filter(r => r.type === 'removed').length,
         degraded,
-        articles: rows.filter(r => ARTICLE_HEAD.test(r.old || r.new || '')).length,
+        unit: structured ? '조·항·호' : '문단',
+        renumbered: rows.filter(r => r.renumbered).length,
+        articles: rows.filter(r => isArticle(r.old || r.new || '')).length,
     };
 
     // 바뀐 쪽만 굵게 표시한다. 양쪽을 다 굵게 하면 무엇이 바뀐 건지 안 보인다.
@@ -255,7 +304,7 @@ export function buildComparisonTable(oldSource, newSource, options = {}) {
             case 'same':
                 return [cell(r.old, false), cell(r.new, false)];
             case 'changed':
-                return [cell(r.old, false), cell(r.new, true)];
+                return changedCells(r.old, r.new);
             case 'added':
                 return [cell(MARK_NEW, false), cell(r.new, true)];
             case 'removed':

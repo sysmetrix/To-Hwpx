@@ -8,10 +8,7 @@
  * 웹앱과 **같은 렌더러**(js/hwpx.js)와 **같은 파서**(js/parsers.js)를 쓴다.
  * 동등성은 qa/core-parity-gate.js가 지킨다.
  *
- * 지원 입력은 브라우저 DOM 없이 파싱 가능한 것으로 한정한다.
- * MD·CSV·TSV·JSON·TXT와 IR JSON. HTML/DOCX/PPTX/XLSX/IPYNB는 각각
- * DOMParser·JSZip·SheetJS가 더 필요해 아직 웹앱에서만 변환한다.
- * 반쯤 지원해서 조용히 다른 결과를 내는 것보다, 안 된다고 말하는 편이 낫다.
+ * 입력은 core/node-input.js가 웹앱과 같은 파서로 읽는다. 구형 HWP만 받지 않는다.
  * ===================================================================*/
 
 'use strict';
@@ -22,18 +19,10 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 
-// parseMd는 전역 marked를 참조한다(브라우저에서 스크립트 태그로 로드되는 구조).
-// vendor 번들이 UMD라 Node에서도 그대로 쓸 수 있다. parsers.js를 import하기
-// 전에 전역에 얹어야 한다.
-if (typeof globalThis.marked === 'undefined') {
-    globalThis.marked = require('../vendor/marked-18.0.11.min.js');
-}
-
 const { irToHwpx, ensureNodeRuntime, verifyHwpx, parseXml } = await import('./index.js');
 const { prepareIr, readInputFile, writeOutput, LIMITS } = await import('./prepare-ir.js');
-const { parseMd, parseCsv, parseJson, parseTxt } = await import('../parsers.js');
+const { readDocument, sourceRenderOptions, INPUT_EXTENSIONS } = await import('./node-input.js');
 const { hwpxToIr, coalesceBlocks } = await import('./hwpx-to-ir.js');
-const { parsePdf } = await import('../pdf-parser.js');
 const { buildComparisonTable } = await import('../diff-table.js');
 const { TEXT_EXPORTERS } = await import('./ir-to-text.js');
 const { checkDocument } = await import('../doc-check.js');
@@ -41,33 +30,20 @@ const { readTemplateStyle, applyTableHeaderBg, listFields, fillFields } = await 
 
 const VERSION = require('../../package.json').version;
 
-/** 확장자 → 파서. 여기 없는 확장자는 "지원하지 않음"으로 명확히 거절한다. */
-const PARSERS = {
-    '.md': parseMd,
-    '.markdown': parseMd,
-    '.csv': parseCsv,
-    '.tsv': parseCsv,      // parseCsv가 쉼표/탭을 자동 판별한다
-    '.txt': parseTxt,
-    '.json': parseJson,
+/** 받지 않는 입력 — 이유와 대안을 함께 말한다. */
+const REFUSED = {
+    '.hwp': '구형 HWP는 명령줄에서 읽지 않습니다. 웹앱을 사용하거나 한글에서 HWPX로 저장하세요.',
+    '.hwpx': 'HWPX는 출력 형식입니다. 내용을 꺼내려면 --to md를 쓰세요.',
 };
 
-/** 비동기 파서 — 확장자별로 따로 둔다(동기 파서와 호출 방식이 다르다). */
-const ASYNC_PARSERS = {
-    '.pdf': (buffer, docType) => parsePdf(buffer, { docType }),
-};
-
-/** 웹앱에만 있는 입력 — 왜 안 되는지 함께 말한다. */
-const BROWSER_ONLY = {
-    '.html': 'HTML 파싱에 DOM이 필요합니다',
-    '.htm': 'HTML 파싱에 DOM이 필요합니다',
-    '.docx': 'DOCX 파싱에 DOM과 ZIP 리더가 필요합니다',
-    '.pptx': 'PPTX 파싱에 DOM과 ZIP 리더가 필요합니다',
-    '.xlsx': 'XLSX 파싱에 SheetJS가 필요합니다',
-    '.xls': 'XLS 파싱에 SheetJS가 필요합니다',
-    '.ipynb': 'IPYNB의 Markdown 셀 처리에 DOM이 필요합니다',
-    '.hwp': 'HWP 읽기에 WASM 엔진이 필요합니다',
-    '.hwpx': 'HWPX는 출력 형식입니다(역방향 추출은 --to를 쓰세요)',
-};
+/** 용지·글꼴을 직접 정했으면 그 부분은 원본(DOCX)을 따르지 않는다. */
+function sourceOptions(input, o) {
+    const options = sourceRenderOptions(input);
+    if (o.template || o.given.has('paperSize') || o.given.has('orientation')) delete options.preserveSourcePageSetup;
+    if (o.template || o.given.has('fontSize') || o.given.has('lineSpacingPercent')) delete options.preserveSourceTypography;
+    if (o.title) delete options.renderDocumentTitle;
+    return options;
+}
 
 const HELP = `tohwpx ${VERSION} — 문서를 HWPX(한글)로 변환합니다
 
@@ -108,11 +84,13 @@ const HELP = `tohwpx ${VERSION} — 문서를 HWPX(한글)로 변환합니다
 
 신구조문대비표
       --diff <현행파일>     현행과 비교해 신구조문대비표를 만듭니다
+                          (제N조가 있으면 조·항·호 단위, 없으면 문단 단위)
                           (마지막 입력이 개정안)
       --changed-only       바뀐 항목만 표에 담습니다
 
 지원 입력
-  ${Object.keys(PARSERS).join(' ')} ${Object.keys(ASYNC_PARSERS).join(' ')}  (역방향은 .hwpx)
+  ${INPUT_EXTENSIONS.join(' ')}  (역방향은 .hwpx)
+  .docx는 원본의 용지·여백·글자 크기를 따릅니다(--paper·--size·--template을 주면 그 값을 씁니다)
 
 예시
   tohwpx README.md
@@ -217,33 +195,14 @@ function validateOptions(o) {
     return errors;
 }
 
-/** 입력 파일 하나를 IR로 만든다. PDF만 비동기 엔진을 쓴다. */
+/** 입력 파일 하나를 IR로 만든다. */
 async function fileToIr(file, o) {
     const ext = path.extname(file).toLowerCase();
-
-    // PDF는 레이아웃 형식이라 구조를 추론한다. 엔진이 크므로 여기서만 쓴다.
-    const asyncParser = ASYNC_PARSERS[ext];
-    if (asyncParser) {
-        return await asyncParser(new Uint8Array(readInputFile(file)), o.docType);
-    }
-
     if (o.jsonIr && ext === '.json') {
         return JSON.parse(readInputFile(file, LIMITS.textBytes * 2).toString('utf8').replace(/^\uFEFF/, ''));
     }
-
-    const parser = PARSERS[ext];
-    if (!parser) {
-        const why = BROWSER_ONLY[ext];
-        throw new Error(
-            why
-                ? `${ext}는 명령줄에서 아직 지원하지 않습니다 — ${why}. 웹앱을 사용하세요.`
-                : `지원하지 않는 확장자: ${ext || '(없음)'}`
-        );
-    }
-
-    // BOM을 남기면 첫 제목이 깨진다.
-    const text = readInputFile(file, LIMITS.textBytes).toString('utf8').replace(/^﻿/, '');
-    return parser(text, o.docType);
+    if (REFUSED[ext]) throw new Error(REFUSED[ext]);
+    return readDocument(file, o.docType);
 }
 
 /**
@@ -399,7 +358,8 @@ async function main() {
                 writeOutput(outPath, bytes, o.force);
                 const outRel = path.relative(process.cwd(), outPath) || outPath;
                 log(`✓ ${path.relative(process.cwd(), o.diff)} ↔ ${rel} → ${outRel}`);
-                log(`  유지 ${report.same} · 개정 ${report.changed} · 신설 ${report.added} · 삭제 ${report.removed}`);
+                log(`  ${report.unit} 단위 · 유지 ${report.same} · 개정 ${report.changed} · 신설 ${report.added} · 삭제 ${report.removed}${report.renumbered ? ` · 번호만 바뀜 ${report.renumbered}` : ''}`);
+                printNotices([...(oldIr.notices || []), ...(newIr.notices || [])]);
                 if (report.degraded) {
                     console.error('  ! 문서가 커서 정밀 대조를 생략하고 순서대로 짝지었습니다. 결과를 확인하세요.');
                     failed++;
@@ -437,14 +397,14 @@ async function main() {
             if (o.keywords) ir.keywords = o.keywords;
             applyTableHeaderBg(ir, o.tableHeaderBg);
 
-            const { bytes, validation } = await irToHwpx(ir, {
+            const { bytes, validation, notices } = await irToHwpx(ir, {
                 fontName: o.fontName,
                 fontSize: o.fontSize,
                 marginsMm: o.marginsMm,
                 paperSize: o.paperSize,
                 orientation: o.orientation,
                 lineSpacingPercent: o.lineSpacingPercent,
-                options: { showHorizontalRules: o.showHorizontalRules, pageNumber: o.pageNumber },
+                options: { showHorizontalRules: o.showHorizontalRules, pageNumber: o.pageNumber, ...sourceOptions(input, o) },
             });
 
             const outPath = outputPathFor(input, o);
@@ -456,7 +416,7 @@ async function main() {
             log(`  ${bytes.length.toLocaleString()}B · 문단 ${m.paragraphs ?? '?'} · 표 ${m.tables ?? 0}`);
 
             // 빠지거나 바뀐 내용은 -q에서도 보이도록 표준 오류로 알린다(실패는 아니다).
-            printNotices(ir.notices);
+            printNotices(notices);
 
             if (o.check) {
                 const advice = checkDocument(ir);

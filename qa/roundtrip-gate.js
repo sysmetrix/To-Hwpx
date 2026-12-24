@@ -40,7 +40,7 @@ const ROOT = path.resolve(__dirname, '..');
 const VERBOSE = process.argv.includes('--verbose');
 
 /**
- * 왕복 검사에 쓸 입력 — DOM 없이 파싱 가능한 포맷.
+ * 왕복 검사에 쓸 입력. PDF는 구조를 추론하므로 test:pdf가 따로 본다.
  * tests/fixtures/fidelity/*는 재현도 채점용으로 만든 가장 조밀한 표본이라
  * 왕복 검사에서도 가장 많은 것을 드러낸다.
  */
@@ -55,6 +55,20 @@ const FIXTURES = [
     'qa/fixtures/sample.csv',
     'qa/fixtures/sample.json',
     'qa/fixtures/sample.txt',
+    'tests/fixtures/docx-fidelity.docx',
+    'tests/fixtures/sample.docx',
+    'qa/fixtures/sample.docx',
+    'qa/fixtures/docx_table_test.docx',
+    'qa/fixtures/docx_image_test.docx',
+    'tests/fixtures/fidelity/rich.html',
+    'tests/fixtures/sample.html',
+    'qa/fixtures/sample.html',
+    'tests/fixtures/fidelity/rich.pptx',
+    'qa/fixtures/sample.pptx',
+    'tests/fixtures/fidelity/rich.xlsx',
+    'tests/fixtures/sample.xlsx',
+    'tests/fixtures/fidelity/rich.ipynb',
+    'qa/fixtures/sample.ipynb',
 ];
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -291,14 +305,10 @@ function compare(src, back) {
     const { DOMParser } = require2('@xmldom/xmldom');
     const parseXml = (xml) => new DOMParser().parseFromString(xml, 'text/xml');
 
-    globalThis.marked = require2('./js/vendor/marked-18.0.11.min.js');
-
     const { irToHwpx, ensureNodeRuntime } = await import('../js/core/index.js');
     const { hwpxToIr, coalesceBlocks } = await import('../js/core/hwpx-to-ir.js');
-    const { parseMd, parseCsv, parseJson, parseTxt } = await import('../js/parsers.js');
+    const { readDocument, sourceRenderOptions } = await import('../js/core/node-input.js');
     ensureNodeRuntime();
-
-    const PARSERS = { '.md': parseMd, '.csv': parseCsv, '.json': parseJson, '.txt': parseTxt };
 
     console.log('왕복 불변식 게이트 — IR → HWPX → IR′\n');
 
@@ -307,17 +317,11 @@ function compare(src, back) {
         const abs = path.join(ROOT, rel);
         if (!fs.existsSync(abs)) { console.log(`SKIP  ${rel} (없음)`); continue; }
 
-        const ext = path.extname(abs).toLowerCase();
-        const parser = PARSERS[ext];
-        if (!parser) { console.log(`SKIP  ${rel} (파서 없음)`); continue; }
-
         checked++;
         let issues, srcFp, backFp;
         try {
-            const text = fs.readFileSync(abs, 'utf8').replace(/^﻿/, '');
-            const srcIr = parser(text, 'plain');
-
-            const { bytes } = await irToHwpx(srcIr);
+            const srcIr = await readDocument(abs);
+            const { bytes } = await irToHwpx(srcIr, { options: sourceRenderOptions(abs) });
             const { ir: backIr } = await hwpxToIr(bytes, { parseXml });
             const backBlocks = coalesceBlocks(backIr.blocks);
 
