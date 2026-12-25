@@ -591,7 +591,7 @@ async function callTool(name, args = {}) {
             if (ext === '.hwp') throw new Error('구형 HWP는 읽지 않습니다. 한글에서 HWPX로 저장해 주세요.');
             const source = sourceRenderOptions(abs);
             if (args.templatePath || args.paperSize || args.orientation) delete source.preserveSourcePageSetup;
-            if (args.templatePath || args.fontSize || args.lineSpacingPercent) { delete source.preserveSourceTypography; delete source.paragraphSpacing; }
+            if (args.templatePath || args.fontSize || args.lineSpacingPercent) { delete source.preserveSourceTypography; delete source.paragraphSpacing; delete source.headingStyle; }
             if (args.title) delete source.renderDocumentTitle;
             return await renderAndReport(await readDocument(abs), { ...args, imageDir: path.dirname(abs) }, ext.slice(1).toUpperCase(), source);
         }

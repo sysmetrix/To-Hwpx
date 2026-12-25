@@ -9,6 +9,7 @@
 import {
     addNotice, areaBuilder, convertWebpToPng, docxAreaHeight, docxBlockText, docxNumberText, docxSpecialPages, emptyIR, groupDocxListItems, IMAGE_LOST_MESSAGE,
     imageSizeHwp, isWebP, mergeSameRuns, noteFirstPageBoxes, normalizeHexColor, placeDocxArea, promoteHeading, sanitize, sniffImage, stripInvisibleWhiteRuns, uiYield, unpackMetafile, withoutPageMark,
+    headingSourceRuns,
 } from './parsers.js';
 import { mathmlToRun, mathmlToText } from './equation.js';
 import { lastLineLead, lineFactor, makeParaShape, makePictureGap, readOdfLevel, readOdfProps, readOdfTabs, settleParaGaps } from './para-shape.js';
@@ -535,6 +536,7 @@ class Reader {
                 type: 'heading', level: Math.min(Math.max(Number(attr(el, 'text:outline-level')) || 1, 1), 6), text: label + text,
                 ...(color ? { color } : {}),
                 ...(keepRuns ? { runs: label ? [{ text: label }, ...runs] : runs } : {}),
+                ...headingSourceRuns(label ? [{ ...runs.find(run => run.text), text: label, highlight: undefined, script: undefined, underline: false, href: undefined }, ...runs.filter(run => run.text)] : runs.filter(run => run.text)),
                 ...(el.localName === 'p' ? { docTitle: true } : {}),
             });
             // 한글 제목에는 각주를 달지 않으므로 바로 아래 문단으로 둔다.
@@ -580,8 +582,9 @@ class Reader {
         let found = item;
         if (!item && el.localName === 'h' && !this.inList && attr(el, 'text:is-list-header') !== 'true' && style.listStyle !== '') {
             const name = style.listStyle || this.styles.outlineName;
+            // 워드가 저장한 ODT는 같은 제목 번호를 개요와 목록 스타일로 나누어 적는다. 번호는 하나로 이어진다.
             const start = attr(el, 'text:restart-numbering') === 'true' ? Number(attr(el, 'text:start-value') ?? 1) : null;
-            if (name) found = nextMarker(this.styles.listLevels(name), Math.max(1, Math.min(10, Number(attr(el, 'text:outline-level')) || 1)), this.countsOf(name), start);
+            if (name) found = nextMarker(this.styles.listLevels(name), Math.max(1, Math.min(10, Number(attr(el, 'text:outline-level')) || 1)), this.countsOf(this.styles.outlineName.startsWith('WW_') ? this.styles.outlineName : name), start);
         }
         return found?.ordered ? `${found.marker}${typeof found.marker === 'number' ? '.' : ''} ` : '';
     }

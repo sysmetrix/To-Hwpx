@@ -2472,7 +2472,7 @@ export async function buildHwpx(ir, fontName = '휴먼명조', fontSize = 12, ma
                     if (hasScript(item.runs)) item.runs.filter(run => run.text).forEach(addExtChar);
                 }
             } else if (block.type === 'heading') {
-                if (hasScript(block.runs)) scanCharProps([block]);
+                if (hasScript(block.runs) || block.sourceRuns) scanCharProps([block]);
             } else if (block.type === 'blank') {
                 if (block.sizePt) addExtChar({ sizePt: block.sizePt });
             } else if (block.type === 'quote') {
@@ -2490,7 +2490,10 @@ export async function buildHwpx(ir, fontName = '휴먼명조', fontSize = 12, ma
                 // 제목 안에 인라인 배지(배경색 run)나 첨자가 있으면 run별 서식을 보존해야 한다.
                 // 배지 없이 한 가지 색이면 기존처럼 문단 전체를 charPr 하나로 낸다.
                 const badgeRuns = (block.runs || []).filter(r => r.text);
-                if (block.keepRunFormat && buildOptions.preserveSourceTypography) {
+                if (block.sourceRuns && buildOptions.preserveSourceTypography && buildOptions.headingStyle === 'source') {
+                    renderContext.headingOverrides.set(block, { runs: block.sourceRuns });
+                    for (const run of block.sourceRuns) if (run.text) addExtChar(run);
+                } else if (block.keepRunFormat && buildOptions.preserveSourceTypography) {
                     // 원본 제목의 글자 크기·굵기를 그대로 쓴다. 한글의 개요 문단은 본문과 같은 크기인 경우가 많다.
                     renderContext.headingOverrides.set(block, { runs: badgeRuns });
                     for (const run of badgeRuns) addExtChar(run);

@@ -41,7 +41,7 @@ const REFUSED = {
 function sourceOptions(input, o) {
     const options = sourceRenderOptions(input);
     if (o.template || o.given.has('paperSize') || o.given.has('orientation')) delete options.preserveSourcePageSetup;
-    if (o.template || o.given.has('fontSize') || o.given.has('lineSpacingPercent')) { delete options.preserveSourceTypography; delete options.paragraphSpacing; }
+    if (o.template || o.given.has('fontSize') || o.given.has('lineSpacingPercent')) { delete options.preserveSourceTypography; delete options.paragraphSpacing; delete options.headingStyle; }
     if (o.title) delete options.renderDocumentTitle;
     return options;
 }

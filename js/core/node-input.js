@@ -45,7 +45,7 @@ setSheetReader(buffer => new Promise((resolve, reject) => {
 /** 원본의 용지·글꼴 크기를 따르는 포맷의 렌더 옵션. 웹앱 effectiveBuildOptionsForFile()과 같은 값이다. */
 export function sourceRenderOptions(file) {
     return ['.docx', '.odt', '.rtf'].includes(path.extname(file).toLowerCase())
-        ? { preserveSourcePageSetup: true, preserveSourceTypography: true, paragraphSpacing: 'source', renderDocumentTitle: false }
+        ? { preserveSourcePageSetup: true, preserveSourceTypography: true, paragraphSpacing: 'source', headingStyle: 'source', renderDocumentTitle: false }
         : {};
 }
 
