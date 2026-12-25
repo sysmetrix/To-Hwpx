@@ -164,7 +164,7 @@ function themeFonts(themeDoc) {
  * DOCX 한 벌의 문단 모양을 구하는 함수를 만든다.
  * 겹치는 순서: 문서 기본값 → 표 스타일 → 문단 스타일(부모부터) → 번호 수준 → 문단에 직접 적은 것
  */
-export function createWordShapes({ stylesDoc = null, themeDoc = null }) {
+export function createWordShapes({ stylesDoc = null, themeDoc = null, styleLevelProps = () => null }) {
     const theme = themeFonts(themeDoc);
     const readFonts = (rPr) => {
         const el = child(rPr, 'rFonts');
@@ -189,23 +189,25 @@ export function createWordShapes({ stylesDoc = null, themeDoc = null }) {
     const styleOf = (id, seen = new Set()) => {
         if (known.has(id)) return known.get(id);
         const node = nodes.get(id);
-        if (!node || seen.has(id)) return { props: {}, fonts: {} };
+        if (!node || seen.has(id)) return { props: {}, bare: {}, fonts: {} };
         seen.add(id);
         const parent = styleOf(attr(child(node, 'basedOn'), 'val'), seen);
-        const style = { props: mergeParaProps(parent.props, readWordProps(child(node, 'pPr'))), fonts: { ...parent.fonts, ...readFonts(child(node, 'rPr')) } };
+        const own = readWordProps(child(node, 'pPr'));
+        // 스타일에 걸린 번호의 자리는 부모 스타일보다 앞서고 스타일에 적은 들여쓰기보다 뒤진다. bare는 번호를 뺀 모양이다.
+        const style = { props: mergeParaProps(parent.props, styleLevelProps(id), own), bare: mergeParaProps(parent.bare, own), fonts: { ...parent.fonts, ...readFonts(child(node, 'rPr')) } };
         known.set(id, style);
         return style;
     };
     return {
         /**
          * @param {Element} pNode w:p
-         * @param {{text:string, sizePt:number, pitchHwp?:number, tableProps?:object, levelProps?:object, hang?:string}} facts
+         * @param {{text:string, sizePt:number, pitchHwp?:number, tableProps?:object, levelProps?:object, unnumbered?:boolean, hang?:string}} facts
          */
-        shape(pNode, { text, sizePt, pitchHwp = 0, tableProps = null, levelProps = null, hang = '' }) {
+        shape(pNode, { text, sizePt, pitchHwp = 0, tableProps = null, levelProps = null, unnumbered = false, hang = '' }) {
             const pPr = child(pNode, 'pPr');
             const styleName = attr(child(pPr, 'pStyle'), 'val') || normal;
             const style = styleOf(styleName);
-            const props = mergeParaProps(base.props, tableProps, style.props, levelProps, readWordProps(pPr));
+            const props = mergeParaProps(base.props, tableProps, unnumbered ? style.bare : style.props, levelProps, readWordProps(pPr));
             const firstRun = Array.from(pNode.getElementsByTagName('*')).find(el => el.localName === 'r' && children(el, 't').some(t => t.textContent.trim()));
             // 문단 기호의 글꼴은 빈 문단과, 글꼴을 다른 데 적지 않은 문단에만 쓴다.
             const mark = readFonts(child(pPr, 'rPr'));

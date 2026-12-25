@@ -79,6 +79,17 @@ function run(args) {
         run([spacing, '-o', spaced]); run([spacing, '-o', plain, '--size', '12']);
         const hanging = '<hc:intent value="-3000" unit="HWPUNIT"/><hc:left value="2000"';
         note((await headerOf(spaced)).includes(hanging) && !(await headerOf(plain)).includes(hanging), '③ 원본 문단 간격을 쓰고, --size를 주면 앱의 간격을 씀');
+        // 원본 제목은 16pt, 앱의 제목 1은 본문+6pt다. 제목 문단의 첫 run이 가리키는 글자 모양을 본다.
+        const styledDoc = path.join(TMP, 'styled.docx');
+        fs.writeFileSync(styledDoc, await require('./docx-samples.js').makeListStyleDocx());
+        run([styledDoc, '-o', spaced, '-f']); run([styledDoc, '-o', plain, '--size', '12', '-f']);
+        const headingHeight = async file => {
+            const section = await (await JSZip.loadAsync(fs.readFileSync(file))).file('Contents/section0.xml').async('string');
+            const id = /<hp:p [^>]*styleIDRef="1"[^>]*>(?:(?!<\/hp:p>).)*?charPrIDRef="(\d+)"[^>]*><hp:t>제1장/s.exec(section)?.[1];
+            return new RegExp(`<hh:charPr id="${id}" height="(\\d+)"`).exec(await headerOf(file))?.[1];
+        };
+        const heights = [await headingHeight(spaced), await headingHeight(plain)];
+        note(heights.join() === '1600,1800', '③ 원본 제목 크기를 쓰고, --size를 주면 앱의 제목 크기를 씀', heights.join());
         note(forced.includes('width="84188"') || forced.includes('width="84189"'), '③ --paper가 우선', forced.slice(0, 80));
     }
     // 구형 HWP — 이유 + 대안을 말하고 실패로 끝나야 한다

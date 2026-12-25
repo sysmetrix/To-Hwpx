@@ -341,6 +341,19 @@ function headingScript(runs) {
     return { runs: parts.filter(run => run.text) };
 }
 
+/**
+ * 원본 제목의 글자 모양. 제목 크기를 원본대로 할 때만 쓰므로 runs와 따로 둔다.
+ * 흰 글자는 배경을 알 수 없어 색을 뺀다. @returns {{sourceRuns?: object[]}}
+ */
+export function headingSourceRuns(runs) {
+    const kept = runs.filter(run => run.text || run.footnote).map(run => (run.color === '#FFFFFF' && !run.highlight ? { ...run, color: null } : { ...run }));
+    const texts = kept.filter(run => run.text);
+    if (!texts.length) return {};
+    texts[0].text = texts[0].text.trimStart();
+    texts.at(-1).text = texts.at(-1).text.trimEnd();
+    return { sourceRuns: kept.filter(run => run.text || run.footnote) };
+}
+
 /** 제목 블록을 문서 제목으로 올린다. 첨자는 titleRuns에 남긴다. */
 export function promoteHeading(ir, heading) {
     ir.title = heading.text;
@@ -1894,12 +1907,13 @@ function extractDocxPageSetup(sectPr) {
  * word/numbering.xml 파싱 → numId·abstractNumId 매핑 + 레벨별 순서/글머리 정보.
  * 반환: { numMap: {numId→absId}, abstractMap: {absId→{lvls:{ilvl→{ordered,start}}}} }
  */
-async function parseDocxNumbering(zip) {
+async function parseDocxNumbering(zip, stylesDoc = null) {
+    const styles = readStyleNumbers(stylesDoc);
     const numMap = {};
     const abstractMap = {};
     const numFile = zip.file('word/numbering.xml');
     const restarts = {};
-    if (!numFile) return { numMap, abstractMap, restarts, counters: {}, started: new Set() };
+    if (!numFile) return { numMap, abstractMap, restarts, styles: new Map(), counters: {}, started: new Set() };
     try {
         const xml = await numFile.async('string');
         const doc = new DOMParser().parseFromString(xml, 'application/xml');
@@ -1925,9 +1939,10 @@ async function parseDocxNumbering(zip) {
                     ordered: !['bullet', 'none', 'chicago'].includes(fmt),
                     start, fmt,
                     pattern: textEl ? docxAttr(textEl, 'val', '') : `%${ilvl + 1}.`,
+                    styleId: docxAttr(docxDirectChildren(lvl, 'pStyle')[0], 'val', ''),
                 };
             }
-            abstractMap[absId] = { lvls };
+            abstractMap[absId] = { lvls, link: docxAttr(docxDirectChildren(abs, 'numStyleLink')[0], 'val', '') };
         }
         for (const num of doc.getElementsByTagNameNS(DOCX_NS, 'num')) {
             const numId = num.getAttributeNS(DOCX_NS, 'numId')
@@ -1944,9 +1959,59 @@ async function parseDocxNumbering(zip) {
                 restarts[numId][docxAttr(override, 'ilvl', '0')] = parseInt(docxAttr(startEl, 'val', '1'), 10) || 1;
             }
         }
+        // 목록 스타일을 가리키기만 하는 정의는 그 스타일이 쓰는 정의를 따른다.
+        for (const def of Object.values(abstractMap)) {
+            const target = abstractMap[numMap[styles.get(def.link)?.numId]];
+            if (def.link && target) def.lvls = target.lvls;
+        }
     } catch (_) {}
-    return { numMap, abstractMap, restarts, counters: {}, started: new Set() };
+    return { numMap, abstractMap, restarts, styles, counters: {}, started: new Set() };
 }
+
+/** 스타일에 걸린 번호(w:style/w:pPr/w:numPr). 부모 스타일에서 물려받는다. → Map(styleId → {numId, ilvl, own}) */
+function readStyleNumbers(stylesDoc) {
+    const nodes = new Map(Array.from(stylesDoc?.getElementsByTagNameNS(DOCX_NS, 'style') || []).map(el => [docxAttr(el, 'styleId', ''), el]));
+    const found = new Map();
+    const read = (id, seen) => {
+        if (found.has(id)) return found.get(id);
+        const node = nodes.get(id);
+        if (!node || seen.has(id)) return {};
+        seen.add(id);
+        const own = readNumPr(docxDirectChildren(node, 'pPr')[0]);
+        const value = { ...read(docxAttr(docxDirectChildren(node, 'basedOn')[0], 'val', ''), seen), ...own, own: own.numId !== undefined };
+        found.set(id, value);
+        return value;
+    };
+    for (const id of nodes.keys()) read(id, new Set());
+    return found;
+}
+
+/** pPr에 직접 적힌 번호. 고친 내용 추적(pPrChange) 안의 옛 번호는 보지 않는다. */
+function readNumPr(pPr) {
+    const numPr = pPr && docxDirectChildren(pPr, 'numPr')[0];
+    const value = name => (numPr ? docxAttr(docxDirectChildren(numPr, name)[0], 'val', '') : '');
+    return { ...(value('numId') ? { numId: value('numId') } : {}), ...(value('ilvl') ? { ilvl: parseInt(value('ilvl'), 10) || 0 } : {}) };
+}
+
+/** 스타일에 걸린 번호의 수준. 번호 정의가 스타일을 가리키면 그 수준이다. */
+function styleNumberLevel(info, styleId) {
+    const { numId, ilvl = 0 } = info.styles.get(styleId) || {};
+    const lvls = info.abstractMap[info.numMap[numId]]?.lvls || {};
+    const linked = Object.keys(lvls).find(level => lvls[level].styleId === styleId);
+    return linked === undefined ? ilvl : Number(linked);
+}
+
+/** 문단의 번호. 문단에 적은 것이 먼저고, 없으면 스타일의 것이다. numId 0은 번호를 뺀 것이다. */
+function docxParagraphNumber(pPr, styleId, info) {
+    const direct = readNumPr(pPr);
+    const numId = direct.numId ?? info.styles.get(styleId)?.numId;
+    if (!numId || numId === '0') return null;
+    const ilvl = direct.ilvl ?? (direct.numId ? 0 : styleNumberLevel(info, styleId));
+    return { numId, ilvl, def: info.abstractMap[info.numMap[numId]]?.lvls?.[ilvl], direct: direct.numId !== undefined };
+}
+
+/** 글머리표 글자. 기호 전용 글꼴의 글자는 한글에서 다른 글자로 보이므로 앱의 기본 기호를 쓴다. */
+export const PLAIN_BULLET = /^[-–—*※○●□■◇◆△▲▷▶☞★☆◎]$/;
 
 function romanNumeral(value) {
     let n = value, out = '';
@@ -2019,6 +2084,7 @@ function groupDocxListItems(blocks) {
                 level: lvl,
                 ordered: b.ordered || false,
                 marker: b.marker ?? null,
+                ...(b.bullet ? { bullet: b.bullet } : {}),
                 ...(b.paraShape ? { paraShape: b.paraShape } : {}),
                 ...(b.breakBefore ? { breakBefore: b.breakBefore } : {}),
                 task: false, checked: false, codeBlocks: [],
@@ -2547,7 +2613,7 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
     if (dropHidden(xmlDoc)) ir.audit.metrics = collectMetrics(xmlDoc);
 
     // word/numbering.xml 로드 → numId·abstractNumId → 레벨별 순서/글머리 정보
-    const numberingInfo = await parseDocxNumbering(zip);
+    const numberingInfo = await parseDocxNumbering(zip, paraStyles);
 
     // word/footnotes.xml 로드 → 각주 ID → 텍스트 맵
     const footnotesMap = {};
@@ -2704,7 +2770,8 @@ async function parseDocx(arrayBuffer, docType = 'plain') {
         zip,
         imageCounter,
         themeColors: await readThemeColors(zip, 'word/theme/theme1.xml'),
-        wordShapes: createWordShapes({ stylesDoc: paraStyles, themeDoc: await readXmlPart(zip, 'word/theme/theme1.xml') }),
+        wordShapes: createWordShapes({ stylesDoc: paraStyles, themeDoc: await readXmlPart(zip, 'word/theme/theme1.xml'),
+            styleLevelProps: id => (numberingInfo.styles.get(id)?.own ? numberingInfo.abstractMap[numberingInfo.numMap[numberingInfo.styles.get(id).numId]]?.lvls?.[styleNumberLevel(numberingInfo, id)]?.props : null) }),
         baseSizePt: ir.typography?.baseFontSizePt || 10,
         pitchHwp: docGridPitch(sectPrs[0]),
     };
@@ -2781,7 +2848,7 @@ function shapeDocxImages(images, pNode, context, inCell = false) {
 }
 
 /** 문단에 원본의 들여쓰기·간격·줄 간격·탭을 단다. 배경 상자 안의 문단은 상자의 모양을 따른다. */
-function shapeDocxParagraph(block, pNode, context, inCell = false) {
+function shapeDocxParagraph({ levelProps, ...block }, pNode, context, inCell = false) {
     if (!context.wordShapes || block.type === 'hr' || (block.type !== 'blank' && block.type !== '_list_item' && docxParagraphShd(pNode))) return block;
     const pPr = docxDirectChildren(pNode, 'pPr')[0];
     const style = context.styleFormatMap[docxAttr(pPr && docxDirectChildren(pPr, 'pStyle')[0], 'val', '')];
@@ -2791,8 +2858,8 @@ function shapeDocxParagraph(block, pNode, context, inCell = false) {
     const sizePt = sizes.length ? Math.max(...sizes) : (firstRun ? docxRunSizePt(firstRun) : mark && docxRunSizePt(mark)) || style?.sizePt || context.baseSizePt;
     const isItem = block.type === '_list_item';
     const paraShape = context.wordShapes.shape(pNode, {
-        text: docxBlockText(block), sizePt, pitchHwp: inCell ? 0 : context.pitchHwp, tableProps: context.tableProps, levelProps: block.levelProps,
-        hang: isItem ? (block.ordered ? `${block.marker}${typeof block.marker === 'number' ? '.' : ''}` : ['·', '◦', '▪'][block.level]) : '',
+        text: docxBlockText(block), sizePt, pitchHwp: inCell ? 0 : context.pitchHwp, tableProps: context.tableProps, levelProps, unnumbered: readNumPr(pPr).numId === '0',
+        hang: isItem ? (block.ordered ? `${block.marker}${typeof block.marker === 'number' ? '.' : ''}` : block.bullet || ['·', '◦', '▪'][block.level]) : '',
     });
     return { ...block, paraShape, ...(block.type === 'blank' && sizePt !== context.baseSizePt ? { sizePt } : {}) };
 }
@@ -3144,35 +3211,34 @@ function extractDocxParagraph(pNode, stylesMap = {}, footnotesMap = {}, relsMap 
     // 단락 정렬 (w:pPr/w:jc). 적지 않았으면 문단 스타일의 정렬
     const align = docxParagraphAlign(pNode) || styleFormatMap[styleId]?.align || null;
 
-    // 번호 매기기(w:numPr) 확인 → _list_item 블록 반환 (groupDocxListItems에서 list로 묶임)
-    if (pPrEl && numberingInfo) {
-        const numPrEl = pPrEl.getElementsByTagNameNS(DOCX_NS, 'numPr')[0];
-        if (numPrEl) {
-            const numIdEl = numPrEl.getElementsByTagNameNS(DOCX_NS, 'numId')[0];
-            const ilvlEl  = numPrEl.getElementsByTagNameNS(DOCX_NS, 'ilvl')[0];
-            const numId = numIdEl
-                ? (numIdEl.getAttributeNS(DOCX_NS, 'val') || numIdEl.getAttribute('w:val') || '')
-                : '';
-            const ilvl = parseInt(ilvlEl
-                ? (ilvlEl.getAttributeNS(DOCX_NS, 'val') || ilvlEl.getAttribute('w:val') || '0')
-                : '0', 10);
-            // numId=0은 번호 매기기 해제 마커 — 일반 단락으로 처리
-            if (numId && numId !== '0') {
-                const absId   = numberingInfo.numMap[numId];
-                const lvlDef  = absId ? numberingInfo.abstractMap[absId]?.lvls?.[ilvl] : null;
-                const ordered = lvlDef ? lvlDef.ordered : false;
-                const inlineRuns = extractDocxInlineRuns(pNode, relsMap, footnotesMap, commentsMap, styleFormatMap, styleId);
-                const text = sanitize(inlineRuns.filter(r => r.text).map(r => r.text).join('').trim());
-                if (!text && !inlineRuns.some(r => r.footnote)) return null;
-                const marker = nextDocxMarker(numberingInfo, numId, ilvl);
-                return { type: '_list_item', text, runs: inlineRuns, level: Math.min(ilvl, 2), ordered: ordered && marker != null, marker, levelProps: lvlDef?.props };
-            }
-        }
-    }
+    // 스타일 이름이나 개요 수준으로 제목인지 먼저 본다. 제목의 번호는 목록이 아니라 제목 글의 앞부분이다.
+    const resolvedStyle = stylesMap[styleId] || styleId;
+    const outlineLevel = parseInt(docxAttr(pPrEl && docxDirectChildren(pPrEl, 'outlineLvl')[0], 'val', ''), 10);
+    const isHeading = /heading|제목|title/i.test(resolvedStyle) || (outlineLevel >= 0 && outlineLevel <= 8);
+    const number = numberingInfo && docxParagraphNumber(pPrEl, styleId, numberingInfo);
+    // 번호 자리만 잡고 글자는 없는 수준이다.
+    const silent = number?.def && !number.def.ordered && number.def.fmt !== 'bullet' && !number.def.pattern.trim();
+    const levelProps = number?.direct ? number.def?.props : undefined;
 
     // 인라인 런 추출 — w:r, w:hyperlink, 변경 추적 컨테이너를 통합 처리
     const inlineRuns = extractDocxInlineRuns(pNode, relsMap, footnotesMap, commentsMap, styleFormatMap, styleId);
-    const text = sanitize(inlineRuns.filter(r => r.text).map(r => r.text).join('').trim());
+    let text = sanitize(inlineRuns.filter(r => r.text).map(r => r.text).join('').trim());
+    if (number && !silent && (text || (!isHeading && inlineRuns.some(r => r.footnote)))) {
+        const marker = nextDocxMarker(numberingInfo, number.numId, number.ilvl);
+        const ordered = marker != null;
+        const bullet = !ordered && PLAIN_BULLET.test(number.def?.pattern || '') ? number.def.pattern : '';
+        if (!isHeading) {
+            // "글머리 기호 2"처럼 수준마다 스타일이 따로인 목록은 번호 정의의 수준이 늘 0이다.
+            const styleLevel = number.ilvl ? 0 : Number(/^(?:list (?:bullet|number)|글머리 기호|번호 매기기) ([2-5])$/i.exec(resolvedStyle)?.[1] || 1) - 1;
+            return { type: '_list_item', text, runs: inlineRuns, level: Math.min(number.ilvl || styleLevel, 2), ordered, marker, ...(bullet ? { bullet } : {}), levelProps };
+        }
+        const label = `${ordered ? marker : bullet || '·'}${typeof marker === 'number' ? '.' : ''} `;
+        const first = inlineRuns.find(r => r.text);
+        inlineRuns.unshift({ text: label, bold: first.bold, italic: first.italic, color: first.color, sizePt: first.sizePt });
+        text = label + text;
+    } else if (number && !silent && !isHeading && !text) {
+        return null;
+    }
     // 각주만 있고 텍스트가 없는 경우도 각주 런이 있으면 null 반환 안 함
     const hasFootnotes = inlineRuns.some(r => r.footnote);
     const hasStructuralBreak = inlineRuns.some(r => typeof r.text === 'string' && /[\n\t]/.test(r.text));
@@ -3203,14 +3269,14 @@ function extractDocxParagraph(pNode, stylesMap = {}, footnotesMap = {}, relsMap 
     const hasBadgeRun = inlineRuns.some(r => r.text && r.highlight);
     const hasMath = inlineRuns.some(r => r.equation);
     const withColor = (b) => {
-        const out = headColor ? { ...b, color: headColor } : { ...b };
+        const out = { ...b, ...(headColor ? { color: headColor } : {}), ...(levelProps ? { levelProps } : {}) };
         if (hasBadgeRun || hasMath) out.runs = inlineRuns;
         else Object.assign(out, headingScript(inlineRuns));
+        // 스타일 정의가 없는 파일은 원본 크기를 모르므로 앱의 제목 크기를 쓴다.
+        if (styleFormatMap[styleId] || inlineRuns.some(r => r.sizePt)) Object.assign(out, headingSourceRuns(inlineRuns));
         return out;
     };
 
-    // styles.xml에서 해석한 스타일 이름 사용 (없으면 styleId 원본으로 폴백)
-    const resolvedStyle = stylesMap[styleId] || styleId;
     // 1) 스타일 이름으로 제목 판별 — 한글 "제목 N" / 영문 "Heading N" / "Title"
     if (/heading|제목|title/i.test(resolvedStyle)) {
         const digits = resolvedStyle.replace(/\D/g, '') || styleId.replace(/\D/g, '');
@@ -3243,7 +3309,7 @@ function extractDocxParagraph(pNode, stylesMap = {}, footnotesMap = {}, relsMap 
     const allBold = textRuns.length > 0 && textRuns.every(r => r.bold);
     const hasExtFmt = textRuns.some(r => r.color || r.underline || r.strike);
     if (allBold && !hasExtFmt && !inCell) {
-        return { type: 'heading', level: 3, text, ...headingScript(inlineRuns) };
+        return { type: 'heading', level: 3, text, ...headingScript(inlineRuns), ...headingSourceRuns(inlineRuns) };
     }
 
     const base = inlineRuns.length ? { type: 'para', runs: inlineRuns } : { type: 'para', text };

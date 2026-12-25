@@ -22,7 +22,7 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
   '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.wasm': 'application/wasm' };
 const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" xmlns:v="urn:schemas-microsoft-com:vml"';
 const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
-const { makeBorderDocx, makeHiddenDocx, makeSpacingDocx } = require('./docx-samples.js');
+const { makeBorderDocx, makeHiddenDocx, makeListStyleDocx, makeSpacingDocx } = require('./docx-samples.js');
 const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 const PNG_WIDE = Buffer.from(PNG);
@@ -266,6 +266,14 @@ async function main() {
     check(ir.blocks.filter(b => b.type === 'blank').length === 1 && empty.nextHwp === 800 && after.nextHwp === 800 && ir.blocks.at(-1).type === 'para', 'DOCX 빈 문단은 남기고 맨 끝의 빈 문단은 뺌', JSON.stringify(ir.blocks.map(b => b.type)));
     check(brief(spaced.header[0].blocks[0].paraShape) === '0/0/0/0 P173' && spaced.rows[0][0].blocks[1].paraShape.prevHwp === 600 && JSON.stringify(spaced.styleCellMarginsHwp) === '{"top":0,"left":540,"bottom":0,"right":540}' && spaced.header[0].lastLineLeadHwp.top + spaced.header[0].lastLineLeadHwp.bottom === 730,
       'DOCX 표 스타일의 문단 간격과 칸 여백', JSON.stringify(spaced));
+
+    ir = await parse('styles.docx', await makeListStyleDocx());
+    const listed = ir.blocks.flatMap(b => (b.type === 'list' ? b.items.map(item => `${item.level}${item.ordered ? item.marker : item.bullet || '·'} ${item.text}`) : `${b.type}${b.level || ''} ${b.text ?? b.runs.map(r => r.text).join('')}`)).join('|');
+    check(listed === 'heading1 제1장 배경|heading2 1.1 세부|0· 점 하나|1· 점 둘|0· 들여 쓴 점|0□ 네모|01 번호 하나|02 번호 둘|para 번호 뺌|para 옛 번호|0가) 링크 목록|para 글자 없는 수준|para 부제|heading1 제2장 내용|heading2 2.1 흰 제목|heading3 3. 직접 번호 제목|para 끝', 'DOCX 스타일에 걸린 글머리·번호·제목 번호', listed);
+    const places = shapes(ir);
+    check(brief(places[2]).startsWith('1000/') && brief(places[4]).startsWith('5000/') && brief(places[8]).startsWith('0/0/') && brief(places[1]).startsWith('2000/-2000/'), 'DOCX 스타일 번호의 자리와 스타일의 들여쓰기', JSON.stringify(places.map(brief)));
+    const heads = ir.blocks.filter(b => b.type === 'heading').map(b => b.sourceRuns.map(r => `${r.text}/${r.sizePt}/${r.bold ? 'B' : ''}/${r.color || ''}`).join('+'));
+    check(heads[0] === '제1장 /16//+배경/16//' && heads[1] === '1.1 /14/B/+세부/14/B/' && heads[3].endsWith('흰 제목/14/B/'), 'DOCX 제목의 원본 글자 크기와 굵기', JSON.stringify(heads));
 
     ir = await parse('o.docx', await buildObjectDocx());
     const charts = ir.blocks.filter(b => b.type === 'table');

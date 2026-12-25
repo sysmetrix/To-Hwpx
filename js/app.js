@@ -1434,6 +1434,7 @@ const FORMAT_INFO = {
         features: [
             '잘못된 자식 순서·소수 twip·undefined 속성·sectPr 위치를 감사하고 안전한 항목 자동 복구',
             '원본 용지·방향·여백과 기본 글자 크기·줄 간격, 제목·문단·번호·글머리 목록 추출',
+            '글머리 기호·번호 매기기 스타일과 제목에 걸린 번호, 제목의 글자 크기와 굵기',
             '문단 들여쓰기·내어쓰기, 앞뒤 간격, 줄 간격, 탭과 목차 점선, 빈 줄. 글꼴 차이로 줄이 바뀌는 곳은 다를 수 있음',
             '굵게/기울임/밑줄/취소선/위·아래 첨자/글자색·강조색, 가운데·오른쪽 정렬 일부 보존',
             '표 폭·열 비율·정렬·셀 여백·다중 문단·수동 줄바꿈과 가로·세로 병합 보존',
@@ -4851,7 +4852,7 @@ function getConversionSummaryForExt(ext) {
             lossy: 'CSS 레이아웃, 상대 경로·접근 차단 그림의 실제 그림, SVG·CSS 배경 그림, 그림에 걸린 링크, 스크립트',
         },
         docx: {
-            preserved: 'OOXML 결함 안전 복구, 원본 용지·여백·기본 글자 크기, 문단 들여쓰기·간격·줄 간격·탭, 본문·제목·목록, 표 폭·열 비율·테두리·표 스타일 색·셀 다중 문단·병합, 수동 줄바꿈, 링크·인라인 서식(위아래 첨자 포함)·강조색·이미지, 각주·미주, 가나다·원문자·로마자 번호, 구역별 용지·다단·머리글·바닥글·쪽 번호(첫 쪽·짝수 쪽 전용 포함), 쪽 나눔, 워드 수식, 글상자의 글, 차트와 스마트아트의 글',
+            preserved: 'OOXML 결함 안전 복구, 원본 용지·여백·기본 글자 크기, 문단 들여쓰기·간격·줄 간격·탭, 본문·제목(크기·번호)·목록, 표 폭·열 비율·테두리·표 스타일 색·셀 다중 문단·병합, 수동 줄바꿈, 링크·인라인 서식(위아래 첨자 포함)·강조색·이미지, 각주·미주, 가나다·원문자·로마자 번호, 구역별 용지·다단·머리글·바닥글·쪽 번호(첫 쪽·짝수 쪽 전용 포함), 쪽 나눔, 워드 수식, 글상자의 글, 차트와 스마트아트의 글',
             lossy: '머리글·바닥글의 글자 서식과 표 테두리, Word 테마·정밀 페이지 배치, 변경 추적 표시, 숨긴 글, 글상자의 위치와 테두리, 스마트아트의 모양',
         },
         pptx: {
@@ -4931,7 +4932,8 @@ function effectiveBuildOptionsForFile(file) {
     const sourceSpacing = policy === 'source' || (policy === 'balanced' && state.paragraphSpacing === 'normal') ? { paragraphSpacing: 'source' } : {};
     const sourceFidelityOptions = ['docx', 'odt', 'rtf'].includes(ext) || HWP_EXTENSIONS.has(ext)
         ? { preserveSourcePageSetup: true, preserveSourceTypography: true, renderDocumentTitle: hwpTitle,
-            ...(HWP_EXTENSIONS.has(ext) ? { paragraphSpacing: 'source', preserveSourceFonts: policy !== 'app' } : sourceSpacing) }
+            // 제목 크기는 ‘설정 우선’에서만 앱의 제목 스타일을 따른다.
+            ...(HWP_EXTENSIONS.has(ext) ? { paragraphSpacing: 'source', preserveSourceFonts: policy !== 'app' } : { ...sourceSpacing, ...(policy === 'app' ? {} : { headingStyle: 'source' }) }) }
         : {};
     if (policy === 'app' || !hasSourceFormatting(ext)) {
         return {
@@ -5858,8 +5860,8 @@ function applyStylePolicyUi(policy = state.stylePolicy) {
     if (note) {
         note.hidden = false;
         const NOTES = {
-            source:   '<strong>원본 우선</strong> — DOCX·ODT·RTF의 문단 간격과 들여쓰기, DOCX·ODT·RTF·HTML·XLSX의 단락 정렬, 글자 색상·강조(굵게·기울임·밑줄), 이미지 위치, 표 셀 배경이 원본 그대로 반영됩니다. 세부 설정은 MD·TXT·CSV·JSON에만 적용됩니다.',
-            balanced: '<strong>혼합</strong> — 문단 간격·링크·이미지는 아래 설정을 따르고, 제목과 표 스타일은 원본 서식을 유지합니다. DOCX·ODT·RTF의 문단 간격은 ‘기본’이면 원본을 따르고, ‘작게’나 ‘크게’를 고르면 그 값을 씁니다. MD·TXT·CSV·JSON은 아래 설정을 그대로 적용합니다.',
+            source:   '<strong>원본 우선</strong> — DOCX·ODT·RTF의 문단 간격과 들여쓰기, 제목 크기, DOCX·ODT·RTF·HTML·XLSX의 단락 정렬, 글자 색상·강조(굵게·기울임·밑줄), 이미지 위치, 표 셀 배경이 원본 그대로 반영됩니다. 세부 설정은 MD·TXT·CSV·JSON에만 적용됩니다.',
+            balanced: '<strong>혼합</strong> — 문단 간격·링크·이미지는 아래 설정을 따르고, 제목 크기와 표 스타일은 원본 서식을 유지합니다. DOCX·ODT·RTF의 문단 간격은 ‘기본’이면 원본을 따르고, ‘작게’나 ‘크게’를 고르면 그 값을 씁니다. MD·TXT·CSV·JSON은 아래 설정을 그대로 적용합니다.',
             app:      '<strong>설정 우선</strong> — 아래 세부 설정이 원본 서식보다 강하게 적용됩니다. DOCX·ODT·RTF·HTML·XLSX도 아래 설정대로 변환됩니다.',
         };
         // eslint-disable-next-line no-unsanitized/property -- static trusted strings, no user input

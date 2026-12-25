@@ -93,6 +93,34 @@ function makeBorderDocx() {
   });
 }
 
+/** 스타일에 걸린 번호: 글머리·번호·제목 번호, 번호를 뺀 문단, 고친 내용 추적의 옛 번호, 목록 스타일을 거친 번호, 글자 없는 수준 */
+function makeListStyleDocx() {
+  const style = (id, name, pPr = '', rPr = '', base = '') => `<w:style w:type="paragraph" w:styleId="${id}"><w:name w:val="${name}"/>${base && `<w:basedOn w:val="${base}"/>`}<w:pPr>${pPr}</w:pPr><w:rPr>${rPr}</w:rPr></w:style>`;
+  const num = (id, level) => `<w:numPr>${level === undefined ? '' : `<w:ilvl w:val="${level}"/>`}${id === '' ? '' : `<w:numId w:val="${id}"/>`}</w:numPr>`;
+  const lvl = (level, fmt, text, ind, linked = '') => `<w:lvl w:ilvl="${level}"><w:start w:val="1"/><w:numFmt w:val="${fmt}"/>${linked && `<w:pStyle w:val="${linked}"/>`}<w:lvlText w:val="${text}"/><w:pPr><w:ind w:left="${ind}" w:hanging="400"/></w:pPr></w:lvl>`;
+  const p = (text, id, more = '', rPr = '') => para(run(text, rPr), `<w:pStyle w:val="${id}"/>${more}`);
+  return packDocx({
+    body: [
+      p('배경', 'H1'), p('세부', 'H2'), p('점 하나', 'LB'), p('점 둘', 'LB2'), p('들여 쓴 점', 'LBI'), p('네모', 'SQ'),
+      p('번호 하나', 'LN'), p('번호 둘', 'LN'), p('번호 뺌', 'LN', num('0', 0)),
+      p('옛 번호', 'Plain', `<w:pPrChange w:id="1" w:author="a"><w:pPr>${num('2')}</w:pPr></w:pPrChange>`),
+      p('링크 목록', 'Plain', num('6')), p('글자 없는 수준', 'Plain', num('5', 0)), p('부제', 'Sub'),
+      p('내용', 'H1'), p('흰 제목', 'H2', '', '<w:color w:val="FFFFFF"/>'), p('직접 번호 제목', 'H3', num('4', 0)), p('끝', 'Plain'),
+    ].join(''),
+    parts: {
+      styles: `<w:styles><w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="22"/></w:rPr></w:rPrDefault></w:docDefaults>${style('Plain', 'Plain')}`
+        + style('H1', 'heading 1', num('1'), '<w:sz w:val="32"/>') + style('H2', 'heading 2', num('1', 1), '<w:b/><w:sz w:val="28"/>') + style('H3', 'heading 3', '', '<w:sz w:val="24"/>')
+        + style('LB', 'List Bullet', num('2')) + style('LB2', 'List Bullet 2', num('2')) + style('LBI', 'My Bullet', '<w:ind w:left="1400" w:hanging="400"/>', '', 'LB') + style('SQ', 'Square', num('3'))
+        + style('LN', 'List Number', num('4')) + style('Sub', 'Lead', num('', 1))
+        + '<w:style w:type="numbering" w:styleId="NumStyle"><w:name w:val="NumStyle"/><w:pPr><w:numPr><w:numId w:val="7"/></w:numPr></w:pPr></w:style></w:styles>',
+      numbering: `<w:numbering><w:abstractNum w:abstractNumId="0">${lvl(0, 'decimal', '제%1장', 400, 'H1')}${lvl(1, 'decimal', '%1.%2', 800, 'H2')}</w:abstractNum>`
+        + `<w:abstractNum w:abstractNumId="1">${lvl(0, 'bullet', '\uF06C', 600)}</w:abstractNum><w:abstractNum w:abstractNumId="2">${lvl(0, 'bullet', '□', 600)}</w:abstractNum><w:abstractNum w:abstractNumId="3">${lvl(0, 'decimal', '%1.', 600)}</w:abstractNum>`
+        + `<w:abstractNum w:abstractNumId="4">${lvl(0, 'none', '', 600)}</w:abstractNum><w:abstractNum w:abstractNumId="5"><w:numStyleLink w:val="NumStyle"/></w:abstractNum><w:abstractNum w:abstractNumId="6"><w:styleLink w:val="NumStyle"/>${lvl(0, 'ganada', '%1)', 600)}</w:abstractNum>`
+        + `${[0, 1, 2, 3, 4, 5, 6].map(id => `<w:num w:numId="${id + 1}"><w:abstractNumId w:val="${id}"/></w:num>`).join('')}</w:numbering>`,
+    },
+  });
+}
+
 /** 문단 모양: 들여쓰기·내어쓰기·간격(큰 쪽만·같은 스타일 사이 없음)·줄 간격 네 종류·탭·번호·빈 문단·표 스타일의 간격 */
 function makeSpacingDocx() {
   const LONG = '여러 줄로 이어지는 긴 글입니다. 둘째 줄이 어디에서 시작하는지 보려고 일부러 길게 적었습니다. 한 번 더 이어 적어 석 줄이 되게 합니다. 이만하면 충분히 깁니다.';
@@ -131,4 +159,4 @@ function makeSpacingDocx() {
   });
 }
 
-module.exports = { packDocx, para, run, makeHiddenDocx, makeBorderDocx, makeSpacingDocx };
+module.exports = { packDocx, para, run, makeHiddenDocx, makeListStyleDocx, makeBorderDocx, makeSpacingDocx };

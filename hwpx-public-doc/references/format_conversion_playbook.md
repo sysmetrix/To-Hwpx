@@ -162,7 +162,7 @@ node tests/docx-real-convert.js "원본.docx" && node tests/docx-fidelity-score.
 | UI 항목 | UI 라벨/값 | 내부 값 | HWPX 반영 |
 | --- | --- | --- | --- |
 | 문단 앞/뒤 간격 | 간격 작게 / 기본 간격 / 간격 크게 | `compact` / `normal` / `relaxed` | `hh:paraPr > hh:margin`의 `hc:prev`, `hc:next` 값(`hh:`로 쓰면 한글이 무시한다). 기본은 본문 아래 `850`, 제목 앞 `850`, 제목 뒤 `567`; 작게는 본문 아래 `283`; 크게는 본문 아래 `1134`, 제목 앞 `1134`, 제목 뒤 `850`. |
-| 제목 스타일 | 작은 제목 / 기본 제목 / 큰 제목·굵게 | `compact` / `standard` / `prominent` | `hh:charPr` 제목 크기. 기본 글꼴 pt 기준 H1은 `+4/+6/+8pt`, H2는 `+3/+4/+6pt`, H3는 `+1/+2/+3pt`; 제목은 기본적으로 bold. |
+| 제목 스타일 | 작은 제목 / 기본 제목 / 큰 제목·굵게 | `compact` / `standard` / `prominent` | `hh:charPr` 제목 크기. 기본 글꼴 pt 기준 H1은 `+4/+6/+8pt`, H2는 `+3/+4/+6pt`, H3는 `+1/+2/+3pt`; 제목은 기본적으로 bold. DOCX·ODT·RTF는 `설정 우선`에서만 이 값을 쓰고, 그 밖에는 내부 값 `source`로 원본 크기와 굵기를 쓴다. |
 | 표 스타일 | 기본 테두리 / 단순 테두리 / 머리행 음영 | `standard` / `plain` / `report` | `buildTable()`의 머리행 처리. `plain`은 머리행 bold/음영을 끄고, `report`는 머리행에 `EAF2FF` 배경 borderFill을 추가한다. 모든 표는 격자·병합·제목 행 반복 무결성을 유지해야 한다. |
 | 링크 표시 | 파란색+밑줄 / 검정 본문 / 텍스트+주소 | `blue` / `plain` / `url` | `buildParaRuns()`의 HYPERLINK 필드는 유지한다. `blue`는 동적 charPr로 파란 밑줄, `plain`은 일반 본문처럼 표시, `url`은 표시문자 뒤에 ` (URL)`을 붙인다. |
 | 이미지 최대 폭 | 본문의 50% / 75% / 본문 폭까지 | `50` / `75` / `100` | `buildImageRun()`의 `hp:curSz` 폭을 본문 폭 기준으로 제한한다. 원본 비율을 유지하며 0 또는 본문 폭 초과가 나오면 안 된다. |
@@ -729,7 +729,9 @@ DrawOPS는 pdf.js가 내보내지 않으므로 숫자로 적을 수밖에 없다
 - (v4.23.15) `cell.borders`가 있는 칸은 첫 행이라도 렌더러가 굵게 하거나 가운데로 옮기지 않는다(`keepsSourceCell()`). 표 스타일을 `standard`가 아닌 것으로 고르면 예전처럼 그 스타일이 앞선다. 표 칸의 굵은 글은 제목으로 올리지 않는다.
 - (v4.23.16) **문단 들여쓰기·간격·줄 간격·탭** — `js/para-shape.js`. `문서 기본값 → 표 스타일 → 문단 스타일(basedOn 포함) → 번호 수준(w:lvl/w:pPr) → 문단에 직접 적은 것` 순서로 겹쳐 `paraShape`를 만든다. ODT(`readOdfProps`)와 RTF(DOCX XML로 바꿔 적음)도 같은 함수를 쓴다. Word 2024와 한글 2024 PDF의 기준선을 재서 정한 규칙은 다음과 같다. ①워드의 1줄(`w:line=240`)은 글자 크기가 아니라 글꼴이 정한 높이다(맑은 고딕 1.73배, 바탕 1.3배, Calibri 1.22배). 한글의 100%는 글자 크기이므로 `lineFactor()`로 곱한다. ②이어진 문단은 앞의 아래 간격과 뒤의 위 간격 가운데 큰 쪽만 쓴다. 한글은 더하므로 `settleParaGaps()`가 뒤 문단의 위 간격에서 뺀다. LibreOffice 문서는 `settings.xml`의 `AddParaTableSpacing`이 켜졌을 때만 더한다. ③내어쓰기의 `left`는 워드에서 둘째 줄, 한글에서 첫 줄 자리다. ④줄 격자(`w:docGrid type="lines"`)는 1줄을 격자의 배수로 올린다. 표 안에는 적용하지 않는다.
 - (v4.23.16) 한글은 칸의 마지막 줄 아래 줄 간격과 마지막 문단의 아래 간격을 버린다. 그대로 두면 행이 원본보다 낮아지므로 `cell.lastLineLeadHwp`를 칸 여백에 더한다. 칸 여백은 표 스타일(`styleCellMarginsHwp`)을 따른다.
-- (v4.23.16) 원본 간격은 `preserveSourceTypography`와 `paragraphSpacing: 'source'`가 함께 있을 때만 쓴다. 웹앱은 `원본 우선`이거나, `혼합`에서 문단 간격이 `기본`일 때 켠다. 그 밖에는 `paraShape`가 달린 본문 빈 줄을 뺀다. 표 아래 3mm 여백은 그대로라 표 다음 글은 워드보다 조금 아래에 놓인다. 제목의 글자 크기는 앱의 제목 크기를 따른다.
+- (v4.23.16) 원본 간격은 `preserveSourceTypography`와 `paragraphSpacing: 'source'`가 함께 있을 때만 쓴다. 웹앱은 `원본 우선`이거나, `혼합`에서 문단 간격이 `기본`일 때 켠다. 그 밖에는 `paraShape`가 달린 본문 빈 줄을 뺀다. 표 아래 3mm 여백은 그대로라 표 다음 글은 워드보다 조금 아래에 놓인다.
+- (v4.23.17) **스타일에 걸린 번호** — `readStyleNumbers()`가 `w:style/w:pPr/w:numPr`를 `basedOn`까지 따라 읽고, `docxParagraphNumber()`가 `문단에 적은 numPr → 스타일의 numPr` 순서로 고른다. Word의 `글머리 기호`·`번호 매기기`·번호 달린 `제목` 스타일은 문단에 아무것도 적지 않으므로 문단만 보면 글머리와 번호가 통째로 사라진다. ①`numId=0`은 번호를 뺀 것이라 들여쓰기도 번호 자리를 쓰지 않는다. ②수준은 번호 정의의 `w:lvl/w:pStyle`이 그 스타일을 가리키면 그 수준이다. `글머리 기호 2`처럼 정의가 따로인 스타일은 이름의 숫자로 수준을 정한다. ③`w:numStyleLink`는 목록 스타일이 쓰는 정의로 푼다. ④스타일에 걸린 번호의 자리는 부모 스타일보다 앞서고 같은 스타일의 `w:ind`보다 뒤진다. ⑤`w:pPrChange` 안의 numPr는 고치기 전 값이라 보지 않는다. ⑥제목의 번호는 목록이 아니라 제목 글의 앞부분(`1.1 `)이 된다. ⑦기호 전용 글꼴의 글머리는 앱의 기본 기호로 바꾼다.
+- (v4.23.17) **제목의 글자 크기** — 제목 블록의 `sourceRuns`에 원본 글자 모양을 두고, `preserveSourceTypography`와 `headingStyle: 'source'`가 함께 있을 때 쓴다. 웹앱은 `원본 우선`과 `혼합`에서 켜고 `설정 우선`은 앱의 제목 스타일을 쓴다. CLI·MCP는 글자 크기나 줄 간격을 주면 끈다. 스타일 정의가 없는 파일은 원본 크기를 모르므로 앱의 크기를 쓴다. 문서 제목으로 올린 첫 제목은 앱의 제목 크기를 따른다.
 - PNG/JPG/GIF/BMP/EMF/WMF 본문 이미지
 - (v4.23.3) 옛 방식 그림과 끼워 넣은 개체의 미리 보기(`w:pict`·`w:object` 안의 `v:imagedata@r:id`). 크기는 `v:shape`의 `style`에서 읽는다. 글 사이에 낀 옛 수식 개체도 그림 문단이 되어 그 문단 옆에 놓인다.
 - 각주 텍스트

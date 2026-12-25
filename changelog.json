@@ -1,6 +1,20 @@
 {
-  "current": "4.23.16",
+  "current": "4.23.17",
   "versions": [
+    {
+      "version": "4.23.17",
+      "date": "2026-12-25",
+      "user": [
+        "Word 문서에서 글머리 기호·번호 매기기 스타일로 만든 목록과 제목에 걸린 번호(1., 1.1)가 빠지던 문제를 고쳤습니다.",
+        "Word·ODT·RTF 문서의 제목이 원본의 글자 크기와 굵기로 나옵니다. 앱의 제목 크기를 쓰려면 본문 서식 처리를 '설정 우선'으로 고르세요.",
+        "Word가 저장한 ODT에서 제목 번호가 중간에 1부터 다시 시작하던 문제를 고쳤습니다."
+      ],
+      "dev": [
+        "readStyleNumbers()·docxParagraphNumber()가 스타일의 numPr를 상속·numStyleLink·lvl/pStyle까지 따라 읽는다.",
+        "제목의 번호는 목록이 아니라 제목 글의 앞부분이 된다. 변경 추적(pPrChange) 안의 옛 번호는 보지 않는다.",
+        "제목 블록의 sourceRuns를 headingStyle: 'source'일 때 쓴다. CLI·MCP도 같다."
+      ]
+    },
     {
       "version": "4.23.16",
       "date": "2026-12-25",
