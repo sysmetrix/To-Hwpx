@@ -1,6 +1,16 @@
 {
-  "current": "4.23.17",
+  "current": "4.24.0",
   "versions": [
+    {
+      "version": "4.24.0",
+      "date": "2026-12-30",
+      "user": [
+        "부천여성청소년재단 그룹웨어의 GW 비서 안에서도 변환기를 열 수 있습니다. 다른 사이트 안에서는 전처럼 열리지 않습니다."
+      ],
+      "dev": [
+        "vercel.json의 frame-ancestors를 'none'에서 https://gw.bwyf.or.kr 한 곳으로 바꿨다. X-Frame-Options: DENY는 frame-ancestors를 모르는 옛 브라우저용으로 남긴다."
+      ]
+    },
     {
       "version": "4.23.17",
       "date": "2026-12-25",

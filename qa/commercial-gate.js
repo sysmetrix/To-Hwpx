@@ -142,11 +142,11 @@ const allHeaders = vercel.headers.flatMap(rule => rule.headers || []);
 for (const key of ['Content-Security-Policy', 'X-Content-Type-Options', 'Referrer-Policy', 'Permissions-Policy', 'X-Frame-Options']) {
     assert(allHeaders.some(header => header.key === key), `Vercel 보안 헤더 누락: ${key}`);
 }
-assert(allHeaders.find(header => header.key === 'Content-Security-Policy')?.value.includes("frame-ancestors 'none'"),
-    '응답 CSP frame-ancestors 누락');
+assert(allHeaders.find(header => header.key === 'Content-Security-Policy')?.value.includes("frame-ancestors https://gw.bwyf.or.kr;"),
+    '응답 CSP frame-ancestors는 재단 그룹웨어 한 곳만 허용해야 함');
 const metaCsp = index.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)?.[1];
 const headerCsp = allHeaders.find(header => header.key === 'Content-Security-Policy')?.value;
-assert(metaCsp && headerCsp?.replace("frame-ancestors 'none'; ", '') === metaCsp,
+assert(metaCsp && headerCsp?.replace("frame-ancestors https://gw.bwyf.or.kr; ", '') === metaCsp,
     'meta CSP와 Vercel 응답 CSP가 불일치');
 
 const vercelIgnore = read('.vercelignore');
